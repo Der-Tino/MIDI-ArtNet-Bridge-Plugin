@@ -76,15 +76,21 @@ mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen andere
 
 ## Schnellstart in Reaper
 
-1. **Eine Plugin-Instanz pro Projekt**, auf der Spur mit den Licht-MIDI-Noten.
-2. Unter *Einstellungen* die IP deines Nodes eintragen (oder das Plugin nach Nodes suchen lassen).
-3. **Anticipative FX für diese Spur abschalten** (Rechtsklick auf die Spur →
-   Performance-Optionen → *Prevent anticipative FX*) – sonst kommt das Licht ~200 ms zu früh.
-4. *Preferences → Playback → Chase MIDI note-ons* einschalten – dann geht das Licht auch
-   beim Start mitten in einer langen Note an.
-5. Tippen in Eingabefelder geht nicht? Im FX-Fenster **„Send all keyboard input to plugin“** einschalten.
-6. Optional: *Einstellungen → Reaper-Notennamen exportieren*, dann im MIDI-Editor
-   *File → Note names → Load note names from file* – statt „C#-1“ steht dann „Washer: Rot“ da.
+Reaper funktioniert ohne Umbauten – es gibt nur **eine Einstellung**, die du ändern solltest:
+
+1. Plugin auf die Spur mit den Licht-MIDI-Noten legen (**eine Instanz pro Projekt**) und
+   unter *Einstellungen* die IP deines Nodes eintragen (oder nach Nodes suchen lassen).
+2. **Anticipative FX für diese Spur abschalten:** Rechtsklick auf die Spur →
+   *Track performance options* → **Prevent anticipative FX**. Reaper rechnet Spuren
+   standardmäßig rund 200 ms im Voraus. Für Audio ist das egal, aber das Plugin schickt
+   Art-Net in dem Moment raus, in dem es gerechnet wird – das Licht käme also ~200 ms zu
+   früh. (Eine scharf geschaltete Aufnahmespur wird immer live gerechnet und braucht das nicht.)
+
+Tipps:
+
+- Tippen in Eingabefelder geht nicht? Im FX-Fenster **„Send all keyboard input to plugin“** einschalten.
+- *Einstellungen → Reaper-Notennamen exportieren*, dann im MIDI-Editor
+  *File → Note names → Load note names from file* – statt „C#-1“ steht dann „Washer: Rot“ da.
 
 ## Das Prinzip
 

@@ -76,15 +76,22 @@ configuration folder stays untouched.
 
 ## Quick start in Reaper
 
-1. **One plugin instance per project**, on the track with your light MIDI.
-2. Set your node's IP under *Settings* (or let the plugin search for nodes).
-3. **Turn off anticipative FX for that track** (right-click the track → performance
-   options → *Prevent anticipative FX*) – otherwise the light comes ~200 ms early.
-4. *Preferences → Playback → Chase MIDI note-ons* on – then lights come on when you start
-   in the middle of a long note.
-5. Can't type into fields? In the FX window enable **“Send all keyboard input to plugin”**.
-6. Optional: *Settings → Export Reaper note names*, then in the MIDI editor
-   *File → Note names → Load note names from file* – shows “Washer: Red” instead of “C#-1”.
+Reaper works out of the box – there is just **one setting** you should change:
+
+1. Put the plugin on the track with your light MIDI (**one instance per project**) and
+   set your node's IP under *Settings* (or let the plugin search for nodes).
+2. **Prevent anticipative FX on that track:** right-click the track → *Track performance
+   options* → **Prevent anticipative FX**. By default Reaper renders tracks about 200 ms
+   ahead; for audio that doesn't matter, but the plugin sends Art-Net the moment it is
+   processed, so the light would come ~200 ms early. (A record-armed track is always
+   processed live, so it needs no change.)
+
+Tips:
+
+- Can't type into text or number fields? In the FX window enable
+  **“Send all keyboard input to plugin”**.
+- *Settings → Export Reaper note names*, then in the MIDI editor
+  *File → Note names → Load note names from file* – shows “Washer: Red” instead of “C#-1”.
 
 ## How it works
 

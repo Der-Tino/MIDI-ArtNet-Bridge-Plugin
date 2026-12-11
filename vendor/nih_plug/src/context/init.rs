@@ -34,4 +34,26 @@ pub trait InitContext<P: Plugin> {
     /// runtime allows the host to better optimize polyphonic modulation, or to switch to strictly
     /// monophonic modulation when dropping the capacity down to 1.
     fn set_current_voice_capacity(&self, capacity: u32);
+
+    /// Access to the REAPER extension API when the plugin runs as CLAP inside REAPER
+    /// (`cockos.reaper_extension`). `None` in every other host and format.
+    /// (Added for MIDI ArtNet Bridge, see VENDORED.md.)
+    fn reaper_api(&self) -> Option<ReaperApi> {
+        None
+    }
 }
+
+/// REAPER's `GetFunc()` plus the `clap_host` pointer of this plugin instance, which REAPER's
+/// `clap_get_reaper_context(host, sel)` needs to find the instance's track, take and project.
+///
+/// Both pointers stay valid for the lifetime of the plugin instance. REAPER API functions have
+/// their own threading rules (most of them are main thread only).
+#[derive(Debug, Clone, Copy)]
+pub struct ReaperApi {
+    pub get_func: unsafe extern "C" fn(name: *const std::ffi::c_char) -> *mut std::ffi::c_void,
+    pub clap_host: *const std::ffi::c_void,
+}
+
+// SAFETY: plain function/host pointers that REAPER keeps alive for the plugin's lifetime
+unsafe impl Send for ReaperApi {}
+unsafe impl Sync for ReaperApi {}

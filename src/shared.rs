@@ -53,6 +53,9 @@ pub struct Shared {
     pub nodes: Mutex<Vec<crate::artnet::NodeInfo>>,
     pub discovery_status: Mutex<String>,
     pub discovery_running: AtomicBool,
+
+    /// REAPER API (only when running as CLAP inside REAPER)
+    pub reaper: std::sync::OnceLock<crate::reaper::Reaper>,
 }
 
 impl Default for Shared {
@@ -75,6 +78,7 @@ impl Default for Shared {
             nodes: Mutex::new(Vec::new()),
             discovery_status: Mutex::new(String::new()),
             discovery_running: AtomicBool::new(false),
+            reaper: std::sync::OnceLock::new(),
         }
     }
 }

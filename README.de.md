@@ -76,15 +76,15 @@ mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen andere
 
 ## Schnellstart in Reaper
 
-Reaper funktioniert ohne Umbauten – es gibt nur **eine Einstellung**, die du ändern solltest:
+Reaper funktioniert ohne Umbauten:
 
 1. Plugin auf die Spur mit den Licht-MIDI-Noten legen (**eine Instanz pro Projekt**) und
    unter *Einstellungen* die IP deines Nodes eintragen (oder nach Nodes suchen lassen).
-2. **Anticipative FX für diese Spur abschalten:** Rechtsklick auf die Spur →
-   *Track performance options* → **Prevent anticipative FX**. Reaper rechnet Spuren
-   standardmäßig rund 200 ms im Voraus. Für Audio ist das egal, aber das Plugin schickt
-   Art-Net in dem Moment raus, in dem es gerechnet wird – das Licht käme also ~200 ms zu
-   früh. (Eine scharf geschaltete Aufnahmespur wird immer live gerechnet und braucht das nicht.)
+2. Das war's mit der **CLAP**-Version: Sie schaltet für ihre eigene Spur **Prevent
+   anticipative FX** ein (*Einstellungen → REAPER*, standardmäßig an). Reaper rechnet Spuren
+   sonst rund 200 ms im Voraus – für Audio egal, aber das Plugin schickt Art-Net in dem
+   Moment raus, in dem es gerechnet wird, das Licht käme also zu früh. Mit der **VST3**-Version
+   von Hand: Rechtsklick auf die Spur → *Track performance options* → **Prevent anticipative FX**.
 
 Tipps:
 

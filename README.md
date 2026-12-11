@@ -76,15 +76,15 @@ configuration folder stays untouched.
 
 ## Quick start in Reaper
 
-Reaper works out of the box – there is just **one setting** you should change:
+Reaper works out of the box:
 
 1. Put the plugin on the track with your light MIDI (**one instance per project**) and
    set your node's IP under *Settings* (or let the plugin search for nodes).
-2. **Prevent anticipative FX on that track:** right-click the track → *Track performance
-   options* → **Prevent anticipative FX**. By default Reaper renders tracks about 200 ms
-   ahead; for audio that doesn't matter, but the plugin sends Art-Net the moment it is
-   processed, so the light would come ~200 ms early. (A record-armed track is always
-   processed live, so it needs no change.)
+2. That's it with the **CLAP** version: it switches on **Prevent anticipative FX** for its
+   own track (*Settings → REAPER*, on by default). By default Reaper renders tracks about
+   200 ms ahead; for audio that doesn't matter, but the plugin sends Art-Net the moment it
+   is processed, so the light would come early. With the **VST3** version set it by hand:
+   right-click the track → *Track performance options* → **Prevent anticipative FX**.
 
 Tips:
 

@@ -1791,6 +1791,8 @@ pub struct UiPrefs {
     pub tile: TileInfo,
     /// window size in layout points
     pub window: (f32, f32),
+    /// REAPER: switch on "Prevent anticipative FX" for the plugin's track automatically
+    pub reaper_prevent_anticipative: bool,
 }
 
 impl Default for UiPrefs {
@@ -1802,6 +1804,7 @@ impl Default for UiPrefs {
             notes: NoteFmt::Both,
             tile: TileInfo::Nothing,
             window: DEFAULT_WINDOW,
+            reaper_prevent_anticipative: true,
         }
     }
 }
@@ -1854,6 +1857,9 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.window = (w.max(MIN_WINDOW.0).min(4000.0), h.max(MIN_WINDOW.1).min(3000.0));
                 }
             }
+            "reaper_prevent_anticipative" | "reaper_live" => {
+                p.reaper_prevent_anticipative = !matches!(v.as_str(), "off" | "aus" | "no" | "nein" | "0" | "false")
+            }
             "kachel" | "tile" => {
                 p.tile = match v.as_str() {
                     "adresse" | "address" => TileInfo::Address,
@@ -1876,7 +1882,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          language = {}\n\
          notes = {}\n\
          tile = {}\n\
-         window = {:.0} x {:.0}\n",
+         window = {:.0} x {:.0}\n\
+         reaper_prevent_anticipative = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -1893,6 +1900,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         },
         p.window.0,
         p.window.1,
+        if p.reaper_prevent_anticipative { "on" } else { "off" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

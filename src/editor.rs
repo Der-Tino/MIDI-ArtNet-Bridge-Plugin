@@ -275,6 +275,104 @@ fn sync_with_show(st: &mut UiState, show: &Arc<Show>) {
     }
 }
 
+/// REAPER API calls that change or read the project must run on the main thread. On Windows
+/// and macOS the editor runs there; on Linux (X11) the editor has its own thread, so there the
+/// plugin only applies the setting when it is loaded.
+const GUI_ON_MAIN_THREAD: bool = !cfg!(target_os = "linux");
+
+/// If the track wasn't known yet when the plugin was loaded: apply the setting once from the GUI
+fn reaper_auto_apply(r: &crate::reaper::Reaper, st: &UiState) {
+    if GUI_ON_MAIN_THREAD && st.prefs.reaper_prevent_anticipative && !r.applied.load(Relaxed) {
+        let _ = r.prevent_anticipative();
+    }
+}
+
+fn reaper_section(ui: &mut egui::Ui, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
+    section(ui, "REAPER", |ui| {
+        let Some(r) = shared.reaper.get() else {
+            ui.label(
+                RichText::new(t(
+                    "Nur in REAPER mit der CLAP-Version verfügbar. Sonst: Rechtsklick auf die Spur → Track performance options → Prevent anticipative FX.",
+                    "Only available in REAPER with the CLAP version. Otherwise: right-click the track → Track performance options → Prevent anticipative FX.",
+                ))
+                .weak(),
+            );
+            return;
+        };
+        let mut on = st.prefs.reaper_prevent_anticipative;
+        if ui
+            .checkbox(
+                &mut on,
+                t(
+                    "„Prevent anticipative FX“ für die Plugin-Spur automatisch einschalten (empfohlen)",
+                    "Switch on “Prevent anticipative FX” for the plugin's track automatically (recommended)",
+                ),
+            )
+            .on_hover_text(t(
+                "Reaper rechnet Spuren sonst bis zu 200 ms im Voraus – für Audio egal, aber das Licht käme zu früh.",
+                "Otherwise Reaper renders tracks up to 200 ms ahead – fine for audio, but the light would come early.",
+            ))
+            .changed()
+        {
+            st.prefs.reaper_prevent_anticipative = on;
+            save_prefs(params, st);
+            if on {
+                r.applied.store(false, Relaxed);
+            }
+        }
+
+        if GUI_ON_MAIN_THREAD {
+            ui.horizontal_wrapped(|ui| match r.prevents_anticipative() {
+                Some(true) => {
+                    ui.colored_label(GREEN, t("✓ Spur wird live gerechnet.", "✓ Track is processed live."));
+                }
+                Some(false) => {
+                    ui.colored_label(
+                        YELLOW,
+                        t(
+                            "Prevent anticipative FX ist aus – das Licht kann bis zu 200 ms zu früh kommen.",
+                            "Prevent anticipative FX is off – the light may come up to 200 ms early.",
+                        ),
+                    );
+                    if ui.button(t("Jetzt einschalten", "Switch on now")).clicked() {
+                        let _ = r.prevent_anticipative();
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(t(
+                            "Spur nicht gefunden (z. B. als Item- oder Monitoring-FX).",
+                            "Track not found (e.g. used as item or monitoring FX).",
+                        ))
+                        .weak(),
+                    );
+                }
+            });
+        }
+        match r.live.load(Relaxed) {
+            crate::reaper::LIVE_YES => {
+                ui.label(
+                    RichText::new(t(
+                        "Beim letzten Abspielen lief das Plugin live.",
+                        "During the last playback the plugin ran live.",
+                    ))
+                    .weak(),
+                );
+            }
+            crate::reaper::LIVE_AHEAD => {
+                ui.colored_label(
+                    YELLOW,
+                    t(
+                        "Beim letzten Abspielen hat Reaper diese Spur vorausgerechnet.",
+                        "During the last playback Reaper rendered this track ahead.",
+                    ),
+                );
+            }
+            _ => {}
+        }
+    });
+}
+
 fn save_prefs(params: &BridgeParams, st: &UiState) {
     let _ = config::write_ui_prefs(&artnet::effective_dir(params), &st.prefs);
 }
@@ -659,6 +757,18 @@ fn header_rows(
     }
     if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
         ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
+    }
+    if let Some(r) = shared.reaper.get() {
+        reaper_auto_apply(r, st);
+        if r.live.load(Relaxed) == crate::reaper::LIVE_AHEAD {
+            ui.colored_label(
+                YELLOW,
+                t(
+                    "Reaper rechnet diese Spur voraus – das Licht kommt zu früh (Einstellungen → REAPER).",
+                    "Reaper renders this track ahead – the light comes early (Settings → REAPER).",
+                ),
+            );
+        }
     }
     ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
 }
@@ -2539,6 +2649,9 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
         _ => {}
     }
     info_line(ui, st);
+
+    ui.add_space(6.0);
+    reaper_section(ui, params, shared, st);
 
     ui.add_space(6.0);
     section(ui, t("Über", "About"), |ui| {

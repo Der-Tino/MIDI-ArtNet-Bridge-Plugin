@@ -15,6 +15,7 @@ mod artnet;
 mod config;
 mod editor;
 pub mod i18n;
+mod reaper;
 mod inflate;
 mod library;
 mod preview;
@@ -125,8 +126,18 @@ impl Plugin for DmxBridge {
         &mut self,
         _audio_io_layout: &AudioIOLayout,
         _buffer_config: &BufferConfig,
-        _context: &mut impl InitContext<Self>,
+        context: &mut impl InitContext<Self>,
     ) -> bool {
+        // REAPER (CLAP): switch on "Prevent anticipative FX" for our track, so the light
+        // isn't sent up to 200 ms early (can be turned off under Settings → REAPER)
+        if let Some(api) = context.reaper_api() {
+            let _ = self.shared.reaper.set(reaper::Reaper::new(api));
+        }
+        if let Some(r) = self.shared.reaper.get() {
+            if config::read_ui_prefs(&artnet::effective_dir(&self.params)).reaper_prevent_anticipative {
+                let _ = r.prevent_anticipative();
+            }
+        }
         // Projekt-State (Konfig-Ordner) ist jetzt geladen → neu einlesen
         self.shared
             .reload_request
@@ -146,6 +157,11 @@ impl Plugin for DmxBridge {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        if context.transport().playing {
+            if let Some(r) = self.shared.reaper.get() {
+                r.check_live();
+            }
+        }
         while let Some(event) = context.next_event() {
             match event {
                 NoteEvent::NoteOn {

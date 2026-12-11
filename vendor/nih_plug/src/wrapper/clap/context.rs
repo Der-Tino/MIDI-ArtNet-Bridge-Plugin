@@ -76,6 +76,33 @@ impl<P: ClapPlugin> InitContext<P> for WrapperInitContext<'_, P> {
         PluginApi::Clap
     }
 
+    fn reaper_api(&self) -> Option<crate::context::init::ReaperApi> {
+        /// Layout of REAPER's `reaper_plugin_info_t` (reaper_plugin.h)
+        #[repr(C)]
+        struct ReaperPluginInfo {
+            caller_version: std::ffi::c_int,
+            hwnd_main: *mut std::ffi::c_void,
+            register: Option<
+                unsafe extern "C" fn(*const std::ffi::c_char, *mut std::ffi::c_void) -> std::ffi::c_int,
+            >,
+            get_func: Option<unsafe extern "C" fn(*const std::ffi::c_char) -> *mut std::ffi::c_void>,
+        }
+
+        let info = self
+            .wrapper
+            .reaper_info
+            .load(std::sync::atomic::Ordering::Acquire) as *const ReaperPluginInfo;
+        if info.is_null() {
+            return None;
+        }
+        // SAFETY: REAPER returned this struct for exactly this purpose and keeps it alive
+        let get_func = unsafe { (*info).get_func }?;
+        Some(crate::context::init::ReaperApi {
+            get_func,
+            clap_host: self.wrapper.host_ptr() as *const std::ffi::c_void,
+        })
+    }
+
     fn execute(&self, task: P::BackgroundTask) {
         (self.wrapper.task_executor.lock())(task);
     }

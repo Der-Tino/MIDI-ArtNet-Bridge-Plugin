@@ -165,6 +165,8 @@ pub struct Wrapper<P: ClapPlugin> {
 
     // We'll query all of the host's extensions upfront
     host_callback: ClapPtr<clap_host>,
+    /// REAPER's `reaper_plugin_info_t` from the `cockos.reaper_extension` host extension, or null
+    pub(crate) reaper_info: std::sync::atomic::AtomicPtr<std::ffi::c_void>,
 
     clap_plugin_audio_ports_config: clap_plugin_audio_ports_config,
 
@@ -424,6 +426,11 @@ impl<P: ClapPlugin> MainThreadExecutor<Task<P>> for Wrapper<P> {
 }
 
 impl<P: ClapPlugin> Wrapper<P> {
+    /// The host's `clap_host` pointer for this instance (for REAPER's `clap_get_reaper_context`)
+    pub(crate) fn host_ptr(&self) -> *const clap_host {
+        &*self.host_callback
+    }
+
     /// # Safety
     ///
     /// `host_callback` needs to outlive the returned object.
@@ -563,6 +570,7 @@ impl<P: ClapPlugin> Wrapper<P> {
             updated_state_receiver,
 
             host_callback,
+            reaper_info: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
 
             clap_plugin: AtomicRefCell::new(clap_plugin {
                 // This needs to live on the heap because the plugin object contains a direct
@@ -1855,6 +1863,12 @@ impl<P: ClapPlugin> Wrapper<P> {
             &wrapper.host_callback,
             CLAP_EXT_THREAD_CHECK,
         );
+        // REAPER exposes its extension API to CLAP plugins through this host extension
+        let reaper_ext = c"cockos.reaper_extension";
+        let reaper_info = clap_call! { &wrapper.host_callback=>get_extension(&*wrapper.host_callback, reaper_ext.as_ptr()) };
+        wrapper
+            .reaper_info
+            .store(reaper_info as *mut std::ffi::c_void, std::sync::atomic::Ordering::Release);
 
         true
     }

@@ -34,7 +34,9 @@ jobs:
             os: windows-latest
             cmd: cargo xtask bundle dmx_bridge --release
           - name: macos-universal
-            os: macos-latest
+            # Intel runner: the arm64 pool (macos-latest) often has no capacity; the
+            # universal build cross-compiles both architectures anyway
+            os: macos-15-intel
             cmd: cargo xtask bundle-universal dmx_bridge --release
           - name: linux
             os: ubuntu-22.04

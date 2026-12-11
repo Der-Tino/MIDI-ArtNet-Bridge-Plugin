@@ -1,4 +1,4 @@
-<img width="2400" height="800" alt="A · Wordmark dark@2x" src="https://github.com/user-attachments/assets/d0d78ad8-5b78-4847-9c66-7ca03c8562fc" />
+<img width="2400" height="800" alt="MIDI ArtNet Bridge" src="https://github.com/user-attachments/assets/d0d78ad8-5b78-4847-9c66-7ca03c8562fc" />
 
 # MIDI ArtNet Bridge – MIDI → Art-Net als CLAP/VST3
 
@@ -6,80 +6,148 @@
 
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Der-Tino) [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/dertino)
 
-Licht als MIDI-Noten in Reaper, das Plugin schickt die Werte direkt als Art-Net raus.
-Kein QLC+, kein virtuelles MIDI-Kabel, kein Hintergrund-Skript.
+Licht als MIDI-Noten in der DAW (gebaut und getestet für **Reaper**) – das Plugin schickt
+die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, kein Hintergrund-Skript.
 
-## Download
+- Note = DMX-Kanal, Velocity = Wert, CC-Lanes für Fades
+- Eingebaute Fixture-Bibliothek (~1800 Geräte) plus eigene Fixtures
+- Patch-Editor, Live-Bühnenvorschau mit Farben und Strobe
+- Oberfläche auf Deutsch und Englisch (richtet sich nach der Systemsprache)
 
-Fertige Plugins für Windows, macOS (Intel + Apple Silicon) und Linux gibt es unter
-**Releases**. ZIP entpacken und `DMX Bridge.clap` in den CLAP-Ordner kopieren (Tabelle unten).
-Auf dem Mac danach einmalig:
-`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"`
+## Installation
 
-## Selbst bauen
+**1. Herunterladen:** Auf der
+[**Releases-Seite**](https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases/latest)
+unter *Assets* die ZIP für dein System laden: `DMX-Bridge-windows.zip`,
+`DMX-Bridge-macos-universal.zip` oder `DMX-Bridge-linux.zip`. Nicht den grünen
+*Code*-Knopf nehmen – das ist der Quellcode.
+
+**2. Entpacken.** Darin liegen `DMX Bridge.clap` und `DMX Bridge.vst3`. Du brauchst nur
+eins davon – für Reaper **am besten CLAP**.
+
+**3. In den Plugin-Ordner kopieren.** Den kurzen Pfad in die Adresszeile des Explorers
+bzw. in Finder → *Gehe zu Ordner* einfügen; gibt es den Ordner noch nicht, einfach anlegen.
+
+**Windows** (in die Adresszeile des Explorers einfügen)
+
+| Format | Einfügen | Voller Pfad |
+|---|---|---|
+| CLAP | `%COMMONPROGRAMFILES%\CLAP` | `C:\Program Files\Common Files\CLAP` |
+| VST3 | `%COMMONPROGRAMFILES%\VST3` | `C:\Program Files\Common Files\VST3` |
+| CLAP ohne Admin-Rechte | `%LOCALAPPDATA%\Programs\Common\CLAP` | `C:\Users\<du>\AppData\Local\Programs\Common\CLAP` |
+
+`DMX Bridge.vst3` ist unter Windows ein Ordner – den ganzen Ordner kopieren.
+
+**macOS** (Finder → *Gehe zu* → *Gehe zum Ordner …* oder ⇧⌘G)
+
+| Format | Einfügen | Voller Pfad |
+|---|---|---|
+| CLAP | `~/Library/Audio/Plug-Ins/CLAP` | `/Users/<du>/Library/Audio/Plug-Ins/CLAP` |
+| VST3 | `~/Library/Audio/Plug-Ins/VST3` | `/Users/<du>/Library/Audio/Plug-Ins/VST3` |
+
+Das Plugin ist nicht signiert. Darum einmalig im Terminal die Quarantäne entfernen:
 
 ```bash
-# einmalig: Rust installieren (https://rustup.rs)
-cargo xtask bundle dmx_bridge --release
-# Mac (Intel + Apple Silicon in einer Datei):
-cargo xtask bundle-universal dmx_bridge --release
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"
 ```
 
-Ergebnis in `target/bundled/`: `DMX Bridge.clap` und `DMX Bridge.vst3`.
+**Linux**
 
-| System  | CLAP-Ordner                                  |
-|---------|----------------------------------------------|
-| Windows | `C:\Program Files\Common Files\CLAP\`        |
-| macOS   | `~/Library/Audio/Plug-Ins/CLAP/`             |
+| Format | Kurz | Voller Pfad |
+|---|---|---|
+| CLAP | `~/.clap` | `/home/<du>/.clap` |
+| VST3 | `~/.vst3` | `/home/<du>/.vst3` |
 
-Nimm in Reaper die **CLAP**-Version (MIDI-CCs kommen dort zuverlässiger an als bei VST3).
+**4. In Reaper:** *Options → Preferences → Plug-ins → CLAP* (bzw. *VST*) → **Re-scan**.
+Dann **DMX Bridge (DMX Node)** auf die Licht-MIDI-Spur legen.
+
+**5. Deine Einstellungen und Fixtures** liegen im Konfig-Ordner, den das Plugin beim ersten Start anlegt:
+
+| System | Einfügen | Voller Pfad |
+|---|---|---|
+| Windows | `%USERPROFILE%\Documents\DMX-Bridge` | `C:\Users\<du>\Documents\DMX-Bridge` |
+| macOS | `~/Documents/DMX-Bridge` | `/Users/<du>/Documents/DMX-Bridge` |
+| Linux | `~/Documents/DMX-Bridge` | `/home/<du>/Documents/DMX-Bridge` |
+
+Unter Windows ist es immer dieser Ordner im Benutzerprofil, auch wenn deine Dokumente
+mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen anderen Ordner wählen.
+
+**Update:** Neues Release laden und die alte Plugin-Datei überschreiben. Der Konfig-Ordner bleibt, wie er ist.
+
+## Schnellstart in Reaper
+
+1. **Eine Plugin-Instanz pro Projekt**, auf der Spur mit den Licht-MIDI-Noten.
+2. Unter *Einstellungen* die IP deines Nodes eintragen (oder das Plugin nach Nodes suchen lassen).
+3. **Anticipative FX für diese Spur abschalten** (Rechtsklick auf die Spur →
+   Performance-Optionen → *Prevent anticipative FX*) – sonst kommt das Licht ~200 ms zu früh.
+4. *Preferences → Playback → Chase MIDI note-ons* einschalten – dann geht das Licht auch
+   beim Start mitten in einer langen Note an.
+5. Tippen in Eingabefelder geht nicht? Im FX-Fenster **„Send all keyboard input to plugin“** einschalten.
+6. Optional: *Einstellungen → Reaper-Notennamen exportieren*, dann im MIDI-Editor
+   *File → Note names → Load note names from file* – statt „C#-1“ steht dann „Washer: Rot“ da.
 
 ## Das Prinzip
 
 ```
-MIDI-Kanal  →  Universum + Block   (in config.txt, wie die Input-Blocks am X32)
+MIDI-Kanal  →  Universum + Block   (wie die Input-Blocks am X32)
 Note 0–127  →  Slot im Block       (Note 0 = erster Kanal des Blocks)
 Velocity    →  DMX-Wert            (1–127 → 2–255, 127 = voll)
 Note-Off    →  Ruhewert            (aus der Fixture-Datei, Standard 0)
 CC 0–119    →  gleicher Slot wie die Note, Wert bleibt stehen → für Fades
-Poly-AT     →  ändert den Wert einer gehaltenen Note
 ```
 
-Standard-Zuordnung (frei änderbar):
+Standard-Zuordnung (unter *Einstellungen* änderbar):
 
 | MIDI-Kanal | Universum | Block | DMX      |
 |-----------:|----------:|------:|----------|
-| 1          | 0         | 1     | 1–128    |
-| 2          | 0         | 2     | 129–256  |
-| 3          | 0         | 3     | 257–384  |
-| 4          | 0         | 4     | 385–512  |
-| 5–8        | 1         | 1–4   | wie oben |
+| 1–4        | 0         | 1–4   | 1–512    |
+| 5–8        | 1         | 1–4   | 1–512    |
 | 9–16       | aus       |       |          |
 
-16 MIDI-Kanäle × 128 Noten = 2048 Slots = 4 komplette Universen.
+**Fades:** Im MIDI-Editor eine CC-Lane mit derselben Nummer wie die Note öffnen und eine
+Kurve zeichnen (Slots 0–119 jedes Blocks). Poly-Aftertouch ändert eine gehaltene Note.
+Es gilt immer das letzte Event.
+
+## Die Tabs
+
+| Tab | Was |
+|---|---|
+| **Live** | Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
+| **Patch** | mehrere benannte Patches; Geräte hinzufügen, entfernen, umsortieren; Modus, Universum, Adresse, Anzahl |
+| **Eigene Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche) |
+| **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
+| **Einstellungen** | Node-IP und Node-Suche, MIDI-Kanal → Universum/Block, Anzeige, Konfig-Ordner |
+
+Größe (50–200 %) und Sprache stellst du oben rechts ein; die Fenstergröße am Griff unten
+rechts oder am Rand des Reaper-FX-Fensters.
+
+## Unterstützen
+
+Bug gefunden? *Einstellungen → Über → Fehler melden* öffnet ein vorausgefülltes
+[Issue-Formular](https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin/issues/new/choose).
+Wenn dir das Plugin gefällt, kannst du es über
+[**GitHub Sponsors**](https://github.com/sponsors/Der-Tino) oder [**Ko-fi**](https://ko-fi.com/dertino)
+(ohne GitHub-Konto) unterstützen – auch über den ♥-Knopf im Plugin.
+
+---
+
+# Referenz
 
 ## Konfig-Ordner
 
-Beim ersten Start legt das Plugin `Dokumente/DMX-Bridge/` mit Beispielen an.
-Den Pfad kannst du im Plugin ändern; er wird im Reaper-Projekt gespeichert.
-**Gespeicherte Änderungen werden automatisch übernommen** (nach ca. 1 s).
+Alles lässt sich im Plugin oder per Hand in einem Texteditor bearbeiten – **gespeicherte
+Änderungen werden nach ca. 1 s automatisch übernommen**. Beim Speichern bleibt die
+vorherige Version als `.bak` liegen. Zum Umziehen auf ein anderes Gerät den ganzen Ordner kopieren.
 
 ```
 DMX-Bridge/
 ├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block
 ├── patch.txt             Standard-Patch: Name | Fixture | Universum | Startadresse
 ├── patches/              weitere benannte Patches (Tour.txt, Club.txt, …)
-├── fixtures/
-│   ├── generic_wall_washer_rgbw.txt
-│   ├── generic_par_rgbwauv.txt
-│   ├── generic_par_rgbw.txt
-│   ├── generic_dimmer.txt
-│   ├── generic_moving_head.txt
-│   └── (deine .qxf aus QLC+)
-└── reaper-notennamen/    (wird per Knopf erzeugt)
+├── fixtures/             ein Gerätetyp pro Datei (.txt oder QLC+ .qxf)
+├── ui.txt                Größe, Sprache, Hz/BPM, Notenanzeige (alle Projekte)
+└── reaper-notennamen/    Notennamen-Dateien für Reaper (per Knopf erzeugt)
 ```
-
-Zum Mitnehmen auf ein anderes Gerät kopierst du einfach den ganzen Ordner.
 
 ### Fixtures – eigenes Textformat
 
@@ -154,42 +222,7 @@ zum Ändern eine Kopie speichern (der Editor macht das automatisch).
 Fehler (Tippfehler, Überschneidungen, Geräte ohne MIDI-Zuordnung) zeigt das Plugin
 gelb/rot an. Es stürzt deswegen nicht ab, und die restliche Konfiguration läuft weiter.
 
-## Reaper-Setup
-
-1. Plugin auf die Licht-MIDI-Spur legen. **Nur eine Instanz pro Projekt.**
-2. **Anticipative FX für diese Spur abschalten** (Rechtsklick auf die Spur →
-   Performance-Optionen → *Prevent anticipative FX*). Sonst rechnet Reaper die Spur
-   voraus, und das Licht kommt rund 200 ms zu früh.
-3. *Preferences → Playback → Chase MIDI note-ons* einschalten. Dann geht das Licht
-   auch beim Start mitten in einer langen Note an.
-4. Beim Stop sendet Reaper „All Notes Off“: Alle Slots gehen auf ihren Ruhewert.
-   Falls Reaper beim Stop zusätzlich CCs zurücksetzt und dabei Werte verstellt:
-   in `config.txt` `cc_eingang = aus` setzen oder das CC-Reset in den Preferences abschalten.
-5. Im Plugin **„Reaper-Notennamen exportieren“** drücken. Im MIDI-Editor dann die
-   passende Datei aus `reaper-notennamen/` laden
-   (*File → Note names → Load note names from file*). Statt „C#-1“ steht dann
-   „Washer: Rot“ im Piano-Roll.
-
-## GUI
-
-Die Größe wählst du oben rechts (50, 75, 100, 125, 150, 200 %). Die komplette Oberfläche
-wird gezoomt – Schrift, Fader und Abstände bleiben im gleichen Verhältnis. Größe und Hz/BPM gelten für alle Projekte
-(`ui.txt` im Konfig-Ordner). Sprache Deutsch/Englisch oben rechts umschaltbar.
-
-> **Tippen in Eingabefelder geht nicht?** Reaper gibt die Tastatur sonst nicht an das
-> Plugin weiter: im FX-Fenster die Option **„Send all keyboard input to plugin“** einschalten.
-
-| Tab | Was |
-|---|---|
-| **Live** | Bühnenansicht, Fader pro Kanal, Konfig-Meldungen |
-| **Patch** | mehrere benannte Patches; Geräte hinzufügen, entfernen, umsortieren; Fixture, Modus, Universum, Adresse, Anzahl |
-| **Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche); QLC+-Fixtures als bearbeitbare Kopie |
-| **Fixture-Bibliothek** | alle ~1800 Fixtures aus QLC+, nach Herstellern sortiert und durchsuchbar; Modus wählen, direkt zum Patch hinzufügen (ohne Kopie) |
-| **Einstellungen** | Node-IP (mit Node-Suche per ArtPoll), Port, Rate, MIDI-Kanal → Universum/Block, Hz/BPM, Konfig-Ordner |
-
-Alles, was du im Plugin speicherst, landet in denselben Textdateien (vorherige Version
-jeweils als `.bak`). Handbearbeitung bleibt möglich.
-
+## Live-Ansicht im Detail
 
 - **Bühne:** eine Kachel pro Gerät mit Live-Farbe (RGBWA+UV, CMY, Farbrad/Makro × Dimmer).
   Strobe blinkt mit der eingestellten Frequenz, die Hz-Zahl steht in der Kachel.
@@ -203,51 +236,39 @@ jeweils als `.bak`). Handbearbeitung bleibt möglich.
 - **Master/Blackout:** Hat ein Gerät einen Dimmer, wird nur der Dimmer heruntergezogen,
   damit die Farben sauber bleiben. Ohne Dimmer werden die Farbkanäle skaliert.
 
-## Fenstergröße und Zoom
-
-- **Zoom** (50–200 %) oben rechts – die ganze Oberfläche skaliert, Proportionen bleiben gleich.
-- **Fenstergröße**: am Griff unten rechts ziehen oder einfach am Rand des Reaper-FX-Fensters.
-  Doppelklick auf den Griff = Standardgröße.
-- Zoom, Fenstergröße, Sprache (Standard: Systemsprache), Hz/BPM und Notenanzeige stehen in
-  `ui.txt` und gelten für alle Projekte.
-
-## Fades
-
-- **CC-Lane** (empfohlen): Im MIDI-Editor eine CC-Lane mit derselben Nummer wie
-  die Note öffnen und eine Kurve zeichnen. Reapers Kurvenformen (linear, slow
-  start …) funktionieren direkt. Gilt für die Slots 0–119 jedes Blocks.
-- **Poly-Aftertouch**: Ändert den Wert einer gehaltenen Note.
-- Eine Note setzt den Wert und hält ihn bis Note-Off. Ein CC setzt den Wert
-  dauerhaft bis zum nächsten Event. Es gilt immer das letzte Event (LTP).
-
-## Robustheit
+## Technisches
 
 - Der Audio-Thread schreibt nur atomare Werte: keine Locks, keine Allokationen.
-- Art-Net läuft in einem eigenen Thread mit 40 Hz Keep-Alive. Änderungen gehen
-  sofort raus, aber nie schneller als ca. 44 Hz pro Universum.
-- Netzwerkfehler (Kabel raus, Node neu gestartet): Der Socket wird automatisch neu aufgebaut.
+- Art-Net läuft in einem eigenen Thread mit 40 Hz Keep-Alive. Änderungen gehen sofort raus,
+  aber nie schneller als ca. 44 Hz pro Universum. Netzwerkfehler werden automatisch behoben.
 - „Art-Net Ausgabe“ aus = es wird gar nichts gesendet (z. B. wenn die Haus-Lichtanlage übernimmt).
-- Master und Blackout sind Plugin-Parameter und lassen sich in Reaper automatisieren
-  oder auf einen Controller legen.
+- Master und Blackout sind Plugin-Parameter und lassen sich automatisieren oder auf einen Controller legen.
+- Beim Stop sendet Reaper „All Notes Off“: alle Slots gehen auf ihren Ruhewert. Falls Reaper
+  dabei zusätzlich CCs zurücksetzt und Werte verstellt: in `config.txt` `cc_eingang = aus`
+  setzen oder das CC-Reset in den Preferences abschalten.
+
+## Selbst bauen
+
+```bash
+# einmalig: Rust installieren (https://rustup.rs)
+cargo xtask bundle dmx_bridge --release
+# Mac (Intel + Apple Silicon in einer Datei):
+cargo xtask bundle-universal dmx_bridge --release
+```
+
+Ergebnis in `target/bundled/`. GitHub Actions baut bei jedem Push für Windows, macOS und Linux;
+*Actions → Build → Run workflow* mit Release-Tag (z. B. `v1.2.0`) erstellt ein Release.
 
 ## QLC+-Fixture-Bibliothek
 
 Die Fixture-Definitionen stammen aus dem Projekt [QLC+](https://www.qlcplus.org)
 (Massimo Callegari und Mitwirkende) und stehen unter der Apache License 2.0
-(`library/QLCPLUS-LICENSE.txt`). Sie sind komprimiert im Plugin eingebettet
-(`library/qlcplus-fixtures.pack`). Aktualisieren:
+(`library/QLCPLUS-LICENSE.txt`). Sie sind komprimiert im Plugin eingebettet. Aktualisieren:
 
 ```bash
 git clone --depth 1 https://github.com/mcallegari/qlcplus /tmp/qlcplus
 python3 tools/update_library.py /tmp/qlcplus
 ```
-
-## Unterstützen
-
-Bug gefunden? *Einstellungen → Über → Fehler melden* öffnet ein vorausgefülltes GitHub-Formular.
-Wenn dir das Plugin gefällt, kannst du die Entwicklung über
-[**GitHub Sponsors**](https://github.com/sponsors/Der-Tino) oder [**Ko-fi**](https://ko-fi.com/dertino)
-(ohne GitHub-Konto) unterstützen – auch über den ♥-Knopf oben rechts im Plugin.
 
 ## Lizenz
 

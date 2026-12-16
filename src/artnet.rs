@@ -156,6 +156,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         let mut failed = false;
         let enabled = params.output_enabled.value();
         usb.set_paused(!enabled);
+        shared.expire_test();
         if enabled {
             let master = if params.blackout.value() {
                 0.0

@@ -704,22 +704,8 @@ impl Show {
 
     /// All linked channels: (target universe, target 0-based address, source)
     pub fn links(&self) -> Vec<(u16, usize, LinkSrc)> {
+        // "shared channels" (gemeinsam=…) were dropped in 1.2.0-beta.4: still read, no effect
         let mut v = Vec::new();
-        for e in &self.patch {
-            if e.count < 2 || e.shared.is_empty() {
-                continue;
-            }
-            let (first, len) = self.instance_start(e, 0);
-            for &c in e.shared.iter().filter(|c| (**c as usize) >= 1 && (**c as usize) <= len) {
-                let off = c as usize - 1;
-                for k in 1..e.count {
-                    let (start, _) = self.instance_start(e, k);
-                    if start + off < DMX_SIZE {
-                        v.push((e.universe, start + off, LinkSrc::Slot(e.universe, first + off)));
-                    }
-                }
-            }
-        }
         for (gi, g) in self.groups.iter().enumerate().take(BLOCK_SIZE) {
             for m in &g.members {
                 let Some(e) = self.patch.iter().find(|e| e.name == m.entry) else { continue };
@@ -1971,10 +1957,6 @@ pub fn write_patch(path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Res
         if let Some(sp) = e.spacing {
             line.push_str(&format!(" | {}={sp}", t("abstand", "spacing")));
         }
-        if !e.shared.is_empty() && e.count > 1 {
-            let v: Vec<String> = e.shared.iter().map(|c| c.to_string()).collect();
-            line.push_str(&format!(" | {}={}", t("gemeinsam", "shared"), v.join(",")));
-        }
         out.push_str(line.trim_end());
         out.push('\n');
     }
@@ -2196,7 +2178,7 @@ pub const DEFAULT_WINDOW: (f32, f32) = (960.0, 620.0);
 /// below this the header row no longer fits next to the wordmark
 pub const MIN_WINDOW: (f32, f32) = (860.0, 440.0);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiPrefs {
     pub scale: f32,
     pub bpm: bool,
@@ -2209,8 +2191,25 @@ pub struct UiPrefs {
     pub reaper_prevent_anticipative: bool,
     /// update check: off, normal releases, or including pre-releases
     pub updates: UpdateMode,
-    /// address plan shows DIP switches instead of the display address
+    /// address plan shows DIP switches instead of the display address (unused since 1.2.0-beta.4)
     pub address_dip: bool,
+    /// channel types the test button drives to full (everything else goes to its rest value)
+    pub test_kinds: Vec<ChanKind>,
+}
+
+/// Default test look: light without strobe, fog or CMY (which would block the light)
+pub fn default_test_kinds() -> Vec<ChanKind> {
+    vec![
+        K::Dimmer,
+        K::DimmerFine,
+        K::Red,
+        K::Green,
+        K::Blue,
+        K::White,
+        K::Amber,
+        K::Lime,
+        K::Indigo,
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -2233,6 +2232,7 @@ impl Default for UiPrefs {
             reaper_prevent_anticipative: true,
             updates: UpdateMode::Stable,
             address_dip: false,
+            test_kinds: default_test_kinds(),
         }
     }
 }
@@ -2286,6 +2286,9 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 }
             }
             "adressansicht" | "address_view" => p.address_dip = v.as_str() == "dip",
+            "test" => {
+                p.test_kinds = v.split(',').filter_map(ChanKind::parse).collect();
+            }
             "updates" | "update" => {
                 p.updates = match v.as_str() {
                     "off" | "aus" | "no" | "nein" | "0" | "false" => UpdateMode::Off,
@@ -2321,7 +2324,9 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          window = {:.0} x {:.0}\n\
          reaper_prevent_anticipative = {}\n\
          updates = {}\n\
-         address_view = {}\n",
+         address_view = {}\n\
+         # test button: these channel types go to full, all others to their rest value\n\
+         test = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2345,6 +2350,16 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
             UpdateMode::Beta => "beta",
         },
         if p.address_dip { "dip" } else { "display" },
+        p.test_kinds
+            .iter()
+            .map(|k| {
+                KIND_TABLE
+                    .iter()
+                    .find(|(x, ..)| x == k)
+                    .map_or("other", |(_, _, _, en, _)| *en)
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

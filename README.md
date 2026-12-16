@@ -103,7 +103,9 @@ Tips:
 *Settings → Outputs per universe*: choose per universe **Art-Net** (default IP or its own IP),
 **Enttec DMX USB Pro** (and compatibles such as DMXking ultraDMX), **Open DMX / FTDI adapter**
 or **uDMX**. The port can stay on *automatic*. A universe is only sent when a MIDI channel is
-mapped to it.
+mapped to it. The top of the window shows every output with its universes, the adapter,
+its port and whether it answers (green), is open but unconfirmed (yellow – an Open DMX can never
+answer) or not connected (red).
 
 - Enttec Pro, Open DMX and other FTDI adapters need the
   [FTDI VCP driver](https://ftdichip.com/drivers/vcp-drivers/) (built into macOS and Linux).
@@ -118,18 +120,25 @@ patch** with all devices, takes over the **outputs per universe** (Art-Net IP, D
 maps free MIDI channels to universes that have none yet and copies **your own QLC+ fixtures**
 into *Custom Fixtures*. Scenes and chasers have no counterpart – the show lives as MIDI in your DAW.
 
-## Groups, shared channels and the address plan
+## Groups and the address plan
 
-- **Shared channels** (*Patch → ✎ Channels*): in a line with a count of e.g. 8, tick
-  “shared by all 8” for a channel (say the dimmer) – then the note of device 1 drives that
-  channel on all 8 devices. In the file: `… | count=8 | shared=3`.
+- **Channels …** (*Patch*): every channel of a line with the note that drives it on each device.
 - **Groups** (*Patch → Groups*): any set of channels, from one line or several, all devices or
   only some – e.g. “Colour red” = red of 4 washers + red of the strobe. Each group has a note on
-  the group channel (default MIDI 16, *Settings*): note 0 = first group. In the file:
+  the *MIDI channel for groups* (default 16, *Settings*): note 0 = first group. In the file:
   `group Colour red = Washer:2, Strobe:1` (`@1+8` = only devices 1 and 8 of the line).
 - Individual notes keep working alongside: **the higher value wins** (HTP, as on a lighting desk).
-- **Address plan** (*Patch → Address plan*): one row per fixture with the start address to set –
-  as display number or DIP switches – DMX channels, output and MIDI notes; copy as text or print.
+- **Address plan** (*Patch → Address plan*): one row per fixture with the start address (for the
+  display) and the DIP switches side by side, output and MIDI notes; copy as text or print on A4.
+
+## Fixture test and Art-Net monitor
+
+- **Fixture test** (*Live*): arm the test, then hold a button – all devices, a whole patch line or a
+  single device (a click lights it for 1 s). It overrides MIDI, master and blackout. *Test look*
+  sets which channel types go to full (default: dimmer and colours – no strobe, no fog); everything
+  else goes to its rest value.
+- **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per
+  second and a view of all 512 channels. Two senders on one universe are flagged in red.
 
 ## How it works
 
@@ -156,10 +165,11 @@ each block). Poly aftertouch changes a held note. The latest event wins.
 
 | Tab | What |
 |---|---|
-| **Live** | stage view with live colours and strobe, a fader per channel, strobe calculator (Hz/BPM) |
+| **Live** | fixture test, stage view with live colours and strobe, a fader per channel, strobe calculator (Hz/BPM) |
 | **Patch** | several named patches; add, remove and reorder devices; mode, universe, address, count |
 | **Custom Fixtures** | create and edit your own fixtures (channels, types, rest values, value ranges) |
 | **Fixture Library** | ~1800 fixtures by manufacturer, searchable; add straight to the patch |
+| **Art-Net Monitor** | who sends Art-Net on the network, per universe, with all channel values |
 | **Settings** | node IP and node search, MIDI channel → universe/block, display, config folder |
 
 Size (50–200 %) and language are at the top right; resize the window at the grip in the
@@ -332,4 +342,5 @@ it – modified or not – must do so under the same license and include the sou
 | `vendor/egui-baseview` | MIT | modified copy (UI zoom), see `VENDORED.md` |
 | [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold | SIL OFL 1.1 | `assets/fonts/` – wordmark font, embedded |
 | [serialport-rs](https://github.com/serialport/serialport-rs) | MPL-2.0 | USB DMX via serial port (Enttec, FTDI) |
+| [socket2](https://github.com/rust-lang/socket2) | MIT / Apache-2.0 | Art-Net monitor (shared UDP port) |
 | [rusb](https://github.com/a1ien/rusb) / [libusb](https://libusb.info) | MIT / LGPL-2.1 | uDMX; libusb is built in |

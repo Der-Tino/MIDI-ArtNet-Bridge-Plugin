@@ -1,0 +1,229 @@
+//! Art-Net monitor: listens on UDP 6454 and records every ArtDmx packet per sender and universe.
+//!
+//! Runs only while the monitor tab is open (plus a few seconds). The port is opened with
+//! SO_REUSEADDR so that other Art-Net software on this computer can keep using it. What the
+//! computer sees: broadcast packets and packets addressed to this computer – unicast between
+//! other devices does not reach it.
+
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::config::DMX_SIZE;
+use crate::i18n::t;
+use crate::tf;
+
+/// One sender on one universe
+#[derive(Clone)]
+pub struct Source {
+    pub ip: Ipv4Addr,
+    /// 15-bit Art-Net port address (net · subnet · universe)
+    pub universe: u16,
+    pub data: [u8; DMX_SIZE],
+    pub len: usize,
+    pub packets: u64,
+    pub last: Instant,
+    /// packets per second, updated once a second
+    pub rate: f32,
+    win_start: Instant,
+    win_count: u32,
+}
+
+impl Source {
+    /// sent something in the last two seconds
+    pub fn active(&self) -> bool {
+        self.last.elapsed() < Duration::from_secs(2)
+    }
+}
+
+#[derive(Default)]
+pub struct Monitor {
+    pub sources: Mutex<Vec<Source>>,
+    pub error: Mutex<Option<String>>,
+    pub local_ips: Mutex<Vec<Ipv4Addr>>,
+    running: AtomicBool,
+    last_view_ms: AtomicU64,
+}
+
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+fn global() -> &'static Arc<Monitor> {
+    static M: OnceLock<Arc<Monitor>> = OnceLock::new();
+    M.get_or_init(|| Arc::new(Monitor::default()))
+}
+
+/// Call every frame while the monitor is visible: starts the listener if needed
+pub fn touch() -> Arc<Monitor> {
+    let m = global().clone();
+    m.last_view_ms.store(now_ms(), Relaxed);
+    if !m.running.swap(true, Relaxed) {
+        let m2 = m.clone();
+        if thread::Builder::new()
+            .name("dmx-bridge-monitor".into())
+            .spawn(move || listen(m2))
+            .is_err()
+        {
+            m.running.store(false, Relaxed);
+        }
+    }
+    m
+}
+
+pub fn clear() {
+    if let Ok(mut s) = global().sources.lock() {
+        s.clear();
+    }
+}
+
+fn bind() -> Result<UdpSocket, String> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(|e| e.to_string())?;
+    let _ = s.set_reuse_address(true);
+    let _ = s.set_broadcast(true);
+    let addr: SocketAddr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 6454).into();
+    s.bind(&addr.into()).map_err(|e| {
+        tf!(
+            "Port 6454 lässt sich nicht öffnen ({e}) – blockiert ein anderes Programm ihn exklusiv?",
+            "Cannot open port 6454 ({e}) – does another program hold it exclusively?"
+        )
+    })?;
+    let u: UdpSocket = s.into();
+    u.set_read_timeout(Some(Duration::from_millis(250))).map_err(|e| e.to_string())?;
+    Ok(u)
+}
+
+fn listen(m: Arc<Monitor>) {
+    let sock = match bind() {
+        Ok(s) => {
+            if let Ok(mut e) = m.error.lock() {
+                *e = None;
+            }
+            s
+        }
+        Err(e) => {
+            if let Ok(mut g) = m.error.lock() {
+                *g = Some(e);
+            }
+            // try again on the next touch after a pause
+            thread::sleep(Duration::from_secs(2));
+            m.running.store(false, Relaxed);
+            return;
+        }
+    };
+    // own addresses, to mark packets from this computer
+    let mut own: Vec<Ipv4Addr> = vec![Ipv4Addr::LOCALHOST];
+    if let Some(ip) = crate::artnet::local_ip_for(Ipv4Addr::BROADCAST) {
+        own.push(ip);
+    }
+    if let Ok(mut g) = m.local_ips.lock() {
+        *g = own;
+    }
+
+    let mut buf = [0u8; 1024];
+    loop {
+        if now_ms().saturating_sub(m.last_view_ms.load(Relaxed)) > 10_000 {
+            break;
+        }
+        let (n, from) = match sock.recv_from(&mut buf) {
+            Ok(x) => x,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                tick_rates(&m);
+                continue;
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+        };
+        let SocketAddr::V4(from) = from else { continue };
+        if let Some((universe, data)) = parse_dmx(&buf[..n]) {
+            record(&m, *from.ip(), universe, data);
+        }
+        tick_rates(&m);
+    }
+    m.running.store(false, Relaxed);
+}
+
+/// ArtDmx (OpCode 0x5000): returns (port address, DMX data)
+fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
+    if p.len() < 18 || &p[..8] != b"Art-Net\0" || p[8] != 0x00 || p[9] != 0x50 {
+        return None;
+    }
+    let universe = (p[14] as u16) | ((p[15] as u16 & 0x7F) << 8);
+    let len = ((p[16] as usize) << 8 | p[17] as usize).min(DMX_SIZE);
+    let end = (18 + len).min(p.len());
+    Some((universe, &p[18..end]))
+}
+
+fn record(m: &Monitor, ip: Ipv4Addr, universe: u16, data: &[u8]) {
+    let Ok(mut v) = m.sources.lock() else { return };
+    let now = Instant::now();
+    let s = match v.iter_mut().position(|s| s.ip == ip && s.universe == universe) {
+        Some(i) => &mut v[i],
+        None => {
+            v.push(Source {
+                ip,
+                universe,
+                data: [0; DMX_SIZE],
+                len: 0,
+                packets: 0,
+                last: now,
+                rate: 0.0,
+                win_start: now,
+                win_count: 0,
+            });
+            v.sort_by_key(|s| (s.universe, s.ip));
+            let i = v.iter().position(|s| s.ip == ip && s.universe == universe).unwrap_or(0);
+            &mut v[i]
+        }
+    };
+    s.data = [0; DMX_SIZE];
+    s.data[..data.len()].copy_from_slice(data);
+    s.len = data.len();
+    s.packets += 1;
+    s.last = now;
+    s.win_count += 1;
+}
+
+fn tick_rates(m: &Monitor) {
+    let Ok(mut v) = m.sources.lock() else { return };
+    let now = Instant::now();
+    for s in v.iter_mut() {
+        let el = now.duration_since(s.win_start).as_secs_f32();
+        if el >= 1.0 {
+            s.rate = s.win_count as f32 / el;
+            s.win_count = 0;
+            s.win_start = now;
+        }
+    }
+    // forget senders that went quiet a minute ago
+    v.retain(|s| s.last.elapsed() < Duration::from_secs(60));
+}
+
+/// "dieser PC" marker
+pub fn is_own(m: &Monitor, ip: Ipv4Addr) -> bool {
+    m.local_ips.lock().map(|g| g.contains(&ip)).unwrap_or(false)
+}
+
+/// Universe as Net:Sub:Uni plus the plain number
+pub fn universe_label(u: u16) -> String {
+    tf!(
+        "{u} (Net {} · Sub {} · Uni {})",
+        "{u} (net {} · sub {} · uni {})",
+        u >> 8,
+        (u >> 4) & 0x0F,
+        u & 0x0F
+    )
+}
+
+pub fn listening_text(m: &Monitor) -> String {
+    match m.error.lock().ok().and_then(|g| g.clone()) {
+        Some(e) => e,
+        None => t("lauscht auf UDP-Port 6454", "listening on UDP port 6454").into(),
+    }
+}

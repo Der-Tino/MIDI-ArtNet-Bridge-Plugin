@@ -57,6 +57,7 @@ enum Tab {
     Patch,
     Fixtures,
     Library,
+    Monitor,
     Settings,
 }
 
@@ -80,9 +81,26 @@ impl FxEdit {
     }
 }
 
+/// What the test button is held for
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TestTarget {
+    All,
+    /// index into show.fixtures
+    Fixture(usize),
+    /// index into show.patch (all devices of a line)
+    Line(usize),
+}
+
 #[derive(Default)]
 struct UiState {
     tab: Tab,
+    /// test buttons are live only while armed
+    test_armed: bool,
+    /// last pressed test target and until when it stays on after a short click
+    test_target: Option<TestTarget>,
+    test_until: f64,
+    /// Art-Net monitor: selected (sender, universe)
+    mon_sel: Option<(std::net::Ipv4Addr, u16)>,
     initialized: bool,
     info: Option<(bool, String)>,
     dir_edit: String,
@@ -227,7 +245,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     .id_salt("main-scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| match st.tab {
-                        Tab::Live => live_tab(ui, show, &shared, master, st),
+                        Tab::Live => live_tab(ui, show, &shared, master, params.output_enabled.value(), st),
+                        Tab::Monitor => monitor_tab(ui, show, &shared, st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
@@ -974,6 +993,7 @@ fn tab_bar(ui: &mut egui::Ui, st: &mut UiState) {
         (Tab::Patch, "Patch", patch_dirty),
         (Tab::Fixtures, t("Eigene Fixtures", "Custom Fixtures"), fx_dirty),
         (Tab::Library, t("Fixture-Bibliothek", "Fixture Library"), false),
+        (Tab::Monitor, t("Art-Net-Monitor", "Art-Net Monitor"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
     ui.horizontal_wrapped(|ui| {
@@ -995,7 +1015,7 @@ fn tab_bar(ui: &mut egui::Ui, st: &mut UiState) {
 // Live
 // ---------------------------------------------------------------------------
 
-fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st: &mut UiState) {
+fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output_on: bool, st: &mut UiState) {
     let bpm = st.prefs.bpm;
     let fmt = st.prefs.notes;
 
@@ -1020,6 +1040,9 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st: &m
         return;
     }
     let time = ui.input(|i| i.time);
+
+    test_section(ui, show, shared, output_on, st);
+    ui.add_space(6.0);
 
     let all_vals: Vec<Vec<u8>> = show
         .fixtures
@@ -1151,6 +1174,335 @@ fn stage_tile(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Test: armed switch, test look, one momentary button per device / patch line
+fn test_section(ui: &mut egui::Ui, show: &Show, shared: &Shared, output_on: bool, st: &mut UiState) {
+    let now = ui.input(|i| i.time);
+    let mut held: Option<TestTarget> = None;
+    let mut kinds_changed = false;
+
+    section(ui, t("Lampentest", "Fixture test"), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let (txt, fill) = if st.test_armed {
+                (t("TEST SCHARF – zum Entschärfen klicken", "TEST ARMED – click to disarm"), RED)
+            } else {
+                (t("Test scharf schalten", "Arm test"), Color32::from_gray(60))
+            };
+            if ui
+                .add(egui::Button::new(RichText::new(txt).strong().color(Color32::WHITE)).fill(fill))
+                .on_hover_text(t(
+                    "Erst scharf geschaltet tun die Test-Taster etwas – so schickt kein Fehlklick Licht in die Show.",
+                    "The test buttons only work while armed – so a stray click never sends light into the show.",
+                ))
+                .clicked()
+            {
+                st.test_armed = !st.test_armed;
+                st.test_target = None;
+            }
+
+            // test look: which channel types go to full
+            ui.menu_button(t("Test-Look …", "Test look …"), |ui| {
+                ui.label(
+                    RichText::new(t(
+                        "Angehakt = voll (255). Alles andere geht auf den Ruhewert des Kanals.",
+                        "Ticked = full (255). Everything else goes to the channel's rest value.",
+                    ))
+                    .weak()
+                    .small(),
+                );
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for k in config::ChanKind::all() {
+                        let mut on = st.prefs.test_kinds.contains(&k);
+                        let warn = matches!(
+                            k,
+                            config::ChanKind::Shutter | config::ChanKind::Fog | config::ChanKind::Effect
+                        );
+                        let label = if warn {
+                            RichText::new(k.label()).color(YELLOW)
+                        } else {
+                            RichText::new(k.label())
+                        };
+                        if ui.checkbox(&mut on, label).changed() {
+                            st.prefs.test_kinds.retain(|x| *x != k);
+                            if on {
+                                st.prefs.test_kinds.push(k);
+                            }
+                            kinds_changed = true;
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button(t("Standard (Dimmer + Farben)", "Default (dimmer + colours)")).clicked() {
+                    st.prefs.test_kinds = config::default_test_kinds();
+                    kinds_changed = true;
+                }
+            });
+            if !output_on {
+                ui.colored_label(YELLOW, t("Ausgabe ist aus – der Test sendet nichts.", "Output is off – the test sends nothing."));
+            }
+        });
+
+        if !st.test_armed {
+            ui.label(
+                RichText::new(t(
+                    "Scharf schalten, dann einen Taster gedrückt halten (oder kurz klicken = 1 s): das Gerät geht auf \
+                     den Test-Look und überschreibt dabei MIDI, Master und Blackout.",
+                    "Arm, then hold a button (or click = 1 s): the device shows the test look and overrides MIDI, \
+                     master and blackout while doing so.",
+                ))
+                .weak()
+                .small(),
+            );
+            return;
+        }
+
+        let mut button = |ui: &mut egui::Ui, target: TestTarget, label: String| {
+            let lit = st.test_target == Some(target) && now < st.test_until;
+            let mut b = egui::Button::new(label);
+            if lit {
+                b = b.fill(YELLOW.gamma_multiply(0.6));
+            }
+            let r = ui.add(b);
+            if r.is_pointer_button_down_on() {
+                held = Some(target);
+            }
+            if r.clicked() || r.drag_started() {
+                st.test_target = Some(target);
+                st.test_until = now + 1.0;
+            }
+        };
+        ui.horizontal_wrapped(|ui| {
+            button(ui, TestTarget::All, t("Alle Geräte", "All devices").into());
+            for (li, e) in show.patch.iter().enumerate() {
+                if e.count > 1 {
+                    button(ui, TestTarget::Line(li), tf!("{} (alle {})", "{} (all {})", e.name, e.count));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (fi, f) in show.fixtures.iter().enumerate() {
+                button(ui, TestTarget::Fixture(fi), f.name.clone());
+            }
+        });
+    });
+    if kinds_changed {
+        st.prefs_dirty = true;
+    }
+
+    if !st.test_armed {
+        shared.clear_test();
+        return;
+    }
+    if let Some(h) = held {
+        st.test_target = Some(h);
+        st.test_until = st.test_until.max(now + 0.05);
+    }
+    let target = match st.test_target {
+        Some(tg) if now < st.test_until || held.is_some() => tg,
+        _ => {
+            shared.clear_test();
+            return;
+        }
+    };
+
+    // which fixtures
+    let idx: Vec<usize> = match target {
+        TestTarget::All => (0..show.fixtures.len()).collect(),
+        TestTarget::Fixture(i) => vec![i],
+        TestTarget::Line(li) => match show.patch.get(li) {
+            Some(e) => (0..e.count)
+                .filter_map(|k| {
+                    let start = show.instance_start(e, k).0;
+                    show.fixtures
+                        .iter()
+                        .position(|f| f.universe == e.universe && f.slot(0) == start)
+                })
+                .collect(),
+            None => Vec::new(),
+        },
+    };
+    let mut slots: Vec<(usize, usize, u8)> = Vec::new();
+    for i in idx {
+        let Some(f) = show.fixtures.get(i) else { continue };
+        let Some(b) = shared.buffer_for_universe(f.universe) else { continue };
+        for (c, ch) in f.channels.iter().enumerate() {
+            let v = if st.prefs.test_kinds.contains(&ch.kind) { 255 } else { ch.rest };
+            slots.push((b, f.slot(c), v));
+        }
+    }
+    shared.set_test(&slots);
+}
+
+/// Art-Net monitor: who sends what on the network
+fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
+    let m = crate::monitor::touch();
+    let sources: Vec<crate::monitor::Source> = m.sources.lock().map(|g| g.clone()).unwrap_or_default();
+    let err = m.error.lock().ok().and_then(|g| g.clone());
+
+    section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let col = if err.is_some() { RED } else { GREEN };
+            ui.colored_label(col, crate::monitor::listening_text(&m));
+            ui.label("·");
+            ui.label(tf!("{} Sender", "{} senders", sources.iter().filter(|s| s.active()).count()));
+            if ui.small_button(t("Liste leeren", "Clear list")).clicked() {
+                crate::monitor::clear();
+                st.mon_sel = None;
+            }
+        });
+        ui.label(
+            RichText::new(t(
+                "Zeigt jedes Art-Net-DMX-Paket, das dieser Rechner sieht: Broadcasts und Pakete an diesen PC. \
+                 Unicast zwischen anderen Geräten (z. B. Pult → Node) kommt hier nicht an.",
+                "Shows every Art-Net DMX packet this computer sees: broadcasts and packets sent to this PC. \
+                 Unicast between other devices (e.g. desk → node) does not arrive here.",
+            ))
+            .weak()
+            .small(),
+        );
+
+        // conflicts: one universe, several active senders
+        let mut unis: Vec<u16> = sources.iter().filter(|s| s.active()).map(|s| s.universe).collect();
+        unis.sort_unstable();
+        unis.dedup();
+        for u in unis {
+            let who: Vec<String> = sources
+                .iter()
+                .filter(|s| s.active() && s.universe == u)
+                .map(|s| s.ip.to_string())
+                .collect();
+            if who.len() > 1 {
+                ui.colored_label(
+                    RED,
+                    tf!(
+                        "Universum {u}: {} Sender gleichzeitig ({}) – die Lampen springen zwischen beiden hin und her.",
+                        "Universe {u}: {} senders at once ({}) – the fixtures jump back and forth between them.",
+                        who.len(),
+                        who.join(", ")
+                    ),
+                );
+            }
+        }
+        let mine: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
+
+        ui.add_space(4.0);
+        if sources.is_empty() {
+            ui.label(RichText::new(t("Noch keine Art-Net-Pakete empfangen.", "No Art-Net packets received yet.")).weak());
+            return;
+        }
+        egui::Grid::new("mongrid").striped(true).num_columns(6).show(ui, |ui| {
+            for h in [
+                t("Universum", "Universe"),
+                t("Sender", "Sender"),
+                t("Pakete/s", "Packets/s"),
+                t("zuletzt", "last"),
+                t("Kanäle > 0", "Channels > 0"),
+                "",
+            ] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for s in &sources {
+                let sel = st.mon_sel == Some((s.ip, s.universe));
+                let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
+                if ui
+                    .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
+                    .clicked()
+                {
+                    st.mon_sel = Some((s.ip, s.universe));
+                }
+                let mut who = s.ip.to_string();
+                if crate::monitor::is_own(&m, s.ip) {
+                    who.push_str(t("  (dieser PC)", "  (this PC)"));
+                }
+                ui.colored_label(col, who);
+                ui.colored_label(col, format!("{:.0}", s.rate));
+                let ago = s.last.elapsed().as_secs_f32();
+                ui.colored_label(col, if ago < 1.0 { t("jetzt", "now").to_string() } else { format!("{ago:.0} s") });
+                ui.colored_label(col, s.data[..s.len].iter().filter(|v| **v > 0).count().to_string());
+                if mine.contains(&s.universe) && !crate::monitor::is_own(&m, s.ip) && s.active() {
+                    ui.colored_label(YELLOW, t("nutzt auch diese Bridge", "also used by this bridge"));
+                } else {
+                    ui.label("");
+                }
+                ui.end_row();
+            }
+        });
+    });
+
+    // channel view of the selected sender
+    let sel = st.mon_sel.and_then(|(ip, u)| sources.iter().find(|s| s.ip == ip && s.universe == u));
+    let Some(s) = sel.or(sources.first()) else { return };
+    ui.add_space(6.0);
+    section(
+        ui,
+        &tf!("Kanäle – Universum {} von {}", "Channels – universe {} from {}", s.universe, s.ip),
+        |ui| {
+            let w = ui.available_width();
+            let cols: usize = if w >= 32.0 * 25.0 + 40.0 { 32 } else { 16 };
+            let cw = ((w - 40.0) / cols as f32).clamp(20.0, 30.0);
+            let ch = 18.0;
+            let rows = config::DMX_SIZE.div_ceil(cols);
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(40.0 + cw * cols as f32, ch * rows as f32), egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            for r in 0..rows {
+                let y = rect.min.y + r as f32 * ch;
+                p.text(
+                    egui::pos2(rect.min.x + 34.0, y + ch / 2.0),
+                    egui::Align2::RIGHT_CENTER,
+                    (r * cols + 1).to_string(),
+                    egui::FontId::monospace(10.0),
+                    Color32::from_gray(130),
+                );
+                for c in 0..cols {
+                    let i = r * cols + c;
+                    if i >= config::DMX_SIZE {
+                        break;
+                    }
+                    let v = if i < s.len { s.data[i] } else { 0 };
+                    let cell = egui::Rect::from_min_size(
+                        egui::pos2(rect.min.x + 40.0 + c as f32 * cw, y),
+                        egui::vec2(cw - 1.0, ch - 1.0),
+                    );
+                    let k = v as f32 / 255.0;
+                    let bg = Color32::from_rgb(
+                        (0x1C as f32 + (0xF2 - 0x1C) as f32 * k) as u8,
+                        (0x22 as f32 + (0xB7 - 0x22) as f32 * k) as u8,
+                        (0x2B as f32 + (0x05 - 0x2B) as f32 * k) as u8,
+                    );
+                    p.rect_filled(cell, 2.0, bg);
+                    if v > 0 {
+                        p.text(
+                            cell.center(),
+                            egui::Align2::CENTER_CENTER,
+                            v.to_string(),
+                            egui::FontId::monospace(9.5),
+                            if k > 0.5 { Color32::BLACK } else { Color32::WHITE },
+                        );
+                    }
+                }
+            }
+            if let Some(pos) = resp.hover_pos() {
+                let c = ((pos.x - rect.min.x - 40.0) / cw).floor();
+                let r = ((pos.y - rect.min.y) / ch).floor();
+                if c >= 0.0 && (c as usize) < cols && r >= 0.0 {
+                    let i = r as usize * cols + c as usize;
+                    if i < config::DMX_SIZE {
+                        let v = if i < s.len { s.data[i] } else { 0 };
+                        resp.on_hover_text(tf!(
+                            "DMX-Kanal {}: {v} ({:.0} %)",
+                            "DMX channel {}: {v} ({:.0} %)",
+                            i + 1,
+                            v as f32 / 2.55
+                        ));
+                    }
+                }
+            }
+        },
+    );
+    let _ = shared;
+}
+
 fn fader_block(
     ui: &mut egui::Ui,
     show: &Show,
@@ -1500,7 +1852,7 @@ fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
 }
 
 /// Channel dialog: channels of one patch line as a matrix (rows = channels, columns = devices),
-/// "shared by all devices" per channel
+/// (read-only overview; several devices on one note: groups)
 fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
     let Some(i) = st.ch_edit else { return };
     if i >= st.patch.len() {
@@ -1578,15 +1930,6 @@ fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                     );
                 }
             });
-            if n < 2 {
-                ui.label(
-                    RichText::new(t(
-                        "„Gemeinsam“ gibt es ab Anzahl 2 in dieser Zeile.",
-                        "“Shared” needs a count of 2 or more in this line.",
-                    ))
-                    .weak(),
-                );
-            }
             ui.add_space(4.0);
             egui::ScrollArea::both()
                 .max_height((ui.available_height() - 40.0).max(120.0))
@@ -1594,15 +1937,11 @@ fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                 .show(ui, |ui| {
                     egui::Grid::new("chgrid")
                         .striped(true)
-                        .num_columns(3 + cols)
+                        .num_columns(2 + cols)
                         .min_col_width(28.0)
                         .show(ui, |ui| {
                             ui.label(RichText::new(t("DMX-Kanal", "DMX ch.")).strong());
                             ui.label(RichText::new(t("Funktion", "Function")).strong());
-                            ui.label(RichText::new(t("gemeinsam", "shared")).strong()).on_hover_text(tf!(
-                                "Haken: eine Note steuert diesen Kanal bei allen {n} Geräten",
-                                "Ticked: one note drives this channel on all {n} devices"
-                            ));
                             for k in 0..cols {
                                 ui.label(RichText::new(tf!("Gerät {}", "Dev. {}", k + 1)).strong());
                             }
@@ -1611,31 +1950,8 @@ fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                                 let c1 = (ci + 1) as u16;
                                 ui.label(c1.to_string());
                                 ui.label(name.as_str());
-                                let mut on = st.patch[i].shared.contains(&c1);
-                                if ui.add_enabled(n > 1, egui::Checkbox::without_text(&mut on)).changed() {
-                                    let sh = &mut st.patch[i].shared;
-                                    sh.retain(|c| *c != c1);
-                                    if on {
-                                        sh.push(c1);
-                                        sh.sort_unstable();
-                                    }
-                                }
-                                let first = midi_of(0, ci);
                                 for k in 0..cols {
-                                    let own = midi_of(k, ci);
-                                    if on && n > 1 {
-                                        let r = ui.label(RichText::new(cell(first)).monospace().color(YELLOW));
-                                        if k > 0 {
-                                            r.on_hover_text(tf!(
-                                                "Gemeinsam: gesteuert von {} (Gerät 1). Die eigene Note {} geht auch.",
-                                                "Shared: driven by {} (device 1). Its own note {} still works.",
-                                                cell(first),
-                                                cell(own)
-                                            ));
-                                        }
-                                    } else {
-                                        ui.label(RichText::new(cell(own)).monospace());
-                                    }
+                                    ui.label(RichText::new(cell(midi_of(k, ci))).monospace());
                                 }
                                 ui.end_row();
                             }
@@ -1653,10 +1969,8 @@ fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                 });
             ui.label(
                 RichText::new(t(
-                    "Jedes Gerät behält seine eigene DMX-Adresse. Gemeinsame Kanäle: die Note von Gerät 1 steuert alle, \
-                     die einzelnen Noten bleiben spielbar – der höhere Wert gewinnt.",
-                    "Each device keeps its own DMX address. Shared channels: the note of device 1 drives all of them, \
-                     the individual notes still work – the higher value wins.",
+                    "Jedes Gerät hat seine eigenen Noten. Mehrere Geräte mit einer Note steuern: Patch → Gruppen.",
+                    "Every device has its own notes. To drive several devices with one note: Patch → Groups.",
                 ))
                 .weak()
                 .small(),
@@ -1877,69 +2191,70 @@ fn plan_rows(show: &Show) -> Vec<PlanRow> {
         .collect()
 }
 
-fn dip_text(a: u16) -> String {
-    (0..9)
-        .filter(|b| (a >> b) & 1 == 1)
-        .map(|b| (b + 1).to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// DIP switches 1–9 like on the fixture: lever up = ON (yellow), numbers below
+/// DIP switches 1–9 like on the fixture: lever up = ON (yellow), switch number on the lever
 fn dip_switches(ui: &mut egui::Ui, a: u16) {
-    let w = 13.0;
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(9.0 * w + 2.0, 30.0), egui::Sense::hover());
+    let w = 17.0;
+    let h = 26.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(9.0 * w + 2.0, h), egui::Sense::hover());
     let p = ui.painter();
     let body_col = Color32::from_rgb(0x2B, 0x35, 0x42);
     for b in 0..9 {
         let on = (a >> b) & 1 == 1;
         let x = rect.min.x + 1.0 + b as f32 * w;
-        let body = egui::Rect::from_min_size(egui::pos2(x, rect.min.y), egui::vec2(w - 3.0, 18.0));
+        let body = egui::Rect::from_min_size(egui::pos2(x, rect.min.y), egui::vec2(w - 3.0, h));
         p.rect_filled(body, 2.0, body_col);
+        let lever_h = h / 2.0 - 1.0;
         let lever = if on {
-            egui::Rect::from_min_size(body.min + egui::vec2(1.5, 1.5), egui::vec2(w - 6.0, 7.5))
+            egui::Rect::from_min_size(body.min + egui::vec2(1.0, 1.0), egui::vec2(w - 5.0, lever_h))
         } else {
-            egui::Rect::from_min_size(body.min + egui::vec2(1.5, 9.0), egui::vec2(w - 6.0, 7.5))
+            egui::Rect::from_min_size(body.min + egui::vec2(1.0, h / 2.0), egui::vec2(w - 5.0, lever_h))
         };
-        p.rect_filled(
-            lever,
-            1.0,
-            if on { YELLOW } else { Color32::from_gray(120) },
-        );
+        p.rect_filled(lever, 1.5, if on { YELLOW } else { Color32::from_gray(95) });
         p.text(
-            egui::pos2(body.center().x, rect.min.y + 25.0),
+            lever.center(),
             egui::Align2::CENTER_CENTER,
             (b + 1).to_string(),
-            egui::FontId::monospace(9.0),
-            if on { YELLOW } else { Color32::from_gray(140) },
+            egui::FontId::monospace(10.0),
+            if on { Color32::BLACK } else { Color32::from_gray(225) },
         );
     }
     let _ = resp.on_hover_text(tf!(
-        "Adresse {a:03}: Schalter {} auf ON (Hebel oben), alle anderen aus. Schalter 1 links.",
-        "Address {a:03}: switches {} ON (lever up), all others off. Switch 1 on the left.",
-        dip_text(a)
+        "Adresse {a}: Schalter {} auf ON (Hebel oben), alle anderen aus.",
+        "Address {a}: switches {} ON (lever up), all others off.",
+        dip_list(a)
     ));
 }
 
-/// The same as SVG for the printed plan (prints without "background graphics")
+/// "1, 4" – switches that are on
+fn dip_list(a: u16) -> String {
+    let v: Vec<String> = (0..9).filter(|b| (a >> b) & 1 == 1).map(|b| (b + 1).to_string()).collect();
+    if v.is_empty() {
+        "–".into()
+    } else {
+        v.join(", ")
+    }
+}
+
+/// The same as SVG for the printed plan (SVG prints even without "background graphics")
 fn dip_svg(a: u16) -> String {
     let mut s = String::from(
-        "<svg class=\"dip\" viewBox=\"0 0 128 40\" width=\"128\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">\
-         <text x=\"0\" y=\"7\" font-size=\"7\" font-weight=\"bold\">ON ▲</text>",
+        "<svg class=\"dip\" viewBox=\"0 0 150 38\" width=\"150\" height=\"38\" xmlns=\"http://www.w3.org/2000/svg\">\
+         <text x=\"0\" y=\"7\" font-size=\"7\" font-weight=\"bold\" font-family=\"Arial\">ON</text>",
     );
     for b in 0..9u16 {
         let on = (a >> b) & 1 == 1;
-        let x = 1 + b * 14;
+        let x = 14 + b * 15;
+        let ly = if on { 1 } else { 18 };
         s.push_str(&format!(
-            "<rect x=\"{x}\" y=\"9\" width=\"12\" height=\"20\" rx=\"1.5\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"1\"/>\
-             <rect x=\"{}\" y=\"{}\" width=\"8\" height=\"8\" fill=\"{}\" stroke=\"#000\" stroke-width=\"0.8\"/>\
-             <text x=\"{}\" y=\"38\" font-size=\"8\" text-anchor=\"middle\" font-weight=\"{}\">{}</text>",
-            x + 2,
-            if on { 11 } else { 19 },
+            "<rect x=\"{x}\" y=\"0.5\" width=\"14\" height=\"35\" rx=\"1.5\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"1\"/>\
+             <rect x=\"{}\" y=\"{}\" width=\"11\" height=\"16\" rx=\"1\" fill=\"{}\" stroke=\"#000\" stroke-width=\"0.8\"/>\
+             <text x=\"{}\" y=\"{}\" font-size=\"9\" font-family=\"Arial\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
+            x + 1.5,
+            ly as f32 + 0.5,
             if on { "#000" } else { "#fff" },
-            x + 6,
-            if on { "bold" } else { "normal" },
+            x + 7,
+            ly + 12,
+            if on { "#fff" } else { "#000" },
             b + 1
         ));
     }
@@ -1947,76 +2262,50 @@ fn dip_svg(a: u16) -> String {
     s
 }
 
-fn plan_text(rows: &[PlanRow], dip: bool) -> String {
+fn plan_text(rows: &[PlanRow]) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "{}\t{}\t{}\t{}\t{}\n",
         t("Gerät", "Device"),
         t("Universum", "Universe"),
-        if dip { t("DIP an", "DIP on") } else { t("Adresse", "Address") },
-        t("DMX-Kanäle", "DMX channels"),
+        t("Startadresse (DMX-Kanäle)", "Start address (DMX channels)"),
+        t("DIP an", "DIP on"),
         "MIDI"
     ));
     for r in rows {
-        let set = if dip { dip_text(r.address) } else { format!("{:03}", r.address) };
         out.push_str(&format!(
-            "{}\t{} ({})\t{}\t{}–{}\t{}\n",
+            "{}\t{} ({})\t{} ({}–{})\t{}\t{}\n",
             r.name,
             r.universe,
             r.output,
-            set,
+            r.address,
             r.address,
             r.address as usize + r.len.max(1) - 1,
+            dip_list(r.address),
             r.midi
         ));
     }
     out
 }
 
-fn plan_html(rows: &[PlanRow], dip: bool, patch: &str) -> String {
-    let esc = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
+fn plan_html(rows: &[PlanRow], patch: &str) -> String {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let mut body = String::new();
     for r in rows {
-        let set =
-            if dip {
-                let on = dip_text(r.address);
-                format!(
-                "{}<div class=\"on\">{}: <b>{}</b> <span class=\"addr\">({} {:03})</span></div>",
-                dip_svg(r.address),
-                t("auf ON", "ON"),
-                if on.is_empty() { "–".into() } else { on.replace(' ', ", ") },
-                t("Adresse", "address"),
-                r.address
-            )
-            } else {
-                format!("<b class=\"big\">{:03}</b>", r.address)
-            };
         body.push_str(&format!(
-            "<tr{}><td>{}</td><td>{} · {}</td><td>{}</td><td>{}–{}</td><td>{}</td></tr>\n",
+            "<tr{}><td>{}</td><td>{} · {}</td><td><span class=\"big\">{}</span><span class=\"rest\">–{}</span></td>\
+             <td>{}<div class=\"on\">ON: <b>{}</b></div></td><td>{}</td></tr>\n",
             if r.problem { " class=\"bad\"" } else { "" },
             esc(&r.name),
             r.universe,
             esc(&r.output),
-            set,
             r.address,
             r.address as usize + r.len.max(1) - 1,
+            dip_svg(r.address),
+            dip_list(r.address),
             esc(&r.midi)
         ));
     }
-    let legend = if dip {
-        t(
-            "<p class=\"legend\">DIP-Schalter: <b>schwarzes Kästchen oben = ON</b>, unten = aus. Schalter 1 ist links. \
-             Schalter 10 (falls vorhanden) bleibt aus, außer die Anleitung der Lampe sagt etwas anderes.</p>",
-            "<p class=\"legend\">DIP switches: <b>black square at the top = ON</b>, at the bottom = off. Switch 1 is on \
-             the left. Switch 10 (if present) stays off unless the fixture's manual says otherwise.</p>",
-        )
-    } else {
-        ""
-    };
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title><style>\
          @page{{size:A4 portrait;margin:12mm}}\
@@ -2027,28 +2316,32 @@ fn plan_html(rows: &[PlanRow], dip: bool, patch: &str) -> String {
          table{{border-collapse:collapse;width:100%;table-layout:fixed}}\
          th,td{{border:1px solid #888;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}}\
          th{{background:#eee}}tr{{page-break-inside:avoid}}thead{{display:table-header-group}}\
-         col.c1{{width:26%}}col.c2{{width:17%}}col.c3{{width:{w3}%}}col.c4{{width:{w4}%}}col.c5{{width:{w5}%}}\
-         .big{{font-size:15pt}}.dip{{display:block}}.on{{font-size:9pt;margin-top:1mm}}.addr{{color:#555}}\
+         col.c1{{width:24%}}col.c2{{width:16%}}col.c3{{width:14%}}col.c4{{width:30%}}col.c5{{width:16%}}\
+         .big{{font-size:16pt;font-weight:bold}}.rest{{color:#555}}.dip{{display:block}}.on{{font-size:9pt;margin-top:1mm}}\
          .legend{{font-size:9.5pt;border:1px solid #888;padding:2mm 3mm}}.bad td{{color:#c00}}</style></head><body>\
-         <h1>{title}</h1><p>{patch}</p>{legend}<table><colgroup><col class=\"c1\"><col class=\"c2\"><col class=\"c3\">\
-         <col class=\"c4\"><col class=\"c5\"></colgroup>\
+         <h1>{title}</h1><p>{patch}</p><p class=\"legend\">{legend}</p>\
+         <table><colgroup><col class=\"c1\"><col class=\"c2\"><col class=\"c3\"><col class=\"c4\"><col class=\"c5\"></colgroup>\
          <thead><tr><th>{h1}</th><th>{h2}</th><th>{h3}</th><th>{h4}</th><th>MIDI</th></tr></thead><tbody>\n{body}</tbody></table>\
          <script>window.onload=function(){{window.print()}}</script></body></html>",
         title = t("Adress-Plan", "Address plan"),
         patch = esc(patch),
-        legend = legend,
-        w3 = if dip { 29 } else { 15 },
-        w4 = if dip { 11 } else { 16 },
-        w5 = if dip { 17 } else { 26 },
+        legend = t(
+            "<b>Große Zahl</b> = Startadresse, die du am Display der Lampe einstellst. \
+             Lampen mit DIP-Schaltern: <b>schwarzer Hebel oben = ON</b>, Schalter 1 links; Schalter 10 (falls vorhanden) bleibt aus, \
+             außer die Anleitung sagt etwas anderes.",
+            "<b>Big number</b> = start address to set on the fixture's display. \
+             Fixtures with DIP switches: <b>black lever up = ON</b>, switch 1 on the left; switch 10 (if present) stays off \
+             unless the manual says otherwise.",
+        ),
         h1 = t("Gerät", "Device"),
         h2 = t("Universum · Ausgang", "Universe · output"),
-        h3 = if dip { t("DIP-Schalter", "DIP switches") } else { t("Startadresse", "Start address") },
-        h4 = t("DMX-Kanäle", "DMX channels"),
+        h3 = t("Adresse", "Address"),
+        h4 = t("DIP-Schalter", "DIP switches"),
     )
 }
 
-/// Address plan: what to set on each fixture (display address or DIP switches)
-fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut UiState) {
+/// Address plan: what to set on each fixture – display address and DIP switches side by side
+fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut UiState) {
     egui::CollapsingHeader::new(t(
         "Adress-Plan – was an jeder Lampe einzustellen ist",
         "Address plan – what to set on each fixture",
@@ -2056,22 +2349,17 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut 
     .id_salt("addrplan")
     .show(ui, |ui| {
         let rows = plan_rows(show);
-        let mut dip = st.prefs.address_dip;
         ui.horizontal_wrapped(|ui| {
-            ui.label(t("Anzeige:", "Show:"));
-            ui.selectable_value(&mut dip, false, t("Adresse (Display)", "Address (display)"));
-            ui.selectable_value(&mut dip, true, t("DIP-Schalter", "DIP switches"));
-            ui.separator();
             if ui.button(t("Als Text kopieren", "Copy as text")).clicked() {
-                ui.ctx().copy_text(plan_text(&rows, dip));
+                ui.ctx().copy_text(plan_text(&rows));
             }
             if ui
                 .button(t("Drucken / PDF", "Print / PDF"))
-                .on_hover_text(t("Öffnet den Plan im Browser zum Drucken", "Opens the plan in the browser for printing"))
+                .on_hover_text(t("Öffnet den Plan im Browser zum Drucken (A4)", "Opens the plan in the browser for printing (A4)"))
                 .clicked()
             {
                 let path = show.dir.join("adress-plan.html");
-                if std::fs::write(&path, plan_html(&rows, dip, &show.patch_file)).is_ok() {
+                if std::fs::write(&path, plan_html(&rows, &show.patch_file)).is_ok() {
                     open_path(&path);
                 }
             }
@@ -2079,10 +2367,6 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut 
                 ui.colored_label(YELLOW, t("zeigt den gespeicherten Stand", "shows the saved state"));
             }
         });
-        if dip != st.prefs.address_dip {
-            st.prefs.address_dip = dip;
-            save_prefs(params, st);
-        }
         if rows.is_empty() {
             ui.label(RichText::new(t("Noch keine Geräte gepatcht.", "No devices patched yet.")).weak());
             return;
@@ -2091,8 +2375,8 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut 
             for h in [
                 t("Gerät", "Device"),
                 t("Universum · Ausgang", "Universe · output"),
-                if dip { t("DIP-Schalter", "DIP switches") } else { t("An der Lampe", "On the fixture") },
-                t("DMX-Kanäle", "DMX channels"),
+                t("Adresse (Display)", "Address (display)"),
+                t("oder DIP-Schalter", "or DIP switches"),
                 "MIDI",
             ] {
                 ui.label(RichText::new(h).strong());
@@ -2102,12 +2386,23 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut 
                 let col = if r.problem { RED } else { ui.visuals().text_color() };
                 ui.colored_label(col, r.name.as_str());
                 ui.label(RichText::new(format!("{} · {}", r.universe, r.output)).weak());
-                if dip {
-                    dip_switches(ui, r.address);
-                } else {
-                    ui.label(RichText::new(format!("{:03}", r.address)).monospace().strong().color(YELLOW));
-                }
-                ui.colored_label(col, format!("{}–{}", r.address, r.address as usize + r.len.max(1) - 1));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(
+                        RichText::new(r.address.to_string())
+                            .monospace()
+                            .strong()
+                            .size(15.0)
+                            .color(if r.problem { RED } else { YELLOW }),
+                    )
+                    .on_hover_text(t("Diese Startadresse an der Lampe einstellen", "Set this start address on the fixture"));
+                    ui.label(
+                        RichText::new(format!("–{}", r.address as usize + r.len.max(1) - 1))
+                            .monospace()
+                            .weak(),
+                    );
+                });
+                dip_switches(ui, r.address);
                 ui.label(RichText::new(r.midi.as_str()).monospace().small());
                 ui.end_row();
             }
@@ -2433,17 +2728,12 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     }
 
                     ui.horizontal(|ui| {
-                        let shared_n = e.shared.len();
-                        let label = if shared_n > 0 && e.count > 1 {
-                            tf!("Kanäle … ({shared_n} gem.)", "Channels … ({shared_n} shared)")
-                        } else {
-                            t("Kanäle …", "Channels …").to_string()
-                        };
+                        let label = t("Kanäle …", "Channels …").to_string();
                         if ui
                             .add_enabled(len > 0, egui::Button::new(label))
                             .on_hover_text(t(
-                                "Alle Kanäle der Zeile mit ihren MIDI-Noten; hier legst du gemeinsame Kanäle fest",
-                                "All channels of the line with their MIDI notes; set shared channels here",
+                                "Alle Kanäle der Zeile mit ihren MIDI-Noten",
+                                "All channels of the line with their MIDI notes",
                             ))
                             .clicked()
                         {
@@ -3700,7 +3990,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     ui.add_space(6.0);
 
     // ---- row 3: display (left) | config folder (right) ----
-    let mut prefs = st.prefs;
+    let mut prefs = st.prefs.clone();
     let mut window_reset = false;
     let mut dir_action: Option<u8> = None;
     let dir_edit = &mut st.dir_edit;
@@ -3797,8 +4087,8 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
 
     if prefs != st.prefs {
         let lang_changed = prefs.english != st.prefs.english;
-        st.prefs = prefs;
         i18n::set_english(prefs.english);
+        st.prefs = prefs;
         save_prefs(params, st);
         if lang_changed {
             shared.reload_request.store(true, Relaxed);

@@ -103,7 +103,9 @@ Tipps:
 *Einstellungen → Ausgänge je Universum*: Pro Universum **Art-Net** (Standard-IP oder eigene IP),
 **Enttec DMX USB Pro** (und kompatible wie DMXking ultraDMX), **Open DMX / FTDI-Adapter** oder
 **uDMX** wählen. Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
-ihm ein MIDI-Kanal zugeordnet ist.
+ihm ein MIDI-Kanal zugeordnet ist. Oben im Fenster stehen alle Ausgänge mit ihren Universen, dem
+Adapter, dem Port und ob er antwortet (grün), offen aber nicht bestätigt ist (gelb – ein Open DMX
+kann nie antworten) oder nicht verbunden (rot).
 
 - Enttec Pro, Open DMX und andere FTDI-Adapter brauchen den
   [FTDI-VCP-Treiber](https://ftdichip.com/drivers/vcp-drivers/) (bei macOS und Linux eingebaut).
@@ -118,18 +120,25 @@ die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. D
 DMX USB, uDMX), ordnet Universen ohne MIDI-Kanal freie Kanäle zu und kopiert **deine eigenen
 QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
 
-## Gruppen, gemeinsame Kanäle und Adress-Plan
+## Gruppen und Adress-Plan
 
-- **Gemeinsame Kanäle** (*Patch → ✎ Kanäle*): In einer Zeile mit z. B. Anzahl 8 beim Kanal (etwa
-  Dimmer) „für alle 8 gemeinsam“ anhaken – dann steuert die Note von Gerät 1 diesen Kanal bei allen 8.
-  In der Datei: `… | anzahl=8 | gemeinsam=3`.
+- **Kanäle …** (*Patch*): alle Kanäle einer Zeile mit der Note, die sie bei jedem Gerät steuert.
 - **Gruppen** (*Patch → Gruppen*): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
   einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
-  Gruppen-Kanal (Standard MIDI 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
+  *MIDI-Kanal für Gruppen* (Standard 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
   `gruppe Farbe Rot = Washer:2, Strobe:1` (`@1+8` = nur Gerät 1 und 8 der Zeile).
 - Einzelne Noten funktionieren weiter: **der höhere Wert gewinnt** (HTP, wie am Lichtpult).
-- **Adress-Plan** (*Patch → Adress-Plan*): eine Zeile pro Lampe mit der einzustellenden Startadresse –
-  als Display-Zahl oder DIP-Schalter –, DMX-Kanälen, Ausgang und MIDI-Noten; als Text kopieren oder drucken.
+- **Adress-Plan** (*Patch → Adress-Plan*): eine Zeile pro Lampe mit Startadresse (fürs Display) und
+  DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren oder auf A4 drucken.
+
+## Lampentest und Art-Net-Monitor
+
+- **Lampentest** (*Live*): Test scharf schalten, dann einen Taster halten – alle Geräte, eine ganze
+  Patch-Zeile oder ein einzelnes Gerät (Klick = 1 s an). Überschreibt MIDI, Master und Blackout.
+  Unter *Test-Look* legst du fest, welche Kanaltypen voll gehen (Standard: Dimmer und Farben – kein
+  Strobe, kein Nebel); alles andere geht auf den Ruhewert.
+- **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen
+  pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
 
 ## Das Prinzip
 
@@ -157,10 +166,11 @@ Es gilt immer das letzte Event.
 
 | Tab | Was |
 |---|---|
-| **Live** | Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
+| **Live** | Lampentest, Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
 | **Patch** | mehrere benannte Patches; Geräte hinzufügen, entfernen, umsortieren; Modus, Universum, Adresse, Anzahl |
 | **Eigene Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche) |
 | **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
+| **Art-Net-Monitor** | wer im Netz Art-Net sendet, je Universum, mit allen Kanalwerten |
 | **Einstellungen** | Node-IP und Node-Suche, MIDI-Kanal → Universum/Block, Anzeige, Konfig-Ordner |
 
 Größe (50–200 %) und Sprache stellst du oben rechts ein; die Fenstergröße am Griff unten
@@ -327,4 +337,4 @@ es unter derselben Lizenz und mit Quellcode tun. Ohne jede Gewährleistung.
 
 Eingebundene Fremdkomponenten behalten ihre eigenen, GPL-kompatiblen Lizenzen:
 QLC+-Fixtures (Apache 2.0), NIH-plug (ISC), vst3-sys (GPLv3),
-`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schrift Space Grotesk Bold (SIL OFL 1.1, `assets/fonts/`), serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX.
+`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schrift Space Grotesk Bold (SIL OFL 1.1, `assets/fonts/`), serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Art-Net-Monitor.

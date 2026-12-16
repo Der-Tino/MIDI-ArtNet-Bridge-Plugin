@@ -24,6 +24,8 @@ rusb = { version = "0.9", features = ["vendored"] }
 # Update-Prüfung (GitHub-API, nur lesen)
 ureq = { version = "2", default-features = false, features = ["tls"] }
 serde_json = "1"
+# Art-Net monitor: share UDP port 6454 with other Art-Net software (SO_REUSEADDR)
+socket2 = "0.5"
 
 [profile.release]
 lto = "thin"

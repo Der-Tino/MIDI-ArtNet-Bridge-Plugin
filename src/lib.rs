@@ -21,6 +21,7 @@ mod update;
 mod qlc_import;
 mod inflate;
 mod library;
+mod monitor;
 mod preview;
 mod qxf;
 mod shared;

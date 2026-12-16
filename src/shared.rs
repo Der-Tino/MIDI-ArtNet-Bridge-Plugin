@@ -29,6 +29,14 @@ pub const EV_RELEASE: u32 = 5;
 
 type Row<T> = [T; DMX_SIZE];
 
+const TEST_NONE: u16 = u16::MAX;
+
+/// Milliseconds since the plugin was loaded (for the test timeout)
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
 fn row<T>(f: impl Fn() -> T) -> Row<T> {
     std::array::from_fn(|_| f())
 }
@@ -52,6 +60,12 @@ pub struct Shared {
     /// slot has linked sources (shared channels, groups) → highest value wins
     has_link: [Row<AtomicBool>; MAX_BUFS],
     links: RwLock<HashMap<(usize, usize), Vec<Src>>>,
+
+    /// test button: per slot a fixed value (TEST_NONE = no test), overrides MIDI, master and blackout
+    test: [Row<AtomicU16>; MAX_BUFS],
+    test_on: AtomicBool,
+    /// the GUI renews this while the button is held; if the GUI goes away the test ends by itself
+    test_deadline_ms: AtomicU64,
 
     pub reload_request: AtomicBool,
     pub packets_sent: AtomicU64,
@@ -90,6 +104,9 @@ impl Default for Shared {
             group_vals: std::array::from_fn(|_| AtomicU8::new(0)),
             has_link: std::array::from_fn(|_| row(|| AtomicBool::new(false))),
             links: RwLock::new(HashMap::new()),
+            test: std::array::from_fn(|_| row(|| AtomicU16::new(TEST_NONE))),
+            test_on: AtomicBool::new(false),
+            test_deadline_ms: AtomicU64::new(0),
             reload_request: AtomicBool::new(true),
             packets_sent: AtomicU64::new(0),
             send_errors: AtomicU64::new(0),
@@ -243,12 +260,56 @@ impl Shared {
     /// Ausgabewert inkl. Master (0..1) auf Intensitätskanälen
     #[inline]
     pub fn output_value(&self, b: usize, a: usize, master: f32) -> u8 {
+        if self.test_on.load(Relaxed) {
+            let tv = self.test[b][a].load(Relaxed);
+            if tv != TEST_NONE {
+                return tv as u8;
+            }
+        }
         let v = self.effective_raw(b, a);
         if self.intensity[b][a].load(Relaxed) {
             (v as f32 * master + 0.5) as u8
         } else {
             v
         }
+    }
+
+    /// Test button held: these (buffer, slot, value) are sent instead of the show, for ~0.4 s
+    /// unless renewed. An empty list ends the test.
+    pub fn set_test(&self, slots: &[(usize, usize, u8)]) {
+        self.clear_test();
+        if slots.is_empty() {
+            return;
+        }
+        for &(b, a, v) in slots {
+            if b < MAX_BUFS && a < DMX_SIZE {
+                self.test[b][a].store(v as u16, Relaxed);
+            }
+        }
+        self.test_deadline_ms.store(now_ms() + 400, Relaxed);
+        self.test_on.store(true, Relaxed);
+    }
+
+    pub fn clear_test(&self) {
+        if !self.test_on.swap(false, Relaxed) {
+            return;
+        }
+        for row in &self.test {
+            for x in row.iter() {
+                x.store(TEST_NONE, Relaxed);
+            }
+        }
+    }
+
+    /// Called by the sender: ends a test whose GUI stopped renewing it
+    pub fn expire_test(&self) {
+        if self.test_on.load(Relaxed) && now_ms() > self.test_deadline_ms.load(Relaxed) {
+            self.clear_test();
+        }
+    }
+
+    pub fn test_active(&self) -> bool {
+        self.test_on.load(Relaxed)
     }
 
     pub fn raw_value(&self, b: usize, a: usize) -> u8 {

@@ -54,6 +54,9 @@ pub struct Shared {
     pub discovery_status: Mutex<String>,
     pub discovery_running: AtomicBool,
 
+    /// status of the USB DMX outputs (written by the sender thread)
+    pub usb_status: Mutex<Vec<crate::usb::UsbStatus>>,
+
     /// REAPER API (only when running as CLAP inside REAPER)
     pub reaper: std::sync::OnceLock<crate::reaper::Reaper>,
 }
@@ -78,6 +81,7 @@ impl Default for Shared {
             nodes: Mutex::new(Vec::new()),
             discovery_status: Mutex::new(String::new()),
             discovery_running: AtomicBool::new(false),
+            usb_status: Mutex::new(Vec::new()),
             reaper: std::sync::OnceLock::new(),
         }
     }

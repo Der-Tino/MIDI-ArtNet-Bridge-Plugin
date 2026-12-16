@@ -108,6 +108,11 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut last_frame = [[0u8; DMX_SIZE]; MAX_BUFS];
     let mut last_time: [Option<Instant>; MAX_BUFS] = [None; MAX_BUFS];
 
+    // outputs per universe (config.txt "ausgang N = …"); USB adapters in their own threads
+    let mut outputs: Vec<config::OutputCfg> = Vec::new();
+    let mut usb = crate::usb::UsbManager::default();
+    let mut usb_status_t = Instant::now();
+
     while !stop.load(Relaxed) {
         let now = Instant::now();
 
@@ -123,6 +128,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 fp = config::fingerprint(&dir, &patch);
                 target = SocketAddrV4::new(show.artnet_ip, show.artnet_port);
                 refresh = Duration::from_secs_f32(1.0 / show.refresh_hz);
+                outputs = show.outputs.clone();
+                let wanted: Vec<config::OutKind> = outputs.iter().map(|o| o.kind.clone()).collect();
+                usb.reconcile(&wanted);
                 shared.apply_show(&show);
                 if let Ok(mut g) = shared.show.lock() {
                     *g = Some(Arc::new(show));
@@ -146,44 +154,63 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
 
         // ---- Senden ----
         let mut failed = false;
-        if params.output_enabled.value() {
-            if let Some(sock) = socket.as_ref() {
-                let master = if params.blackout.value() {
-                    0.0
-                } else {
-                    params.master.value().clamp(0.0, 1.0)
+        let enabled = params.output_enabled.value();
+        usb.set_paused(!enabled);
+        if enabled {
+            let master = if params.blackout.value() {
+                0.0
+            } else {
+                params.master.value().clamp(0.0, 1.0)
+            };
+
+            for b in 0..MAX_BUFS {
+                if !shared.buf_active[b].load(Relaxed) {
+                    continue;
+                }
+                for (a, out) in frame.iter_mut().enumerate() {
+                    *out = shared.output_value(b, a, master);
+                }
+                let uni = shared.buf_universe[b].load(Relaxed);
+                let kinds = config::outputs_for(&outputs, uni);
+
+                // USB: hand over the latest frame, the adapter thread does the timing
+                for k in kinds.iter().filter(|k| k.is_usb()) {
+                    usb.set_frame(k, &frame);
+                }
+
+                // Art-Net: keep-alive at the refresh rate, changes right away (max ~44 Hz)
+                let due = match last_time[b] {
+                    None => true,
+                    Some(t) => {
+                        let el = now.duration_since(t);
+                        el >= refresh || (el >= MIN_INTERVAL && frame != last_frame[b])
+                    }
                 };
+                if !due {
+                    continue;
+                }
+                last_frame[b] = frame;
+                last_time[b] = Some(now);
 
-                for b in 0..MAX_BUFS {
-                    if !shared.buf_active[b].load(Relaxed) {
-                        continue;
-                    }
-                    for (a, out) in frame.iter_mut().enumerate() {
-                        *out = shared.output_value(b, a, master);
-                    }
-                    let due = match last_time[b] {
-                        None => true,
-                        Some(t) => {
-                            let el = now.duration_since(t);
-                            el >= refresh || (el >= MIN_INTERVAL && frame != last_frame[b])
-                        }
+                let Some(sock) = socket.as_ref() else { continue };
+                let mut sent_any = false;
+                for k in &kinds {
+                    let dest = match k {
+                        config::OutKind::ArtNet(None) => target,
+                        config::OutKind::ArtNet(Some(ip)) => SocketAddrV4::new(*ip, target.port()),
+                        _ => continue,
                     };
-                    if !due {
-                        continue;
+                    if !sent_any {
+                        seq = if seq == 255 { 1 } else { seq + 1 };
+                        packet[12] = seq;
+                        packet[14] = (uni & 0xFF) as u8; // SubUni
+                        packet[15] = ((uni >> 8) & 0x7F) as u8; // Net
+                        packet[18..].copy_from_slice(&frame);
+                        sent_any = true;
                     }
-
-                    let uni = shared.buf_universe[b].load(Relaxed);
-                    seq = if seq == 255 { 1 } else { seq + 1 };
-                    packet[12] = seq;
-                    packet[14] = (uni & 0xFF) as u8; // SubUni
-                    packet[15] = ((uni >> 8) & 0x7F) as u8; // Net
-                    packet[18..].copy_from_slice(&frame);
-
-                    match sock.send_to(&packet, target) {
+                    match sock.send_to(&packet, dest) {
                         Ok(_) => {
                             shared.packets_sent.fetch_add(1, Relaxed);
-                            last_frame[b] = frame;
-                            last_time[b] = Some(now);
                             if error_shown {
                                 shared.set_net_error(None);
                                 error_shown = false;
@@ -192,13 +219,21 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(e) => {
                             shared.send_errors.fetch_add(1, Relaxed);
-                            shared.set_net_error(Some(crate::tf!("Senden an {target}: {e}", "Sending to {target}: {e}")));
+                            shared.set_net_error(Some(crate::tf!("Senden an {dest}: {e}", "Sending to {dest}: {e}")));
                             error_shown = true;
                             failed = true;
-                            break;
                         }
                     }
                 }
+                if failed {
+                    break;
+                }
+            }
+        }
+        if now.duration_since(usb_status_t) >= Duration::from_millis(300) {
+            usb_status_t = now;
+            if let Ok(mut g) = shared.usb_status.lock() {
+                *g = usb.statuses();
             }
         }
         if failed {

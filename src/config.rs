@@ -468,6 +468,8 @@ pub struct Show {
     pub refresh_hz: f32,
     pub cc_input: bool,
     pub midi: [Option<MidiTarget>; 16],
+    /// Ausgänge je Universum (leer = alles per Art-Net an artnet_ip)
+    pub outputs: Vec<OutputCfg>,
     pub fixtures: Vec<PatchedFixture>,
     pub messages: Vec<Message>,
     /// Patch-Zeilen wie in patch.txt (für den Editor)
@@ -511,6 +513,103 @@ pub struct Settings {
     pub refresh_hz: f32,
     pub cc_input: bool,
     pub midi: [Option<MidiTarget>; 16],
+    pub outputs: Vec<OutputCfg>,
+}
+
+/// Where a universe goes
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum OutKind {
+    /// Art-Net; `None` = the default target (artnet_ip)
+    ArtNet(Option<Ipv4Addr>),
+    /// Enttec DMX USB Pro and compatibles; port "" = find automatically
+    EnttecPro(String),
+    /// Enttec Open DMX / plain FTDI adapters; port "" = find automatically
+    OpenDmx(String),
+    /// Anyma uDMX
+    Udmx,
+    /// send nothing
+    Off,
+}
+
+impl OutKind {
+    pub fn is_usb(&self) -> bool {
+        matches!(self, OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx)
+    }
+
+    /// Text as in config.txt (after "ausgang N =")
+    pub fn to_text(&self) -> String {
+        match self {
+            OutKind::ArtNet(None) => "artnet".into(),
+            OutKind::ArtNet(Some(ip)) => format!("artnet {ip}"),
+            OutKind::EnttecPro(p) if p.is_empty() => "enttec-pro".into(),
+            OutKind::EnttecPro(p) => format!("enttec-pro {p}"),
+            OutKind::OpenDmx(p) if p.is_empty() => "open-dmx".into(),
+            OutKind::OpenDmx(p) => format!("open-dmx {p}"),
+            OutKind::Udmx => "udmx".into(),
+            OutKind::Off => t("aus", "off").into(),
+        }
+    }
+
+    pub fn parse(v: &str) -> Result<OutKind, String> {
+        let mut it = v.split_whitespace();
+        let kind = it.next().unwrap_or("").to_lowercase();
+        let arg = it.collect::<Vec<_>>().join(" ");
+        let port = if arg.eq_ignore_ascii_case("auto") { String::new() } else { arg.clone() };
+        Ok(match kind.as_str() {
+            "artnet" | "art-net" => {
+                if arg.is_empty() {
+                    OutKind::ArtNet(None)
+                } else {
+                    OutKind::ArtNet(Some(
+                        arg.parse().map_err(|_| tf!("ungültige IP '{arg}'", "invalid IP '{arg}'"))?,
+                    ))
+                }
+            }
+            "enttec-pro" | "enttec_pro" | "enttecpro" | "usbpro" | "usb-pro" | "dmxusbpro" => OutKind::EnttecPro(port),
+            "open-dmx" | "open_dmx" | "opendmx" | "ftdi" => OutKind::OpenDmx(port),
+            "udmx" => OutKind::Udmx,
+            "aus" | "off" | "none" | "nichts" => OutKind::Off,
+            _ => {
+                return Err(tf!(
+                    "unbekannter Ausgang '{kind}' (artnet, enttec-pro, open-dmx, udmx, aus)",
+                    "unknown output '{kind}' (artnet, enttec-pro, open-dmx, udmx, off)"
+                ))
+            }
+        })
+    }
+
+    /// Short label for lists and status lines
+    pub fn label(&self) -> String {
+        match self {
+            OutKind::ArtNet(None) => "Art-Net".into(),
+            OutKind::ArtNet(Some(ip)) => format!("Art-Net {ip}"),
+            OutKind::EnttecPro(p) => format!("Enttec Pro {}", if p.is_empty() { "(auto)" } else { p }),
+            OutKind::OpenDmx(p) => format!("Open DMX {}", if p.is_empty() { "(auto)" } else { p }),
+            OutKind::Udmx => "uDMX".into(),
+            OutKind::Off => t("aus", "off").into(),
+        }
+    }
+}
+
+/// One "ausgang N = …" line
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputCfg {
+    pub universe: u16,
+    pub kind: OutKind,
+}
+
+/// Outputs of one universe: the configured ones, or Art-Net to the default target
+pub fn outputs_for(outputs: &[OutputCfg], universe: u16) -> Vec<OutKind> {
+    let v: Vec<OutKind> = outputs
+        .iter()
+        .filter(|o| o.universe == universe)
+        .map(|o| o.kind.clone())
+        .collect();
+    if v.is_empty() {
+        vec![OutKind::ArtNet(None)]
+    } else {
+        v
+    }
 }
 
 impl Show {
@@ -521,7 +620,22 @@ impl Show {
             refresh_hz: self.refresh_hz,
             cc_input: self.cc_input,
             midi: self.midi,
+            outputs: self.outputs.clone(),
         }
+    }
+
+    /// Universes that appear in the patch, the MIDI mapping or the outputs (sorted)
+    pub fn universes_in_use(&self) -> Vec<u16> {
+        let mut v: Vec<u16> = self
+            .patch
+            .iter()
+            .map(|e| e.universe)
+            .chain(self.midi.iter().flatten().map(|m| m.universe))
+            .chain(self.outputs.iter().map(|o| o.universe))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub fn type_info(&self, id: &str) -> Option<&TypeInfo> {
@@ -578,6 +692,7 @@ impl Show {
             refresh_hz: 40.0,
             cc_input: true,
             midi: default_midi_map(),
+            outputs: Vec::new(),
             fixtures: Vec::new(),
             messages: Vec::new(),
             patch: Vec::new(),
@@ -1044,6 +1159,25 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.cc_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
+            _ if key.starts_with("ausgang") || key.starts_with("output") => {
+                let num = key
+                    .trim_start_matches("ausgang")
+                    .trim_start_matches("output")
+                    .trim()
+                    .trim_start_matches(['_', ' '])
+                    .parse::<u16>();
+                match (num, OutKind::parse(v)) {
+                    (Ok(u), Ok(kind)) if u <= MAX_UNIVERSE => show.outputs.push(OutputCfg { universe: u, kind }),
+                    (Ok(_), Err(e)) => show.msg(Level::Error, tf!("config.txt Zeile {ln}: {e}", "config.txt line {ln}: {e}")),
+                    _ => show.msg(
+                        Level::Error,
+                        tf!(
+                            "config.txt Zeile {ln}: 'ausgang <universum> = …' erwartet",
+                            "config.txt line {ln}: expected 'output <universe> = …'"
+                        ),
+                    ),
+                }
+            }
             _ if key.starts_with("midi") => {
                 let num = key[4..].trim().trim_start_matches(['_', ' ']).parse::<usize>();
                 match num {
@@ -1633,6 +1767,17 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
             Some(m) => out.push_str(&format!("{key:<6} = {} {}\n", m.universe, m.block + 1)),
             None => out.push_str(&format!("{key:<6} = {}\n", t("aus", "off"))),
         }
+    }
+    out.push_str(t(
+        "\n# Ausgang je Universum (ohne Eintrag: Art-Net an artnet_ip)\n\
+         #   artnet [IP] | enttec-pro [Port] | open-dmx [Port] | udmx | aus   (Port leer = automatisch)\n",
+        "\n# Output per universe (no entry: Art-Net to artnet_ip)\n\
+         #   artnet [IP] | enttec-pro [port] | open-dmx [port] | udmx | off   (no port = automatic)\n",
+    ));
+    let mut outs = s.outputs.clone();
+    outs.sort_by_key(|o| o.universe);
+    for o in &outs {
+        out.push_str(&format!("{} {} = {}\n", t("ausgang", "output"), o.universe, o.kind.to_text()));
     }
     write_atomic(&dir.join("config.txt"), &out)
 }

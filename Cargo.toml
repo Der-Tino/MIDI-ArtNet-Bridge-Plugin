@@ -1,6 +1,6 @@
 [package]
 name = "dmx_bridge"
-version = "1.2.0-beta.1"
+version = "1.2.0-beta.2"
 edition = "2021"
 description = "MIDI notes → DMX over Art-Net, as a CLAP/VST3 plugin"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,10 @@ crate-type = ["cdylib"]
 nih_plug = { path = "vendor/nih_plug" }
 # Kopie mit öffentlicher set_requested_size() – siehe vendor/nih_plug_egui/VENDORED.md
 nih_plug_egui = { path = "vendor/nih_plug_egui" }
+# USB DMX: Enttec Pro / Open DMX über die serielle Schnittstelle (FTDI)
+serialport = "4"
+# USB DMX: uDMX über libusb (libusb wird mitgebaut)
+rusb = { version = "0.9", features = ["vendored"] }
 
 [profile.release]
 lto = "thin"

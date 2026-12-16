@@ -12,7 +12,8 @@ use nih_plug_egui::{create_egui_editor, widgets::ParamSlider};
 use crate::artnet;
 use crate::config::{
     self, Capability, ChanKind, Effect, FixtureChannel, FixtureType, Level, MidiTarget, NoteFmt,
-    PatchEntry, PatchedFixture, Settings, Show, TileInfo, TypeInfo, UiPrefs, BLOCK_SIZE, UI_SCALES,
+    OutKind, OutputCfg, PatchEntry, PatchedFixture, Settings, Show, TileInfo, TypeInfo, UiPrefs, BLOCK_SIZE,
+    UI_SCALES,
 };
 use crate::i18n::{self, t};
 use crate::library;
@@ -118,6 +119,17 @@ struct UiState {
     patch_list_t: f64,
     patch_new_name: String,
     patch_confirm_delete: bool,
+
+    // QLC+ import
+    qlc_path: String,
+    qlc_found: Vec<std::path::PathBuf>,
+    qlc_scanned: bool,
+    qlc_report: Vec<String>,
+
+    // outputs
+    usb_ports: Vec<crate::usb::PortInfo>,
+    usb_ports_t: f64,
+    out_ip: std::collections::HashMap<u16, String>,
     fx_edit: Option<FxEdit>,
     new_fx_name: String,
     qxf_copy_mode: usize,
@@ -1305,6 +1317,12 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             .weak()
             .small(),
         );
+
+        egui::CollapsingHeader::new(t("Aus QLC+ importieren", "Import from QLC+"))
+            .id_salt("qlcimport")
+            .show(ui, |ui| {
+                qlc_import_ui(ui, show, params, shared, st, dirty, &mut result);
+            });
     });
 
     if let Some(r) = result {
@@ -1313,6 +1331,122 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
         }
         st.patch_list_t = 0.0;
         report(st, shared, r);
+    }
+}
+
+/// QLC+ workspace (.qxw) → new patch, outputs, MIDI channels; own QLC+ fixtures → fixtures/
+fn qlc_import_ui(
+    ui: &mut egui::Ui,
+    show: &Show,
+    params: &BridgeParams,
+    shared: &Shared,
+    st: &mut UiState,
+    dirty: bool,
+    result: &mut Option<Result<String, String>>,
+) {
+    if !st.qlc_scanned {
+        st.qlc_found = crate::qlc_import::find_workspaces();
+        st.qlc_scanned = true;
+        if st.qlc_path.is_empty() {
+            if let Some(p) = st.qlc_found.first() {
+                st.qlc_path = p.display().to_string();
+            }
+        }
+    }
+    ui.label(
+        RichText::new(t(
+            "Übernimmt Geräte (als neuen Patch), Ausgänge je Universum und deine eigenen QLC+-Fixtures. \
+             Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.",
+            "Takes over devices (as a new patch), outputs per universe and your own QLC+ fixtures. \
+             Scenes and chasers don't exist here – the show lives as MIDI in the DAW.",
+        ))
+        .weak()
+        .small(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Workspace (.qxw):", "Workspace (.qxw):"));
+        egui::ComboBox::from_id_salt("qlcfound")
+            .selected_text(
+                std::path::Path::new(&st.qlc_path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| t("– wählen –", "– choose –").into()),
+            )
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                if st.qlc_found.is_empty() {
+                    ui.label(RichText::new(t("keine gefunden", "none found")).weak());
+                }
+                for p in &st.qlc_found {
+                    let txt = p.display().to_string();
+                    if ui.selectable_label(st.qlc_path == txt, txt.as_str()).clicked() {
+                        st.qlc_path = txt;
+                    }
+                }
+            });
+        if ui.button(t("Neu suchen", "Search again")).clicked() {
+            st.qlc_scanned = false;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut st.qlc_path)
+                .hint_text(t("oder vollen Pfad einfügen", "or paste the full path"))
+                .desired_width(420.0),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        let path = std::path::PathBuf::from(st.qlc_path.trim().trim_matches('"'));
+        let ok = path.is_file();
+        if ui
+            .add_enabled(ok && !dirty, egui::Button::new(t("Workspace importieren", "Import workspace")))
+            .on_hover_text(if dirty {
+                t("Erst die Patch-Änderungen speichern oder verwerfen.", "Save or discard your patch changes first.")
+            } else {
+                t(
+                    "Legt einen neuen Patch an und aktiviert ihn; Ausgänge und MIDI-Kanäle landen in config.txt.",
+                    "Creates and activates a new patch; outputs and MIDI channels go into config.txt.",
+                )
+            })
+            .clicked()
+        {
+            match crate::qlc_import::import_workspace(&show.dir, &path, &show.settings()) {
+                Ok(rep) => {
+                    switch_patch(params, shared, &rep.patch_name);
+                    st.qlc_report = rep.lines.clone();
+                    *result = Some(Ok(tf!(
+                        "{} Gerät(e) als Patch „{}“ importiert",
+                        "{} device(s) imported as patch “{}”",
+                        rep.devices,
+                        rep.patch_name
+                    )));
+                }
+                Err(e) => *result = Some(Err(e)),
+            }
+        }
+        if ui
+            .button(t("Nur eigene QLC+-Fixtures übernehmen", "Only take over own QLC+ fixtures"))
+            .clicked()
+        {
+            let dirs = crate::qlc_import::user_fixture_dirs();
+            *result = Some(if dirs.is_empty() {
+                Err(t(
+                    "QLC+-Benutzerordner für Fixtures nicht gefunden (z. B. Benutzerordner\\QLC+\\Fixtures).",
+                    "QLC+ user fixture folder not found (e.g. user folder\\QLC+\\Fixtures).",
+                )
+                .into())
+            } else {
+                crate::qlc_import::import_user_fixtures(&show.dir).map(|(new, total, _)| {
+                    tf!(
+                        "{total} eigene QLC+-Fixture(s) gefunden, {new} neu übernommen",
+                        "{total} own QLC+ fixture(s) found, {new} newly added"
+                    )
+                })
+            });
+        }
+    });
+    for l in &st.qlc_report {
+        ui.label(RichText::new(format!("• {l}")).weak().small());
     }
 }
 
@@ -2347,6 +2481,178 @@ fn st_ip(text: &str) -> Option<std::net::Ipv4Addr> {
     text.trim().parse().ok()
 }
 
+/// Output type choices in the UI (one output per universe)
+fn out_choice(k: &OutKind) -> usize {
+    match k {
+        OutKind::ArtNet(None) => 0,
+        OutKind::ArtNet(Some(_)) => 1,
+        OutKind::EnttecPro(_) => 2,
+        OutKind::OpenDmx(_) => 3,
+        OutKind::Udmx => 4,
+        OutKind::Off => 5,
+    }
+}
+
+fn out_choice_label(i: usize) -> &'static str {
+    match i {
+        0 => t("Art-Net (Standard-IP)", "Art-Net (default IP)"),
+        1 => t("Art-Net an eigene IP", "Art-Net to own IP"),
+        2 => "Enttec DMX USB Pro",
+        3 => t("Open DMX / FTDI-Adapter", "Open DMX / FTDI adapter"),
+        4 => "uDMX",
+        _ => t("aus", "off"),
+    }
+}
+
+fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState, ip_ok: &mut bool) {
+    let now = ui.input(|i| i.time);
+    if st.usb_ports_t == 0.0 || now - st.usb_ports_t > 3.0 {
+        st.usb_ports = crate::usb::list_ports();
+        st.usb_ports_t = now.max(0.001);
+    }
+    let statuses = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
+    let Some(s) = st.settings.as_mut() else { return };
+    let ports = &st.usb_ports;
+    let out_ip = &mut st.out_ip;
+
+    // universes: patch, MIDI mapping (incl. unsaved), configured outputs
+    let mut unis = show.universes_in_use();
+    unis.extend(s.midi.iter().flatten().map(|m| m.universe));
+    unis.extend(s.outputs.iter().map(|o| o.universe));
+    unis.sort_unstable();
+    unis.dedup();
+
+    section(ui, t("Ausgänge je Universum", "Outputs per universe"), |ui| {
+        egui::Grid::new("outgrid").striped(true).num_columns(4).show(ui, |ui| {
+            for h in [t("Universum", "Universe"), t("Ausgang", "Output"), t("Ziel / Port", "Target / port"), "Status"] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for &u in &unis {
+                let idx = s.outputs.iter().position(|o| o.universe == u);
+                let cur = idx.map(|i| s.outputs[i].kind.clone()).unwrap_or(OutKind::ArtNet(None));
+                let extra = s.outputs.iter().filter(|o| o.universe == u).count().saturating_sub(1);
+                ui.label(format!("{u}"));
+
+                // type
+                let mut choice = out_choice(&cur);
+                let before = choice;
+                egui::ComboBox::from_id_salt(("outkind", u))
+                    .selected_text(out_choice_label(choice))
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for i in 0..6 {
+                            ui.selectable_value(&mut choice, i, out_choice_label(i));
+                        }
+                    });
+                let mut kind = cur.clone();
+                if choice != before {
+                    kind = match choice {
+                        0 => OutKind::ArtNet(None),
+                        1 => OutKind::ArtNet(Some(s.artnet_ip)),
+                        2 => OutKind::EnttecPro(String::new()),
+                        3 => OutKind::OpenDmx(String::new()),
+                        4 => OutKind::Udmx,
+                        _ => OutKind::Off,
+                    };
+                    if let OutKind::ArtNet(Some(ip)) = &kind {
+                        out_ip.insert(u, ip.to_string());
+                    }
+                }
+
+                // target / port
+                match &mut kind {
+                    OutKind::ArtNet(None) => {
+                        ui.label(RichText::new(format!("{}", s.artnet_ip)).weak());
+                    }
+                    OutKind::ArtNet(Some(ip)) => {
+                        let txt = out_ip.entry(u).or_insert_with(|| ip.to_string());
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(txt).desired_width(130.0));
+                            match st_ip(txt) {
+                                Some(v) => *ip = v,
+                                None => {
+                                    *ip_ok = false;
+                                    ui.colored_label(RED, t("ungültig", "invalid"));
+                                }
+                            }
+                        });
+                    }
+                    OutKind::EnttecPro(port) | OutKind::OpenDmx(port) => {
+                        let shown = if port.is_empty() {
+                            t("automatisch", "automatic").to_string()
+                        } else {
+                            port.clone()
+                        };
+                        egui::ComboBox::from_id_salt(("outport", u))
+                            .selected_text(shown)
+                            .width(190.0)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(port.is_empty(), t("automatisch", "automatic")).clicked() {
+                                    port.clear();
+                                }
+                                for p in ports {
+                                    let label = if p.description.is_empty() {
+                                        p.name.clone()
+                                    } else {
+                                        format!("{}  ({})", p.name, p.description)
+                                    };
+                                    if ui.selectable_label(*port == p.name, label).clicked() {
+                                        *port = p.name.clone();
+                                    }
+                                }
+                            });
+                    }
+                    OutKind::Udmx | OutKind::Off => {
+                        ui.label("");
+                    }
+                }
+
+                // status
+                if kind.is_usb() {
+                    match statuses.iter().find(|x| x.kind == kind) {
+                        Some(x) => {
+                            ui.colored_label(if x.ok { GREEN } else { YELLOW }, x.text.as_str());
+                        }
+                        None => {
+                            ui.label(RichText::new(t("nach dem Speichern aktiv", "active after saving")).weak());
+                        }
+                    }
+                } else if extra > 0 {
+                    ui.label(RichText::new(tf!("+{extra} weitere (config.txt)", "+{extra} more (config.txt)")).weak());
+                } else {
+                    ui.label("");
+                }
+                ui.end_row();
+
+                // write back: Art-Net to the default IP is the default and needs no line
+                if kind != cur {
+                    match (idx, &kind) {
+                        (Some(i), OutKind::ArtNet(None)) => {
+                            s.outputs.retain(|o| o.universe != u);
+                            let _ = i;
+                        }
+                        (Some(i), k) => s.outputs[i].kind = k.clone(),
+                        (None, OutKind::ArtNet(None)) => {}
+                        (None, k) => s.outputs.push(OutputCfg { universe: u, kind: k.clone() }),
+                    }
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(t(
+                "Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
+                 kompatible (DMXking …) brauchen den FTDI-Treiber; uDMX unter Windows den WinUSB-Treiber (Zadig).",
+                "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
+                 (DMXking …) need the FTDI driver; uDMX on Windows needs the WinUSB driver (Zadig).",
+            ))
+            .weak()
+            .small(),
+        );
+    });
+}
+
 fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
     let mut ip_ok = true;
 
@@ -2481,6 +2787,9 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
             });
         });
     }
+
+    ui.add_space(6.0);
+    outputs_section(ui, show, shared, st, &mut ip_ok);
 
     // ---- save / discard settings ----
     let dirty = st.settings != st.settings_base;

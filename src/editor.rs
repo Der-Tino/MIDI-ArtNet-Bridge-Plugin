@@ -120,6 +120,15 @@ struct UiState {
     patch_new_name: String,
     patch_confirm_delete: bool,
 
+    // groups of the active patch (edited together with the patch)
+    groups: Vec<config::Group>,
+    groups_base: Vec<config::Group>,
+    grp_new_name: String,
+    /// per group: (patch line index, channel 1-based, devices text)
+    grp_add: std::collections::HashMap<usize, (usize, u16, String)>,
+    /// patch line whose channel dialog is open
+    ch_edit: Option<usize>,
+
     // QLC+ import
     qlc_path: String,
     qlc_found: Vec<std::path::PathBuf>,
@@ -262,10 +271,12 @@ fn sync_with_show(st: &mut UiState, show: &Arc<Show>) {
     }
     st.show_ptr = ptr;
 
-    if st.patch == st.patch_base {
+    if st.patch == st.patch_base && st.groups == st.groups_base {
         st.patch = show.patch.clone();
+        st.groups = show.groups.clone();
     }
     st.patch_base = show.patch.clone();
+    st.groups_base = show.groups.clone();
 
     let new_settings = show.settings();
     if st.settings == st.settings_base {
@@ -851,7 +862,7 @@ fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String 
 }
 
 fn tab_bar(ui: &mut egui::Ui, st: &mut UiState) {
-    let patch_dirty = st.patch != st.patch_base;
+    let patch_dirty = st.patch != st.patch_base || st.groups != st.groups_base;
     let settings_dirty = st.settings != st.settings_base;
     let fx_dirty = st.fx_edit.as_ref().is_some_and(|f| f.dirty());
     let tabs = [
@@ -1179,6 +1190,7 @@ enum RowAction {
     Up(usize),
     Down(usize),
     Remove(usize),
+    Channels(usize),
 }
 
 /// Short source tag for a fixture type in lists
@@ -1210,7 +1222,7 @@ fn switch_patch(params: &BridgeParams, shared: &Shared, name: &str) {
 
 /// Patch files: choose, create, save as, rename, delete
 fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Shared, st: &mut UiState) {
-    let dirty = st.patch != st.patch_base;
+    let dirty = st.patch != st.patch_base || st.groups != st.groups_base;
     let now = ui.input(|i| i.time);
     if st.patch_list_t == 0.0 || now - st.patch_list_t > 2.0 {
         st.patch_list = config::list_patches(&show.dir);
@@ -1270,7 +1282,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 .on_hover_text(t("Legt einen leeren Patch an und aktiviert ihn.", "Creates an empty patch and makes it active."))
                 .clicked()
             {
-                result = Some(config::create_patch(&show.dir, &st.patch_new_name, &[]).map(|n| {
+                result = Some(config::create_patch(&show.dir, &st.patch_new_name, &[], &[]).map(|n| {
                     switch_patch(params, shared, &n);
                     tf!("Patch „{n}“ angelegt", "Patch “{n}” created")
                 }));
@@ -1284,8 +1296,10 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 .clicked()
             {
                 let entries = st.patch.clone();
-                result = Some(config::create_patch(&show.dir, &st.patch_new_name, &entries).map(|n| {
+                let groups = st.groups.clone();
+                result = Some(config::create_patch(&show.dir, &st.patch_new_name, &entries, &groups).map(|n| {
                     st.patch_base = entries.clone();
+                    st.groups_base = groups.clone();
                     switch_patch(params, shared, &n);
                     tf!("Gespeichert als „{n}“", "Saved as “{n}”")
                 }));
@@ -1317,6 +1331,8 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                         result = Some(config::delete_patch(&show.dir, &active).map(|_| {
                             st.patch = Vec::new();
                             st.patch_base = Vec::new();
+                            st.groups = Vec::new();
+                            st.groups_base = Vec::new();
                             switch_patch(params, shared, "");
                             tf!("Patch „{active}“ gelöscht", "Patch “{active}” deleted")
                         }));
@@ -1350,6 +1366,475 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
         st.patch_list_t = 0.0;
         report(st, shared, r);
     }
+}
+
+/// Channel names of a patch line (in the chosen mode)
+fn line_channels(show: &Show, e: &PatchEntry) -> Vec<String> {
+    show.type_info(&e.fixture)
+        .and_then(|ti| config::pick_mode(&ti.ft, e.mode.as_deref()))
+        .map(|m| {
+            m.channels
+                .iter()
+                .map(|c| {
+                    if c.label.trim().is_empty() {
+                        c.kind.label().to_string()
+                    } else {
+                        c.label.clone()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// "K1 · N2" for a slot
+fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
+    match show.midi_for(universe, slot) {
+        Some((ch, n)) => tf!("K{} · N{}", "Ch{} · N{}", ch + 1, n),
+        None => "–".into(),
+    }
+}
+
+/// ✎ dialog: channels of one patch line, "shared by all devices" per channel
+fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
+    let Some(i) = st.ch_edit else { return };
+    if i >= st.patch.len() {
+        st.ch_edit = None;
+        return;
+    }
+    let e = st.patch[i].clone();
+    let names = line_channels(show, &e);
+    let n = e.count.max(1);
+    let mut open = true;
+    egui::Window::new(tf!("Kanäle – {} ({n} Geräte)", "Channels – {} ({n} devices)", e.name))
+        .id(egui::Id::new("dmx_bridge_chdlg"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .show(ctx, |ui| {
+            if n < 2 {
+                ui.label(
+                    RichText::new(t(
+                        "„Gemeinsam“ gibt es ab Anzahl 2 in dieser Zeile.",
+                        "“Shared” needs a count of 2 or more in this line.",
+                    ))
+                    .weak(),
+                );
+            }
+            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                egui::Grid::new("chgrid").striped(true).num_columns(4).show(ui, |ui| {
+                    ui.label(RichText::new("#").strong());
+                    ui.label(RichText::new(t("Funktion", "Function")).strong());
+                    ui.label(RichText::new(tf!("Für alle {n} gemeinsam", "Shared by all {n}")).strong());
+                    ui.label(RichText::new(t("MIDI-Noten", "MIDI notes")).strong());
+                    ui.end_row();
+                    for (ci, name) in names.iter().enumerate() {
+                        let c1 = (ci + 1) as u16;
+                        ui.label(c1.to_string());
+                        ui.label(name.as_str());
+                        let mut on = st.patch[i].shared.contains(&c1);
+                        if ui.add_enabled(n > 1, egui::Checkbox::without_text(&mut on)).changed() {
+                            let sh = &mut st.patch[i].shared;
+                            sh.retain(|c| *c != c1);
+                            if on {
+                                sh.push(c1);
+                                sh.sort_unstable();
+                            }
+                        }
+                        let first = show.instance_start(&e, 0).0 + ci;
+                        let txt = if on && n > 1 {
+                            tf!("{} → alle {n}", "{} → all {n}", midi_text(show, e.universe, first))
+                        } else {
+                            let mut v: Vec<String> = (0..n.min(3))
+                                .map(|k| midi_text(show, e.universe, show.instance_start(&e, k).0 + ci))
+                                .collect();
+                            if n > 3 {
+                                v.push("…".into());
+                            }
+                            v.join(", ")
+                        };
+                        ui.label(RichText::new(txt).monospace().small());
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.label(
+                RichText::new(t(
+                    "Jedes Gerät behält seine eigene DMX-Adresse. Die einzelnen Noten bleiben spielbar – der höhere Wert gewinnt.",
+                    "Each device keeps its own DMX address. The individual notes still work – the higher value wins.",
+                ))
+                .weak()
+                .small(),
+            );
+        });
+    if !open {
+        st.ch_edit = None;
+    }
+}
+
+/// Groups: one note on the group channel drives any set of channels
+fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
+    // snapshot of the patch lines for the pickers
+    let lines: Vec<(String, Vec<String>, usize)> = st
+        .patch
+        .iter()
+        .map(|e| (e.name.clone(), line_channels(show, e), e.count.max(1)))
+        .collect();
+    let gch = show.group_channel;
+    section(ui, t("Gruppen", "Groups"), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            match gch {
+                Some(c) => ui.label(tf!("Gruppen-Kanal: MIDI {} – Note 0 = erste Gruppe", "Group channel: MIDI {} – note 0 = first group", c + 1)),
+                None => ui.colored_label(YELLOW, t("Gruppen-Kanal ist aus (Einstellungen)", "Group channel is off (Settings)")),
+            };
+            ui.label(
+                RichText::new(t(
+                    "Eine Gruppe fasst beliebige Kanäle zusammen – auch aus verschiedenen Zeilen. Einzelne Noten bleiben spielbar, der höhere Wert gewinnt.",
+                    "A group combines any channels – also from different lines. Individual notes still work, the higher value wins.",
+                ))
+                .weak()
+                .small(),
+            );
+        });
+        let mut remove: Option<usize> = None;
+        for gi in 0..st.groups.len() {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut st.groups[gi].name).desired_width(160.0));
+                    let note = match gch {
+                        Some(c) if gi < BLOCK_SIZE => tf!("MIDI {} · Note {gi}", "MIDI {} · note {gi}", c + 1),
+                        _ => "–".into(),
+                    };
+                    ui.label(RichText::new(note).monospace().color(YELLOW));
+                    if ui.button(t("Gruppe entfernen", "Remove group")).clicked() {
+                        remove = Some(gi);
+                    }
+                });
+                let mut rm: Option<usize> = None;
+                ui.horizontal_wrapped(|ui| {
+                    if st.groups[gi].members.is_empty() {
+                        ui.label(RichText::new(t("noch leer", "still empty")).weak());
+                    }
+                    for (mi, m) in st.groups[gi].members.iter().enumerate() {
+                        let ch_name = lines
+                            .iter()
+                            .find(|l| l.0 == m.entry)
+                            .and_then(|l| l.1.get(m.channel as usize - 1).cloned())
+                            .unwrap_or_else(|| format!("{} {}", t("Kanal", "channel"), m.channel));
+                        let who = if m.instances.is_empty() {
+                            t("alle", "all").to_string()
+                        } else {
+                            m.instances.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
+                        };
+                        if ui
+                            .button(format!("{} · {ch_name} ({who})  ✕", m.entry))
+                            .on_hover_text(t("Aus der Gruppe entfernen", "Remove from the group"))
+                            .clicked()
+                        {
+                            rm = Some(mi);
+                        }
+                    }
+                });
+                if let Some(mi) = rm {
+                    st.groups[gi].members.remove(mi);
+                }
+                if lines.is_empty() {
+                    return;
+                }
+                let add = st.grp_add.entry(gi).or_insert((0, 1, String::new()));
+                if add.0 >= lines.len() {
+                    add.0 = 0;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Kanal hinzufügen:", "Add channel:"));
+                    egui::ComboBox::from_id_salt(("grpline", gi))
+                        .selected_text(lines[add.0].0.as_str())
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for (li, l) in lines.iter().enumerate() {
+                                if ui.selectable_label(add.0 == li, l.0.as_str()).clicked() {
+                                    add.0 = li;
+                                    add.1 = 1;
+                                }
+                            }
+                        });
+                    let chs = &lines[add.0].1;
+                    let cur = chs.get(add.1 as usize - 1).cloned().unwrap_or_else(|| "?".into());
+                    egui::ComboBox::from_id_salt(("grpch", gi))
+                        .selected_text(format!("{} {cur}", add.1))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for (ci, c) in chs.iter().enumerate() {
+                                if ui.selectable_label(add.1 as usize == ci + 1, format!("{} {c}", ci + 1)).clicked() {
+                                    add.1 = (ci + 1) as u16;
+                                }
+                            }
+                        });
+                    ui.label(tf!("Geräte (von {}):", "Devices (of {}):", lines[add.0].2));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut add.2)
+                            .hint_text(t("alle", "all"))
+                            .desired_width(70.0),
+                    )
+                    .on_hover_text(t(
+                        "Leer = alle Geräte der Zeile, sonst z. B. „1 8“",
+                        "Empty = all devices of the line, otherwise e.g. “1 8”",
+                    ));
+                    if ui.button(t("+ Hinzufügen", "+ Add")).clicked() {
+                        let max = lines[add.0].2 as u16;
+                        let instances: Vec<u16> = add
+                            .2
+                            .split([',', ' ', '+', ';'])
+                            .filter_map(|x| x.trim().parse::<u16>().ok())
+                            .filter(|x| *x >= 1 && *x <= max)
+                            .collect();
+                        let m = config::GroupMember {
+                            entry: lines[add.0].0.clone(),
+                            channel: add.1.max(1),
+                            instances,
+                        };
+                        if !st.groups[gi].members.contains(&m) {
+                            st.groups[gi].members.push(m);
+                        }
+                        add.2.clear();
+                    }
+                });
+            });
+        }
+        if let Some(gi) = remove {
+            st.groups.remove(gi);
+            st.grp_add.clear();
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut st.grp_new_name)
+                    .hint_text(t("Name, z. B. „Master-Dimmer“", "name, e.g. “Master dimmer”"))
+                    .desired_width(200.0),
+            );
+            let ok = !st.grp_new_name.trim().is_empty() && st.groups.len() < BLOCK_SIZE;
+            if ui.add_enabled(ok, egui::Button::new(t("+ Neue Gruppe", "+ New group"))).clicked() {
+                st.groups.push(config::Group {
+                    name: st.grp_new_name.trim().to_string(),
+                    members: Vec::new(),
+                });
+                st.grp_new_name.clear();
+            }
+        });
+    });
+}
+
+/// One row of the address plan
+struct PlanRow {
+    name: String,
+    universe: u16,
+    output: String,
+    address: u16,
+    len: usize,
+    midi: String,
+    problem: bool,
+}
+
+fn plan_rows(show: &Show) -> Vec<PlanRow> {
+    let mut used: std::collections::HashMap<(u16, usize), usize> = std::collections::HashMap::new();
+    for f in &show.fixtures {
+        for c in 0..f.channels.len() {
+            *used.entry((f.universe, f.slot(c))).or_default() += 1;
+        }
+    }
+    show.fixtures
+        .iter()
+        .map(|f| {
+            let len = f.channels.len();
+            let first = f.address as usize - 1;
+            let overlap = (0..len).any(|c| used.get(&(f.universe, f.slot(c))).copied().unwrap_or(0) > 1);
+            let midi = match (show.midi_for(f.universe, first), show.midi_for(f.universe, first + len.max(1) - 1)) {
+                (Some((ch, n)), Some((ch2, n2))) if ch == ch2 => tf!("K{} · N{n}–{n2}", "Ch{} · N{n}–{n2}", ch + 1),
+                (Some((ch, n)), _) => tf!("K{} · ab N{n} …", "Ch{} · from N{n} …", ch + 1),
+                _ => t("kein MIDI-Kanal", "no MIDI channel").into(),
+            };
+            PlanRow {
+                name: f.name.clone(),
+                universe: f.universe,
+                output: config::outputs_for(&show.outputs, f.universe)
+                    .iter()
+                    .map(|k| k.label())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                address: f.address,
+                len,
+                midi,
+                problem: overlap || first + len > 512,
+            }
+        })
+        .collect()
+}
+
+fn dip_text(a: u16) -> String {
+    (0..9)
+        .filter(|b| (a >> b) & 1 == 1)
+        .map(|b| (b + 1).to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// DIP switches 1–9 as small boxes (on = yellow)
+fn dip_switches(ui: &mut egui::Ui, a: u16) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(9.0 * 11.0, 14.0), egui::Sense::hover());
+    let p = ui.painter();
+    for b in 0..9 {
+        let on = (a >> b) & 1 == 1;
+        let r = egui::Rect::from_min_size(rect.min + egui::vec2(b as f32 * 11.0, 0.0), egui::vec2(9.0, 14.0));
+        p.rect_filled(r, 2.0, if on { YELLOW } else { Color32::from_rgb(0x2B, 0x35, 0x42) });
+    }
+    let _ = resp.on_hover_text(tf!(
+        "Schalter an: {} (Schalter 1 links)",
+        "Switches on: {} (switch 1 on the left)",
+        dip_text(a)
+    ));
+}
+
+fn plan_text(rows: &[PlanRow], dip: bool) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{}\t{}\t{}\t{}\t{}\n",
+        t("Gerät", "Device"),
+        t("Universum", "Universe"),
+        if dip { t("DIP an", "DIP on") } else { t("Adresse", "Address") },
+        t("DMX-Kanäle", "DMX channels"),
+        "MIDI"
+    ));
+    for r in rows {
+        let set = if dip { dip_text(r.address) } else { format!("{:03}", r.address) };
+        out.push_str(&format!(
+            "{}\t{} ({})\t{}\t{}–{}\t{}\n",
+            r.name,
+            r.universe,
+            r.output,
+            set,
+            r.address,
+            r.address as usize + r.len.max(1) - 1,
+            r.midi
+        ));
+    }
+    out
+}
+
+fn plan_html(rows: &[PlanRow], dip: bool, patch: &str) -> String {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut body = String::new();
+    for r in rows {
+        let set = if dip {
+            (0..9)
+                .map(|b| {
+                    let on = (r.address >> b) & 1 == 1;
+                    format!("<span class=\"d{}\">{}</span>", if on { " on" } else { "" }, b + 1)
+                })
+                .collect::<String>()
+        } else {
+            format!("<b>{:03}</b>", r.address)
+        };
+        body.push_str(&format!(
+            "<tr{}><td>{}</td><td>{} · {}</td><td>{}</td><td>{}–{}</td><td>{}</td></tr>\n",
+            if r.problem { " class=\"bad\"" } else { "" },
+            esc(&r.name),
+            r.universe,
+            esc(&r.output),
+            set,
+            r.address,
+            r.address as usize + r.len.max(1) - 1,
+            esc(&r.midi)
+        ));
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title><style>\
+         body{{font-family:sans-serif;margin:24px}}table{{border-collapse:collapse;width:100%}}\
+         th,td{{border:1px solid #999;padding:6px 8px;text-align:left}}b{{font-size:1.2em}}\
+         .d{{display:inline-block;width:16px;margin-right:2px;text-align:center;border:1px solid #999;font-size:10px}}\
+         .d.on{{background:#222;color:#fff}}.bad td{{color:#c00}}</style></head><body>\
+         <h1>{title}</h1><p>{patch}</p><table><tr><th>{h1}</th><th>{h2}</th><th>{h3}</th><th>{h4}</th><th>MIDI</th></tr>\n{body}</table>\
+         <script>window.print()</script></body></html>",
+        title = t("Adress-Plan", "Address plan"),
+        patch = esc(patch),
+        h1 = t("Gerät", "Device"),
+        h2 = t("Universum · Ausgang", "Universe · output"),
+        h3 = if dip { t("DIP-Schalter an", "DIP switches on") } else { t("Startadresse", "Start address") },
+        h4 = t("DMX-Kanäle", "DMX channels"),
+    )
+}
+
+/// Address plan: what to set on each fixture (display address or DIP switches)
+fn address_plan(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, st: &mut UiState) {
+    egui::CollapsingHeader::new(t(
+        "Adress-Plan – was an jeder Lampe einzustellen ist",
+        "Address plan – what to set on each fixture",
+    ))
+    .id_salt("addrplan")
+    .show(ui, |ui| {
+        let rows = plan_rows(show);
+        let mut dip = st.prefs.address_dip;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Anzeige:", "Show:"));
+            ui.selectable_value(&mut dip, false, t("Adresse (Display)", "Address (display)"));
+            ui.selectable_value(&mut dip, true, t("DIP-Schalter", "DIP switches"));
+            ui.separator();
+            if ui.button(t("Als Text kopieren", "Copy as text")).clicked() {
+                ui.ctx().copy_text(plan_text(&rows, dip));
+            }
+            if ui
+                .button(t("Drucken / PDF", "Print / PDF"))
+                .on_hover_text(t("Öffnet den Plan im Browser zum Drucken", "Opens the plan in the browser for printing"))
+                .clicked()
+            {
+                let path = show.dir.join("adress-plan.html");
+                if std::fs::write(&path, plan_html(&rows, dip, &show.patch_file)).is_ok() {
+                    open_path(&path);
+                }
+            }
+            if st.patch != st.patch_base {
+                ui.colored_label(YELLOW, t("zeigt den gespeicherten Stand", "shows the saved state"));
+            }
+        });
+        if dip != st.prefs.address_dip {
+            st.prefs.address_dip = dip;
+            save_prefs(params, st);
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new(t("Noch keine Geräte gepatcht.", "No devices patched yet.")).weak());
+            return;
+        }
+        egui::Grid::new("addrgrid").striped(true).num_columns(5).show(ui, |ui| {
+            for h in [
+                t("Gerät", "Device"),
+                t("Universum · Ausgang", "Universe · output"),
+                if dip { t("DIP-Schalter", "DIP switches") } else { t("An der Lampe", "On the fixture") },
+                t("DMX-Kanäle", "DMX channels"),
+                "MIDI",
+            ] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for r in &rows {
+                let col = if r.problem { RED } else { ui.visuals().text_color() };
+                ui.colored_label(col, r.name.as_str());
+                ui.label(RichText::new(format!("{} · {}", r.universe, r.output)).weak());
+                if dip {
+                    dip_switches(ui, r.address);
+                } else {
+                    ui.label(RichText::new(format!("{:03}", r.address)).monospace().strong().color(YELLOW));
+                }
+                ui.colored_label(col, format!("{}–{}", r.address, r.address as usize + r.len.max(1) - 1));
+                ui.label(RichText::new(r.midi.as_str()).monospace().small());
+                ui.end_row();
+            }
+        });
+        if rows.iter().any(|r| r.problem) {
+            ui.colored_label(RED, t(
+                "Rot: Überschneidung mit einem anderen Gerät oder Ende nach Kanal 512.",
+                "Red: overlaps another device or ends after channel 512.",
+            ));
+        }
+    });
 }
 
 /// QLC+ workspace (.qxw) → new patch, outputs, MIDI channels; own QLC+ fixtures → fixtures/
@@ -1472,7 +1957,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     patch_files(ui, show, params, shared, st);
     ui.add_space(6.0);
 
-    let dirty = st.patch != st.patch_base;
+    let dirty = st.patch != st.patch_base || st.groups != st.groups_base;
     // fixture for "+ Add device": follows the selection in the Custom Fixtures tab
     if st.add_fx.as_ref().map_or(true, |id| show.type_info(id).is_none()) {
         st.add_fx = st
@@ -1520,22 +2005,26 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     mode: None,
                     count: 1,
                     spacing: None,
+                    shared: Vec::new(),
                 });
             }
         }
         ui.separator();
         if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
             let file = show.patch_file.clone();
-            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch)
+            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
                 .map(|_| tf!("{file} gespeichert", "{file} saved"));
             if r.is_ok() {
                 st.patch_base = st.patch.clone();
+                st.groups_base = st.groups.clone();
             }
             report(st, shared, r);
         }
         if ui.add_enabled(dirty, egui::Button::new(t("Verwerfen", "Discard"))).clicked() {
             st.patch = show.patch.clone();
             st.patch_base = show.patch.clone();
+            st.groups = show.groups.clone();
+            st.groups_base = show.groups.clone();
         }
         if dirty {
             ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
@@ -1566,7 +2055,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 for h in [
                     t("Name", "Name"),
                     "Fixture",
-                    t("Modus", "Mode"),
+                    t("Kanal-Modus", "Channel mode"),
                     t("Univ.", "Univ."),
                     t("Adresse", "Address"),
                     t("Anzahl", "Count"),
@@ -1607,11 +2096,13 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
 
                     match tinfo.filter(|ti| ti.ft.modes.len() > 1) {
                         Some(ti) => {
-                            let cur = config::pick_mode(&ti.ft, e.mode.as_deref())
-                                .map(|m| m.name.clone())
+                            let cur_mode = config::pick_mode(&ti.ft, e.mode.as_deref());
+                            let cur = cur_mode.map(|m| m.name.clone()).unwrap_or_else(|| "?".into());
+                            let cur_label = cur_mode
+                                .map(|m| tf!("{} Kanäle", "{} channels", m.channels.len()))
                                 .unwrap_or_else(|| "?".into());
                             egui::ComboBox::from_id_salt(("mode", i))
-                                .selected_text(cur.clone())
+                                .selected_text(cur_label)
                                 .show_ui(ui, |ui| {
                                     for m in &ti.ft.modes {
                                         if ui
@@ -1627,7 +2118,12 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 });
                         }
                         None => {
-                            ui.label("–");
+                            let n = show.entry_channels(e);
+                            ui.label(if n > 0 { tf!("{n} Kanäle", "{n} channels") } else { "–".into() })
+                                .on_hover_text(t(
+                                    "Dieses Gerät hat nur eine Kanalbelegung.",
+                                    "This device has only one channel layout.",
+                                ));
                         }
                     }
 
@@ -1637,15 +2133,38 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
 
                     let len = show.entry_channels(e);
                     ui.label(len.to_string());
-                    let last = e.address as usize + len.max(1) - 1;
-                    let dmx = if e.count > 1 {
-                        format!("{}–{} (×{})", e.address, last, e.count)
+                    // whole range of all devices of the line
+                    let n = e.count.max(1);
+                    let step = e.spacing.unwrap_or(len.max(1));
+                    let last = e.address as usize + (n - 1) * step + len.max(1) - 1;
+                    let dmx = if n > 1 {
+                        format!("{}–{} ({n} × {})", e.address, last, len)
                     } else {
                         format!("{}–{}", e.address, last)
                     };
-                    ui.label(dmx);
+                    if last > 512 {
+                        ui.colored_label(RED, dmx).on_hover_text(t("Endet nach Kanal 512", "Ends after channel 512"));
+                    } else {
+                        ui.label(dmx);
+                    }
 
                     ui.horizontal(|ui| {
+                        let shared_n = e.shared.len();
+                        let label = if shared_n > 0 && e.count > 1 {
+                            tf!("✎ Kanäle ({shared_n} gem.)", "✎ Channels ({shared_n} shared)")
+                        } else {
+                            t("✎ Kanäle", "✎ Channels").to_string()
+                        };
+                        if ui
+                            .add_enabled(len > 0, egui::Button::new(label))
+                            .on_hover_text(t(
+                                "Kanalliste: welche Kanäle alle Geräte der Zeile gemeinsam haben",
+                                "Channel list: which channels all devices of the line share",
+                            ))
+                            .clicked()
+                        {
+                            action = Some(RowAction::Channels(i));
+                        }
                         if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
                             action = Some(RowAction::Up(i));
                         }
@@ -1665,10 +2184,18 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             Some(RowAction::Down(i)) => st.patch.swap(i, i + 1),
             Some(RowAction::Remove(i)) => {
                 st.patch.remove(i);
+                st.ch_edit = None;
             }
+            Some(RowAction::Channels(i)) => st.ch_edit = Some(i),
             None => {}
         }
     });
+
+    channel_dialog(ui.ctx(), show, st);
+    ui.add_space(6.0);
+    groups_section(ui, show, st);
+    ui.add_space(6.0);
+    address_plan(ui, show, params, st);
 
     let msgs: Vec<_> = show
         .messages
@@ -2441,10 +2968,12 @@ fn library_detail(
                 mode: (ft.modes.len() > 1).then(|| mode.name.clone()),
                 count: st.lib_count.max(1),
                 spacing: None,
+                shared: Vec::new(),
             });
-            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch);
+            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {
                 st.patch_base = st.patch.clone();
+                st.groups_base = st.groups.clone();
             }
             let addr = st.lib_address;
             st.lib_address = 0;
@@ -2758,9 +3287,33 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     // ---- row 2: MIDI mapping, 2 × 8 channels ----
     if let Some(s) = st.settings.as_mut() {
         section(ui, t("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block"), |ui| {
-            if ui.button(t("Standard-Zuordnung", "Default mapping")).clicked() {
-                s.midi = config::default_midi_map();
-            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("Standard-Zuordnung", "Default mapping")).clicked() {
+                    s.midi = config::default_midi_map();
+                }
+                ui.separator();
+                ui.label(t("Gruppen-Kanal:", "Group channel:"));
+                let label = |c: Option<u8>| c.map_or_else(|| t("aus", "off").to_string(), |c| format!("MIDI {}", c + 1));
+                egui::ComboBox::from_id_salt("grpch_set")
+                    .selected_text(label(s.group_channel))
+                    .width(90.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut s.group_channel, None, label(None));
+                        for c in 0..16u8 {
+                            ui.selectable_value(&mut s.group_channel, Some(c), label(Some(c)));
+                        }
+                    })
+                    .response
+                    .on_hover_text(t(
+                        "Noten auf diesem Kanal steuern die Gruppen (Patch → Gruppen): Note 0 = erste Gruppe",
+                        "Notes on this channel drive the groups (Patch → Groups): note 0 = first group",
+                    ));
+                if let Some(c) = s.group_channel {
+                    if s.midi[c as usize].is_some() {
+                        ui.colored_label(YELLOW, t("auch einem Universum zugeordnet – Gruppen haben Vorrang", "also mapped to a universe – groups take precedence"));
+                    }
+                }
+            });
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 for (col, range) in [(0usize, 0..8usize), (1, 8..16)] {

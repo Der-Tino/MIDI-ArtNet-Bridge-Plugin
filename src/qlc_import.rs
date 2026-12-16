@@ -229,6 +229,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                 mode: None,
                 count: channels,
                 spacing: Some(1),
+                shared: Vec::new(),
             });
             widths.push(channels);
             continue;
@@ -273,6 +274,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
             mode,
             count: 1,
             spacing: None,
+            shared: Vec::new(),
         });
         widths.push(channels);
     }
@@ -293,7 +295,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
         name = config::sanitize_patch_name(&format!("{base} {n}"));
         n += 1;
     }
-    rep.patch_name = config::create_patch(dir, &name, &entries)?;
+    rep.patch_name = config::create_patch(dir, &name, &entries, &[])?;
 
     // ---- settings: outputs + MIDI channels for new universes/blocks ----
     let mut s = current.clone();

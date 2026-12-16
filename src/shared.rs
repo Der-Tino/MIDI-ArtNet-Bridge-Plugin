@@ -6,9 +6,17 @@
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed,
 };
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
 
-use crate::config::{Show, BLOCK_SIZE, DMX_SIZE};
+use crate::config::{LinkSrc, Show, BLOCK_SIZE, DMX_SIZE};
+
+/// Source of a linked slot, resolved to buffers
+#[derive(Clone, Copy, Debug)]
+enum Src {
+    Slot(usize, usize),
+    Group(usize),
+}
 
 /// Maximal 16 verschiedene Universen (= 16 MIDI-Kanäle).
 pub const MAX_BUFS: usize = 16;
@@ -37,6 +45,13 @@ pub struct Shared {
     /// pro MIDI-Kanal: -1 = aus, sonst (Puffer << 2) | Block
     pub midi_map: [AtomicI32; 16],
     pub cc_enabled: AtomicBool,
+
+    /// MIDI channel for groups (-1 = off) and one value per group (= note)
+    pub group_ch: AtomicI32,
+    pub group_vals: [AtomicU8; BLOCK_SIZE],
+    /// slot has linked sources (shared channels, groups) → highest value wins
+    has_link: [Row<AtomicBool>; MAX_BUFS],
+    links: RwLock<HashMap<(usize, usize), Vec<Src>>>,
 
     pub reload_request: AtomicBool,
     pub packets_sent: AtomicU64,
@@ -71,6 +86,10 @@ impl Default for Shared {
             buf_active: std::array::from_fn(|_| AtomicBool::new(false)),
             midi_map: std::array::from_fn(|_| AtomicI32::new(-1)),
             cc_enabled: AtomicBool::new(true),
+            group_ch: AtomicI32::new(-1),
+            group_vals: std::array::from_fn(|_| AtomicU8::new(0)),
+            has_link: std::array::from_fn(|_| row(|| AtomicBool::new(false))),
+            links: RwLock::new(HashMap::new()),
             reload_request: AtomicBool::new(true),
             packets_sent: AtomicU64::new(0),
             send_errors: AtomicU64::new(0),
@@ -110,7 +129,17 @@ impl Shared {
     }
 
     #[inline]
+    fn group(&self, ch: u8, n: u8) -> Option<usize> {
+        let g = self.group_ch.load(Relaxed);
+        (g >= 0 && g as u8 == (ch & 0x0F) && (n as usize) < BLOCK_SIZE).then_some(n as usize)
+    }
+
+    #[inline]
     fn set(&self, ch: u8, n: u8, v: u8) {
+        if let Some(g) = self.group(ch, n) {
+            self.group_vals[g].store(v, Relaxed);
+            return;
+        }
         if let Some((b, a)) = self.slot(ch, n) {
             self.values[b][a].store(v, Relaxed);
         }
@@ -138,7 +167,9 @@ impl Shared {
     /// Note-Off → Ruhewert aus der Fixture-Datei
     pub fn note_off(&self, ch: u8, n: u8) {
         let mut r = 0;
-        if let Some((b, a)) = self.slot(ch, n) {
+        if let Some(g) = self.group(ch, n) {
+            self.group_vals[g].store(0, Relaxed);
+        } else if let Some((b, a)) = self.slot(ch, n) {
             r = self.rest[b][a].load(Relaxed);
             self.values[b][a].store(r, Relaxed);
         }
@@ -169,6 +200,13 @@ impl Shared {
 
     /// alle 128 Slots dieses MIDI-Kanals auf Ruhewert
     pub fn release_channel(&self, ch: u8) {
+        if self.group_ch.load(Relaxed) == (ch & 0x0F) as i32 {
+            for g in &self.group_vals {
+                g.store(0, Relaxed);
+            }
+            self.log(EV_RELEASE, ch, 0, 0);
+            return;
+        }
         let m = self.midi_map[(ch & 0x0F) as usize].load(Relaxed);
         if m >= 0 {
             let b = (m >> 2) as usize;
@@ -184,10 +222,28 @@ impl Shared {
 
     // ---------------- Art-Net-Thread / GUI ----------------
 
+    /// Wert inkl. verknüpfter Quellen (gemeinsame Kanäle, Gruppen): der höchste gewinnt
+    #[inline]
+    pub fn effective_raw(&self, b: usize, a: usize) -> u8 {
+        let v = self.values[b][a].load(Relaxed);
+        if !self.has_link[b][a].load(Relaxed) {
+            return v;
+        }
+        let Ok(links) = self.links.read() else { return v };
+        links.get(&(b, a)).map_or(v, |srcs| {
+            srcs.iter().fold(v, |acc, s| {
+                acc.max(match *s {
+                    Src::Slot(b2, a2) => self.values[b2][a2].load(Relaxed),
+                    Src::Group(g) => self.group_vals[g].load(Relaxed),
+                })
+            })
+        })
+    }
+
     /// Ausgabewert inkl. Master (0..1) auf Intensitätskanälen
     #[inline]
     pub fn output_value(&self, b: usize, a: usize, master: f32) -> u8 {
-        let v = self.values[b][a].load(Relaxed);
+        let v = self.effective_raw(b, a);
         if self.intensity[b][a].load(Relaxed) {
             (v as f32 * master + 0.5) as u8
         } else {
@@ -259,6 +315,40 @@ impl Shared {
             }
         }
         self.cc_enabled.store(show.cc_input, Relaxed);
+
+        // groups and shared channels
+        let has_groups = !show.groups.is_empty();
+        self.group_ch.store(
+            match show.group_channel {
+                Some(c) if has_groups => c as i32,
+                _ => -1,
+            },
+            Relaxed,
+        );
+        for g in &self.group_vals {
+            g.store(0, Relaxed);
+        }
+        let buf_of = |u: u16| unis.iter().position(|&x| x == u);
+        let mut map: HashMap<(usize, usize), Vec<Src>> = HashMap::new();
+        for (u, a, src) in show.links() {
+            let Some(b) = buf_of(u) else { continue };
+            let src = match src {
+                LinkSrc::Slot(u2, a2) => match buf_of(u2) {
+                    Some(b2) => Src::Slot(b2, a2),
+                    None => continue,
+                },
+                LinkSrc::Group(g) => Src::Group(g as usize),
+            };
+            map.entry((b, a)).or_default().push(src);
+        }
+        for b in 0..MAX_BUFS {
+            for a in 0..DMX_SIZE {
+                self.has_link[b][a].store(map.contains_key(&(b, a)), Relaxed);
+            }
+        }
+        if let Ok(mut g) = self.links.write() {
+            *g = map;
+        }
     }
 
     pub fn set_net_error(&self, e: Option<String>) {

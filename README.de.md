@@ -118,6 +118,19 @@ die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. D
 DMX USB, uDMX), ordnet Universen ohne MIDI-Kanal freie Kanäle zu und kopiert **deine eigenen
 QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
 
+## Gruppen, gemeinsame Kanäle und Adress-Plan
+
+- **Gemeinsame Kanäle** (*Patch → ✎ Kanäle*): In einer Zeile mit z. B. Anzahl 8 beim Kanal (etwa
+  Dimmer) „für alle 8 gemeinsam“ anhaken – dann steuert die Note von Gerät 1 diesen Kanal bei allen 8.
+  In der Datei: `… | anzahl=8 | gemeinsam=3`.
+- **Gruppen** (*Patch → Gruppen*): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
+  einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
+  Gruppen-Kanal (Standard MIDI 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
+  `gruppe Farbe Rot = Washer:2, Strobe:1` (`@1+8` = nur Gerät 1 und 8 der Zeile).
+- Einzelne Noten funktionieren weiter: **der höhere Wert gewinnt** (HTP, wie am Lichtpult).
+- **Adress-Plan** (*Patch → Adress-Plan*): eine Zeile pro Lampe mit der einzustellenden Startadresse –
+  als Display-Zahl oder DIP-Schalter –, DMX-Kanälen, Ausgang und MIDI-Noten; als Text kopieren oder drucken.
+
 ## Das Prinzip
 
 ```

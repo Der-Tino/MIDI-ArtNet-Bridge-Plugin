@@ -470,6 +470,10 @@ pub struct Show {
     pub midi: [Option<MidiTarget>; 16],
     /// Ausgänge je Universum (leer = alles per Art-Net an artnet_ip)
     pub outputs: Vec<OutputCfg>,
+    /// MIDI-Kanal (0-basiert) für Gruppen, None = aus
+    pub group_channel: Option<u8>,
+    /// Gruppen des aktiven Patches
+    pub groups: Vec<Group>,
     pub fixtures: Vec<PatchedFixture>,
     pub messages: Vec<Message>,
     /// Patch-Zeilen wie in patch.txt (für den Editor)
@@ -494,6 +498,70 @@ pub struct PatchEntry {
     pub mode: Option<String>,
     pub count: usize,
     pub spacing: Option<usize>,
+    /// channels (1-based) shared by all `count` devices: instance 1's note drives them all
+    pub shared: Vec<u16>,
+}
+
+/// A group: one note on the group MIDI channel drives any set of channels
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Group {
+    pub name: String,
+    pub members: Vec<GroupMember>,
+}
+
+/// One channel of one patch line, for all its devices or some of them
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupMember {
+    /// name of the patch line
+    pub entry: String,
+    /// 1-based channel of the fixture mode
+    pub channel: u16,
+    /// 1-based device numbers within the line; empty = all
+    pub instances: Vec<u16>,
+}
+
+impl GroupMember {
+    /// "Moving Head:3" or "Moving Head:3@1+8"
+    pub fn to_text(&self) -> String {
+        let mut s = format!("{}:{}", self.entry.replace([',', '|'], " "), self.channel);
+        if !self.instances.is_empty() {
+            let v: Vec<String> = self.instances.iter().map(|i| i.to_string()).collect();
+            s.push('@');
+            s.push_str(&v.join("+"));
+        }
+        s
+    }
+
+    pub fn parse(t: &str) -> Option<GroupMember> {
+        let (left, inst) = match t.split_once('@') {
+            Some((l, i)) => (l, Some(i)),
+            None => (t, None),
+        };
+        let (entry, ch) = left.rsplit_once(':')?;
+        let channel = ch.trim().parse::<u16>().ok().filter(|c| *c >= 1)?;
+        let instances = inst
+            .map(|i| {
+                i.split(['+', ' ', ';'])
+                    .filter_map(|x| x.trim().parse::<u16>().ok())
+                    .filter(|x| *x >= 1)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(GroupMember {
+            entry: entry.trim().to_string(),
+            channel,
+            instances,
+        })
+    }
+}
+
+/// Source of a linked DMX channel
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkSrc {
+    /// another slot (universe, 0-based address)
+    Slot(u16, usize),
+    /// a group value (0-based group index = note on the group channel)
+    Group(u8),
 }
 
 #[derive(Clone, Debug)]
@@ -514,6 +582,8 @@ pub struct Settings {
     pub cc_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     pub outputs: Vec<OutputCfg>,
+    /// MIDI channel (0-based) for groups, None = off
+    pub group_channel: Option<u8>,
 }
 
 /// Where a universe goes
@@ -621,7 +691,61 @@ impl Show {
             cc_input: self.cc_input,
             midi: self.midi,
             outputs: self.outputs.clone(),
+            group_channel: self.group_channel,
         }
+    }
+
+    /// DMX start (0-based) of device `k` (0-based) of a patch line, and the line's channel count
+    pub fn instance_start(&self, e: &PatchEntry, k: usize) -> (usize, usize) {
+        let len = self.entry_channels(e).max(1);
+        let step = e.spacing.unwrap_or(len);
+        (e.address as usize - 1 + k * step, len)
+    }
+
+    /// All linked channels: (target universe, target 0-based address, source)
+    pub fn links(&self) -> Vec<(u16, usize, LinkSrc)> {
+        let mut v = Vec::new();
+        for e in &self.patch {
+            if e.count < 2 || e.shared.is_empty() {
+                continue;
+            }
+            let (first, len) = self.instance_start(e, 0);
+            for &c in e.shared.iter().filter(|c| (**c as usize) >= 1 && (**c as usize) <= len) {
+                let off = c as usize - 1;
+                for k in 1..e.count {
+                    let (start, _) = self.instance_start(e, k);
+                    if start + off < DMX_SIZE {
+                        v.push((e.universe, start + off, LinkSrc::Slot(e.universe, first + off)));
+                    }
+                }
+            }
+        }
+        for (gi, g) in self.groups.iter().enumerate().take(BLOCK_SIZE) {
+            for m in &g.members {
+                let Some(e) = self.patch.iter().find(|e| e.name == m.entry) else { continue };
+                let (_, len) = self.instance_start(e, 0);
+                if m.channel as usize > len {
+                    continue;
+                }
+                let ks: Vec<usize> = if m.instances.is_empty() {
+                    (0..e.count.max(1)).collect()
+                } else {
+                    m.instances
+                        .iter()
+                        .map(|i| *i as usize - 1)
+                        .filter(|k| *k < e.count.max(1))
+                        .collect()
+                };
+                for k in ks {
+                    let (start, _) = self.instance_start(e, k);
+                    let a = start + m.channel as usize - 1;
+                    if a < DMX_SIZE {
+                        v.push((e.universe, a, LinkSrc::Group(gi as u8)));
+                    }
+                }
+            }
+        }
+        v
     }
 
     /// Universes that appear in the patch, the MIDI mapping or the outputs (sorted)
@@ -693,6 +817,8 @@ impl Show {
             cc_input: true,
             midi: default_midi_map(),
             outputs: Vec::new(),
+            group_channel: Some(15),
+            groups: Vec::new(),
             fixtures: Vec::new(),
             messages: Vec::new(),
             patch: Vec::new(),
@@ -835,6 +961,7 @@ pub fn load_show(dir: &Path, patch_name: &str) -> Show {
     show.types = infos;
 
     validate(&mut show);
+    validate_groups(&mut show);
     let info = tf!(
         "{n_types} Fixture-Typen, {} Geräte gepatcht",
         "{n_types} fixture types, {} devices patched",
@@ -965,7 +1092,7 @@ pub fn list_patches(dir: &Path) -> Vec<String> {
 }
 
 /// Create a new patch file (fails if the name is taken). Returns the clean name.
-pub fn create_patch(dir: &Path, name: &str, entries: &[PatchEntry]) -> Result<String, String> {
+pub fn create_patch(dir: &Path, name: &str, entries: &[PatchEntry], groups: &[Group]) -> Result<String, String> {
     let name = sanitize_patch_name(name);
     if name.is_empty() {
         return Err(t("Bitte einen Namen eingeben (nicht „patch“).", "Please enter a name (not “patch”).").into());
@@ -975,7 +1102,7 @@ pub fn create_patch(dir: &Path, name: &str, entries: &[PatchEntry]) -> Result<St
         return Err(tf!("Patch „{name}“ gibt es schon.", "Patch “{name}” already exists."));
     }
     fs::create_dir_all(dir.join(PATCH_DIR)).map_err(|e| e.to_string())?;
-    write_patch(&p, entries)?;
+    write_patch(&p, entries, groups)?;
     Ok(name)
 }
 
@@ -1159,6 +1286,19 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.cc_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
+            "gruppen_kanal" | "gruppenkanal" | "group_channel" => {
+                if matches!(v.to_lowercase().as_str(), "aus" | "off" | "none" | "0") {
+                    show.group_channel = None;
+                } else {
+                    match v.parse::<u8>() {
+                        Ok(c) if (1..=16).contains(&c) => show.group_channel = Some(c - 1),
+                        _ => show.msg(
+                            Level::Error,
+                            tf!("config.txt Zeile {ln}: gruppen_kanal 1–16 oder aus", "config.txt line {ln}: group_channel 1–16 or off"),
+                        ),
+                    }
+                }
+            }
             _ if key.starts_with("ausgang") || key.starts_with("output") => {
                 let num = key
                     .trim_start_matches("ausgang")
@@ -1392,6 +1532,42 @@ fn parse_fixture(show: &mut Show, id: &str, fname: &str, text: &str) -> Option<F
 
 fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
     for (ln, line) in clean_lines(text) {
+        let low = line.to_lowercase();
+        let group_prefix = if low.starts_with("gruppe ") {
+            Some(7)
+        } else if low.starts_with("group ") {
+            Some(6)
+        } else {
+            None
+        };
+        if let Some(rest) = group_prefix.map(|n| &line[n..]) {
+            match rest.split_once('=') {
+                Some((name, members)) => {
+                    let mut g = Group {
+                        name: name.trim().to_string(),
+                        members: Vec::new(),
+                    };
+                    for m in members.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+                        match GroupMember::parse(m) {
+                            Some(gm) => g.members.push(gm),
+                            None => show.msg(
+                                Level::Error,
+                                tf!(
+                                    "patch.txt Zeile {ln}: Gruppen-Eintrag '{m}' ungültig (Name:Kanal[@1+2])",
+                                    "patch.txt line {ln}: group member '{m}' invalid (name:channel[@1+2])"
+                                ),
+                            ),
+                        }
+                    }
+                    show.groups.push(g);
+                }
+                None => show.msg(
+                    Level::Error,
+                    tf!("patch.txt Zeile {ln}: erwartet 'gruppe Name = Gerät:Kanal, …'", "patch.txt line {ln}: expected 'group name = device:channel, …'"),
+                ),
+            }
+            continue;
+        }
         let parts: Vec<&str> = line.split('|').map(str::trim).collect();
         if parts.len() < 4 {
             show.msg(
@@ -1424,6 +1600,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut mode_req: Option<String> = None;
         let mut count = 1usize;
         let mut spacing: Option<usize> = None;
+        let mut shared: Vec<u16> = Vec::new();
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -1437,6 +1614,13 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                         Ok(n) if (1..=DMX_SIZE).contains(&n) => spacing = Some(n),
                         _ => show.msg(Level::Error, tf!("patch.txt Zeile {ln}: abstand '{v}' ungültig", "patch.txt line {ln}: spacing '{v}' invalid")),
                     },
+                    "gemeinsam" | "shared" => {
+                        shared = v
+                            .split([',', ' ', '+'])
+                            .filter_map(|x| x.trim().parse::<u16>().ok())
+                            .filter(|x| *x >= 1)
+                            .collect();
+                    }
                     other => show.msg(Level::Warn, tf!("patch.txt Zeile {ln}: '{other}' unbekannt (ignoriert)", "patch.txt line {ln}: '{other}' unknown (ignored)")),
                 }
             } else if let Some(n) = extra
@@ -1457,6 +1641,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             mode: mode_req.clone(),
             count,
             spacing,
+            shared,
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -1533,6 +1718,63 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             });
         }
     }
+}
+
+/// Groups and shared channels: unknown devices or channels, group channel conflicts
+fn validate_groups(show: &mut Show) {
+    let mut msgs = Vec::new();
+    if !show.groups.is_empty() {
+        match show.group_channel {
+            None => msgs.push(Message {
+                level: Level::Warn,
+                text: t(
+                    "Gruppen sind angelegt, aber der Gruppen-Kanal ist aus (Einstellungen)",
+                    "Groups exist but the group channel is off (Settings)",
+                )
+                .into(),
+            }),
+            Some(c) if show.midi[c as usize].is_some() => msgs.push(Message {
+                level: Level::Warn,
+                text: tf!(
+                    "MIDI-Kanal {} ist Gruppen-Kanal und zugleich einem Universum zugeordnet – Gruppen haben Vorrang",
+                    "MIDI channel {} is the group channel and also mapped to a universe – groups take precedence",
+                    c + 1
+                ),
+            }),
+            _ => {}
+        }
+    }
+    for g in &show.groups {
+        for m in &g.members {
+            match show.patch.iter().find(|e| e.name == m.entry) {
+                None => msgs.push(Message {
+                    level: Level::Warn,
+                    text: tf!(
+                        "Gruppe „{}“: Gerät „{}“ nicht im Patch",
+                        "Group “{}”: device “{}” not in the patch",
+                        g.name,
+                        m.entry
+                    ),
+                }),
+                Some(e) => {
+                    let len = show.entry_channels(e);
+                    if m.channel as usize > len {
+                        msgs.push(Message {
+                            level: Level::Warn,
+                            text: tf!(
+                                "Gruppe „{}“: „{}“ hat keinen Kanal {}",
+                                "Group “{}”: “{}” has no channel {}",
+                                g.name,
+                                m.entry,
+                                m.channel
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    show.messages.extend(msgs);
 }
 
 fn validate(show: &mut Show) {
@@ -1705,7 +1947,7 @@ pub fn file_slug(name: &str) -> String {
     }
 }
 
-pub fn write_patch(path: &Path, entries: &[PatchEntry]) -> Result<(), String> {
+pub fn write_patch(path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Result<(), String> {
     let mut out = String::from(t(
         "# Patch-Liste – gespeichert vom DMX-Bridge-Editor (Handbearbeitung weiterhin möglich)\n\
          # Name | Fixture | Universum | Startadresse | [modus=…] [anzahl=n] [abstand=n]\n\n",
@@ -1729,8 +1971,29 @@ pub fn write_patch(path: &Path, entries: &[PatchEntry]) -> Result<(), String> {
         if let Some(sp) = e.spacing {
             line.push_str(&format!(" | {}={sp}", t("abstand", "spacing")));
         }
+        if !e.shared.is_empty() && e.count > 1 {
+            let v: Vec<String> = e.shared.iter().map(|c| c.to_string()).collect();
+            line.push_str(&format!(" | {}={}", t("gemeinsam", "shared"), v.join(",")));
+        }
         out.push_str(line.trim_end());
         out.push('\n');
+    }
+    if !groups.is_empty() {
+        out.push_str(t(
+            "\n# Gruppen: eine Note auf dem Gruppen-Kanal steuert alle Kanäle der Gruppe\n\
+             # gruppe Name = Gerät:Kanal, Gerät:Kanal@1+8   (@ = nur diese Geräte der Zeile)\n",
+            "\n# Groups: one note on the group channel drives all channels of the group\n\
+             # group name = device:channel, device:channel@1+8   (@ = only these devices of the line)\n",
+        ));
+        for g in groups {
+            let m: Vec<String> = g.members.iter().map(|m| m.to_text()).collect();
+            out.push_str(&format!(
+                "{} {} = {}\n",
+                t("gruppe", "group"),
+                g.name.replace('=', "-"),
+                m.join(", ")
+            ));
+        }
     }
     write_atomic(path, &out)
 }
@@ -1768,6 +2031,12 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
             None => out.push_str(&format!("{key:<6} = {}\n", t("aus", "off"))),
         }
     }
+    out.push_str(&format!(
+        "\n# {}\n{} = {}\n",
+        t("MIDI-Kanal für Gruppen (Patch → Gruppen)", "MIDI channel for groups (Patch → Groups)"),
+        t("gruppen_kanal", "group_channel"),
+        s.group_channel.map_or_else(|| t("aus", "off").to_string(), |c| (c + 1).to_string())
+    ));
     out.push_str(t(
         "\n# Ausgang je Universum (ohne Eintrag: Art-Net an artnet_ip)\n\
          #   artnet [IP] | enttec-pro [Port] | open-dmx [Port] | udmx | aus   (Port leer = automatisch)\n",
@@ -1940,6 +2209,8 @@ pub struct UiPrefs {
     pub reaper_prevent_anticipative: bool,
     /// update check: off, normal releases, or including pre-releases
     pub updates: UpdateMode,
+    /// address plan shows DIP switches instead of the display address
+    pub address_dip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1961,6 +2232,7 @@ impl Default for UiPrefs {
             window: DEFAULT_WINDOW,
             reaper_prevent_anticipative: true,
             updates: UpdateMode::Stable,
+            address_dip: false,
         }
     }
 }
@@ -2013,6 +2285,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.window = (w.max(MIN_WINDOW.0).min(4000.0), h.max(MIN_WINDOW.1).min(3000.0));
                 }
             }
+            "adressansicht" | "address_view" => p.address_dip = v.as_str() == "dip",
             "updates" | "update" => {
                 p.updates = match v.as_str() {
                     "off" | "aus" | "no" | "nein" | "0" | "false" => UpdateMode::Off,
@@ -2047,7 +2320,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          tile = {}\n\
          window = {:.0} x {:.0}\n\
          reaper_prevent_anticipative = {}\n\
-         updates = {}\n",
+         updates = {}\n\
+         address_view = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2070,6 +2344,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
             UpdateMode::Stable => "stable",
             UpdateMode::Beta => "beta",
         },
+        if p.address_dip { "dip" } else { "display" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

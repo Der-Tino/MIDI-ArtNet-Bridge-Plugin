@@ -118,6 +118,19 @@ patch** with all devices, takes over the **outputs per universe** (Art-Net IP, D
 maps free MIDI channels to universes that have none yet and copies **your own QLC+ fixtures**
 into *Custom Fixtures*. Scenes and chasers have no counterpart – the show lives as MIDI in your DAW.
 
+## Groups, shared channels and the address plan
+
+- **Shared channels** (*Patch → ✎ Channels*): in a line with a count of e.g. 8, tick
+  “shared by all 8” for a channel (say the dimmer) – then the note of device 1 drives that
+  channel on all 8 devices. In the file: `… | count=8 | shared=3`.
+- **Groups** (*Patch → Groups*): any set of channels, from one line or several, all devices or
+  only some – e.g. “Colour red” = red of 4 washers + red of the strobe. Each group has a note on
+  the group channel (default MIDI 16, *Settings*): note 0 = first group. In the file:
+  `group Colour red = Washer:2, Strobe:1` (`@1+8` = only devices 1 and 8 of the line).
+- Individual notes keep working alongside: **the higher value wins** (HTP, as on a lighting desk).
+- **Address plan** (*Patch → Address plan*): one row per fixture with the start address to set –
+  as display number or DIP switches – DMX channels, output and MIDI notes; copy as text or print.
+
 ## How it works
 
 ```

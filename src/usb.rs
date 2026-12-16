@@ -10,7 +10,7 @@
 //! frame (no blocking I/O in the sender).
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -31,8 +31,28 @@ pub struct PortInfo {
     /// e.g. "DMX USB PRO (FTDI)"
     pub description: String,
     pub ftdi: bool,
+    /// any USB serial device (not a built-in or Bluetooth port)
+    pub usb: bool,
     /// product string hints at an Enttec Pro compatible device
     pub pro: bool,
+}
+
+impl PortInfo {
+    /// "COM5 · FTDI · DMX USB PRO" for lists
+    pub fn label(&self) -> String {
+        let kind = if self.ftdi {
+            "FTDI"
+        } else if self.usb {
+            "USB"
+        } else {
+            t("kein USB-Gerät", "not a USB device")
+        };
+        if self.description.is_empty() {
+            format!("{} · {kind}", self.name)
+        } else {
+            format!("{} · {kind} · {}", self.name, self.description)
+        }
+    }
 }
 
 /// Serial ports, USB ones first (macOS: only /dev/cu.*)
@@ -49,6 +69,7 @@ pub fn list_ports() -> Vec<PortInfo> {
                 PortInfo {
                     description: format!("{product} {maker}").trim().to_string(),
                     ftdi: u.vid == FTDI_VID,
+                    usb: true,
                     pro: low.contains("pro") || low.contains("dmxking") || low.contains("ultradmx"),
                     name: p.port_name,
                 }
@@ -57,12 +78,19 @@ pub fn list_ports() -> Vec<PortInfo> {
                 name: p.port_name,
                 description: String::new(),
                 ftdi: false,
+                usb: false,
                 pro: false,
             },
         })
         .collect();
-    v.sort_by_key(|p| (!p.ftdi, p.name.clone()));
+    v.sort_by_key(|p| (!p.ftdi, !p.usb, p.name.clone()));
     v
+}
+
+fn port_info(name: &str) -> Option<PortInfo> {
+    list_ports()
+        .into_iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
 fn find_port(want_pro: bool) -> Result<String, String> {
@@ -84,6 +112,8 @@ fn find_port(want_pro: bool) -> Result<String, String> {
 trait Device: Send {
     fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String>;
     fn name(&self) -> String;
+    /// Ok(info): the device answered / was identified; Err(warning): port open, but unverified
+    fn check(&self) -> Result<String, String>;
     /// true: the computer must send continuously (no own DMX generator in the adapter)
     fn continuous(&self) -> bool {
         false
@@ -98,21 +128,85 @@ struct EnttecPro {
     port: Box<dyn serialport::SerialPort>,
     name: String,
     buf: Vec<u8>,
+    /// firmware version from the "get widget parameters" answer; None = no answer
+    firmware: Option<(u8, u8)>,
 }
 
 impl EnttecPro {
-    fn open(port: &str) -> Result<Self, String> {
-        let name = if port.is_empty() { find_port(true)? } else { port.to_string() };
-        let p = serialport::new(&name, 57_600)
-            .timeout(Duration::from_millis(500))
+    fn open_port(name: &str) -> Result<Self, String> {
+        let mut p = serialport::new(name, 57_600)
+            .timeout(Duration::from_millis(200))
             .open()
             .map_err(|e| format!("{name}: {e}"))?;
+        let firmware = probe_pro(&mut *p);
         Ok(Self {
             port: p,
-            name,
+            name: name.to_string(),
             buf: Vec::with_capacity(DMX_SIZE + 6),
+            firmware,
         })
     }
+
+    fn open(port: &str) -> Result<Self, String> {
+        if !port.is_empty() {
+            return Self::open_port(port);
+        }
+        // automatic: the first FTDI port that answers like an Enttec Pro
+        let ports = list_ports();
+        let mut cands: Vec<&PortInfo> = ports.iter().filter(|p| p.ftdi || p.pro).collect();
+        cands.sort_by_key(|p| !p.pro);
+        if cands.is_empty() {
+            return Err(find_port(true).unwrap_err());
+        }
+        for p in &cands {
+            if let Ok(d) = Self::open_port(&p.name) {
+                if d.firmware.is_some() {
+                    return Ok(d);
+                }
+            }
+        }
+        Err(tf!(
+            "Kein Enttec Pro gefunden – {} geprüft, keiner antwortet. Ist es ein Open-DMX-Adapter?",
+            "No Enttec Pro found – checked {}, none answers. Is it an Open DMX adapter?",
+            cands
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+}
+
+/// Ask an Enttec Pro for its widget parameters (label 3). Answer: 0x7E 3 len … 0xE7,
+/// data starts with the firmware version (LSB, MSB). None = no valid answer.
+fn probe_pro(port: &mut dyn serialport::SerialPort) -> Option<(u8, u8)> {
+    let _ = port.clear(serialport::ClearBuffer::Input);
+    port.write_all(&[0x7E, 3, 2, 0, 0, 0, 0xE7]).ok()?;
+    port.flush().ok()?;
+    let end = Instant::now() + Duration::from_millis(700);
+    let mut got: Vec<u8> = Vec::new();
+    let mut b = [0u8; 64];
+    while Instant::now() < end {
+        match port.read(&mut b) {
+            Ok(0) => {}
+            Ok(n) => got.extend_from_slice(&b[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(_) => return None,
+        }
+        // look for a complete label-3 message
+        let mut i = 0;
+        while i + 4 <= got.len() {
+            if got[i] == 0x7E && got[i + 1] == 3 {
+                let len = got[i + 2] as usize | (got[i + 3] as usize) << 8;
+                let endi = i + 4 + len;
+                if len >= 2 && endi < got.len() && got[endi] == 0xE7 {
+                    return Some((got[i + 5], got[i + 4]));
+                }
+            }
+            i += 1;
+        }
+    }
+    None
 }
 
 impl Device for EnttecPro {
@@ -131,6 +225,21 @@ impl Device for EnttecPro {
     fn name(&self) -> String {
         format!("Enttec Pro {}", self.name)
     }
+
+    fn check(&self) -> Result<String, String> {
+        match self.firmware {
+            Some((hi, lo)) => Ok(tf!(
+                "Enttec Pro an {} – antwortet (Firmware {hi}.{lo:02})",
+                "Enttec Pro on {} – answers (firmware {hi}.{lo:02})",
+                self.name
+            )),
+            None => Err(tf!(
+                "{} ist offen, aber es antwortet kein Enttec Pro – falscher Port oder ein Open-DMX-Adapter?",
+                "{} is open, but no Enttec Pro answers – wrong port, or an Open DMX adapter?",
+                self.name
+            )),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +254,11 @@ struct OpenDmx {
 
 impl OpenDmx {
     fn open(port: &str) -> Result<Self, String> {
-        let name = if port.is_empty() { find_port(false)? } else { port.to_string() };
+        let name = if port.is_empty() {
+            find_port(false)?
+        } else {
+            port.to_string()
+        };
         let p = serialport::new(&name, 250_000)
             .data_bits(serialport::DataBits::Eight)
             .stop_bits(serialport::StopBits::Two)
@@ -180,6 +293,27 @@ impl Device for OpenDmx {
         format!("Open DMX {}", self.name)
     }
 
+    fn check(&self) -> Result<String, String> {
+        // an Open DMX has no way to answer – the most we can see is the USB chip
+        match port_info(&self.name) {
+            Some(p) if p.ftdi => Err(tf!(
+                "sendet an {} (FTDI-Chip erkannt) – Open DMX meldet nichts zurück, ob Licht ankommt",
+                "sending to {} (FTDI chip found) – an Open DMX cannot report whether light arrives",
+                p.label()
+            )),
+            Some(p) if p.usb => Err(tf!(
+                "{} ist kein FTDI-Chip – vermutlich kein Open-DMX-Adapter",
+                "{} is not an FTDI chip – probably not an Open DMX adapter",
+                p.label()
+            )),
+            _ => Err(tf!(
+                "{} ist kein USB-Gerät – das ist kein DMX-Adapter",
+                "{} is not a USB device – this is not a DMX adapter",
+                self.name
+            )),
+        }
+    }
+
     fn continuous(&self) -> bool {
         true
     }
@@ -205,7 +339,9 @@ impl Udmx {
     fn open() -> Result<Self, String> {
         let devices = rusb::devices().map_err(|e| e.to_string())?;
         for dev in devices.iter() {
-            let Ok(desc) = dev.device_descriptor() else { continue };
+            let Ok(desc) = dev.device_descriptor() else {
+                continue;
+            };
             if desc.vendor_id() != UDMX_VID || desc.product_id() != UDMX_PID {
                 continue;
             }
@@ -223,14 +359,22 @@ impl Udmx {
             }
             return Ok(Self { handle });
         }
-        Err(t("Kein uDMX gefunden – angesteckt?", "No uDMX found – plugged in?").into())
+        Err(t(
+            "Kein uDMX gefunden – angesteckt?",
+            "No uDMX found – plugged in?",
+        )
+        .into())
     }
 }
 
 impl Device for Udmx {
     fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String> {
         // vendor request 2 = "set channel range": value = count, index = first channel
-        let rt = rusb::request_type(rusb::Direction::Out, rusb::RequestType::Vendor, rusb::Recipient::Device);
+        let rt = rusb::request_type(
+            rusb::Direction::Out,
+            rusb::RequestType::Vendor,
+            rusb::Recipient::Device,
+        );
         self.handle
             .write_control(rt, 2, DMX_SIZE as u16, 0, frame, Duration::from_millis(500))
             .map(|_| ())
@@ -239,6 +383,10 @@ impl Device for Udmx {
 
     fn name(&self) -> String {
         "uDMX".into()
+    }
+
+    fn check(&self) -> Result<String, String> {
+        Ok(t("uDMX – über USB erkannt", "uDMX – found on USB").into())
     }
 }
 
@@ -260,15 +408,26 @@ struct Slot {
     changed: AtomicBool,
     stop: AtomicBool,
     paused: AtomicBool,
-    ok: AtomicBool,
+    level: std::sync::atomic::AtomicU8,
     status: Mutex<String>,
+}
+
+/// How sure we are that the adapter works
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbLevel {
+    /// device answered / identified
+    Ok,
+    /// port open, frames go out, but the device cannot be confirmed
+    Warn,
+    /// not open
+    Error,
 }
 
 /// Status line of a USB output for the UI
 #[derive(Clone, Debug)]
 pub struct UsbStatus {
     pub kind: OutKind,
-    pub ok: bool,
+    pub level: UsbLevel,
     pub text: String,
 }
 
@@ -303,7 +462,7 @@ impl UsbManager {
                 changed: AtomicBool::new(true),
                 stop: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
-                ok: AtomicBool::new(false),
+                level: std::sync::atomic::AtomicU8::new(2),
                 status: Mutex::new(t("verbinde …", "connecting …").into()),
             });
             let (s2, k2) = (slot.clone(), k.clone());
@@ -339,7 +498,11 @@ impl UsbManager {
             .iter()
             .map(|(k, (slot, _))| UsbStatus {
                 kind: k.clone(),
-                ok: slot.ok.load(Relaxed),
+                level: match slot.level.load(Relaxed) {
+                    0 => UsbLevel::Ok,
+                    1 => UsbLevel::Warn,
+                    _ => UsbLevel::Error,
+                },
                 text: slot.status.lock().map(|s| s.clone()).unwrap_or_default(),
             })
             .collect();
@@ -354,8 +517,8 @@ impl Drop for UsbManager {
     }
 }
 
-fn set_status(slot: &Slot, ok: bool, text: String) {
-    slot.ok.store(ok, Relaxed);
+fn set_status(slot: &Slot, level: UsbLevel, text: String) {
+    slot.level.store(level as u8, Relaxed);
     if let Ok(mut s) = slot.status.lock() {
         *s = text;
     }
@@ -377,12 +540,15 @@ fn worker(kind: OutKind, slot: Arc<Slot>) {
         if dev.is_none() && now >= retry {
             match open(&kind) {
                 Ok(d) => {
-                    set_status(&slot, true, tf!("verbunden: {}", "connected: {}", d.name()));
+                    match d.check() {
+                        Ok(info) => set_status(&slot, UsbLevel::Ok, info),
+                        Err(warn) => set_status(&slot, UsbLevel::Warn, warn),
+                    }
                     slot.changed.store(true, Relaxed);
                     dev = Some(d);
                 }
                 Err(e) => {
-                    set_status(&slot, false, e);
+                    set_status(&slot, UsbLevel::Error, e);
                     retry = now + Duration::from_secs(2);
                 }
             }
@@ -404,14 +570,22 @@ fn worker(kind: OutKind, slot: Arc<Slot>) {
             match d.send(&frame) {
                 Ok(()) => last_sent = Some(now),
                 Err(e) => {
-                    set_status(&slot, false, tf!("getrennt: {e}", "disconnected: {e}"));
+                    set_status(
+                        &slot,
+                        UsbLevel::Error,
+                        tf!("getrennt: {e}", "disconnected: {e}"),
+                    );
                     dev = None;
                     retry = now + Duration::from_secs(1);
                     continue;
                 }
             }
         }
-        thread::sleep(Duration::from_millis(if d_continuous(&dev) { 2 } else { 5 }));
+        thread::sleep(Duration::from_millis(if d_continuous(&dev) {
+            2
+        } else {
+            5
+        }));
     }
 }
 

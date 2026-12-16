@@ -736,7 +736,7 @@ fn header_rows(
                     ui.label("Master");
                     ui.add(ParamSlider::for_param(&params.master, setter).with_width(110.0));
                     toggle(ui, setter, &params.blackout, "Blackout");
-                    toggle(ui, setter, &params.output_enabled, t("Art-Net Ausgabe", "Art-Net output"));
+                    toggle(ui, setter, &params.output_enabled, t("Ausgabe", "Output"));
                 },
             );
         });
@@ -750,13 +750,9 @@ fn header_rows(
         .map(|b| shared.buf_universe[b].load(Relaxed).to_string())
         .collect();
     let errors = shared.send_errors.load(Relaxed);
+    output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
-        let rate_col = if st.rate > 0.5 { GREEN } else { YELLOW };
-        ui.label(tf!("Art-Net an {target}", "Art-Net to {target}"));
-        ui.label("·");
-        ui.colored_label(rate_col, tf!("{:.0} Pakete/s", "{:.0} packets/s", st.rate));
-        ui.label("·");
-        ui.label(tf!("Universen [{}]", "Universes [{}]", unis.join(", ")));
+        ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
         if errors > 0 {
             ui.label("·");
             ui.colored_label(RED, tf!("{errors} Sendefehler", "{errors} send errors"));
@@ -812,6 +808,114 @@ fn header_rows(
         }
     }
     ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
+}
+
+fn usb_color(l: crate::usb::UsbLevel) -> Color32 {
+    match l {
+        crate::usb::UsbLevel::Ok => GREEN,
+        crate::usb::UsbLevel::Warn => YELLOW,
+        crate::usb::UsbLevel::Error => RED,
+    }
+}
+
+/// Top status: every output with its universes – Art-Net target, USB adapter, port and state
+fn output_status_line(
+    ui: &mut egui::Ui,
+    show: Option<&Show>,
+    shared: &Shared,
+    st: &mut UiState,
+    target: &str,
+) {
+    let Some(show) = show else { return };
+    let statuses = shared
+        .usb_status
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    // universes that are actually sent (mapped to a MIDI channel)
+    let mut unis: Vec<u16> = show.midi.iter().flatten().map(|m| m.universe).collect();
+    unis.sort_unstable();
+    unis.dedup();
+    // group universes per output
+    let mut outs: Vec<(OutKind, Vec<u16>)> = Vec::new();
+    for &u in &unis {
+        for k in config::outputs_for(&show.outputs, u) {
+            match outs.iter_mut().find(|(o, _)| *o == k) {
+                Some((_, v)) => v.push(u),
+                None => outs.push((k, vec![u])),
+            }
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(t("Ausgänge:", "Outputs:")).strong());
+        if outs.is_empty() {
+            ui.colored_label(
+                YELLOW,
+                t(
+                    "keine – kein MIDI-Kanal zugeordnet",
+                    "none – no MIDI channel mapped",
+                ),
+            );
+        }
+        for (i, (k, us)) in outs.iter().enumerate() {
+            if i > 0 {
+                ui.label("·");
+            }
+            let ulist = us
+                .iter()
+                .map(|u| u.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let pre = tf!("U{ulist} →", "U{ulist} →");
+            match k {
+                OutKind::ArtNet(ip) => {
+                    let dest = ip
+                        .map(|i| i.to_string())
+                        .unwrap_or_else(|| target.to_string());
+                    let col = if st.rate > 0.5 { GREEN } else { YELLOW };
+                    ui.label(format!("{pre} Art-Net {dest}"));
+                    ui.colored_label(col, tf!("({:.0} Pakete/s)", "({:.0} packets/s)", st.rate));
+                }
+                OutKind::Off => {
+                    ui.label(RichText::new(tf!("{pre} aus", "{pre} off")).weak());
+                }
+                _ => match statuses.iter().find(|x| x.kind == *k) {
+                    Some(x) => {
+                        ui.label(pre);
+                        let short = match x.level {
+                            crate::usb::UsbLevel::Ok => t("✓ verbunden", "✓ connected"),
+                            crate::usb::UsbLevel::Warn => t("? nicht bestätigt", "? not confirmed"),
+                            crate::usb::UsbLevel::Error => {
+                                t("✕ nicht verbunden", "✕ not connected")
+                            }
+                        };
+                        ui.label(k.label());
+                        ui.colored_label(usb_color(x.level), short)
+                            .on_hover_text(x.text.as_str());
+                        if x.level != crate::usb::UsbLevel::Ok {
+                            ui.label(
+                                RichText::new(x.text.as_str())
+                                    .small()
+                                    .color(usb_color(x.level)),
+                            );
+                        } else {
+                            ui.label(RichText::new(x.text.as_str()).small().weak());
+                        }
+                    }
+                    None => {
+                        ui.label(format!("{pre} {}", k.label()));
+                        ui.label(RichText::new(t("startet …", "starting …")).weak());
+                    }
+                },
+            }
+        }
+        if ui
+            .small_button(t("Ausgänge einstellen …", "Set up outputs …"))
+            .clicked()
+        {
+            st.tab = Tab::Settings;
+        }
+    });
 }
 
 fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String {
@@ -1395,24 +1499,85 @@ fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
     }
 }
 
-/// ✎ dialog: channels of one patch line, "shared by all devices" per channel
+/// Channel dialog: channels of one patch line as a matrix (rows = channels, columns = devices),
+/// "shared by all devices" per channel
 fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
     let Some(i) = st.ch_edit else { return };
     if i >= st.patch.len() {
         st.ch_edit = None;
         return;
     }
+    let fmt = st.prefs.notes;
     let e = st.patch[i].clone();
     let names = line_channels(show, &e);
     let n = e.count.max(1);
+    const MAX_COLS: usize = 32;
+    let cols = n.min(MAX_COLS);
+    let note_txt = |nn: u8| match fmt {
+        NoteFmt::Number => nn.to_string(),
+        NoteFmt::Name => config::note_name(nn),
+        NoteFmt::Both => format!("{nn} {}", config::note_name(nn)),
+    };
+    // MIDI channel of every cell; if all cells sit on one MIDI channel it is shown once on top
+    let midi_of =
+        |k: usize, ci: usize| show.midi_for(e.universe, show.instance_start(&e, k).0 + ci);
+    let mut chans: Vec<u8> = Vec::new();
+    let mut unmapped = false;
+    for k in 0..cols {
+        for ci in 0..names.len() {
+            match midi_of(k, ci) {
+                Some((c, _)) if !chans.contains(&c) => chans.push(c),
+                Some(_) => {}
+                None => unmapped = true,
+            }
+        }
+    }
+    let one_channel = chans.len() == 1;
+    let cell = |m: Option<(u8, u8)>| match m {
+        Some((c, nn)) if one_channel => {
+            let _ = c;
+            note_txt(nn)
+        }
+        Some((c, nn)) => format!("K{}·{}", c + 1, note_txt(nn)),
+        None => "–".into(),
+    };
+
     let mut open = true;
     egui::Window::new(tf!("Kanäle – {} ({n} Geräte)", "Channels – {} ({n} devices)", e.name))
         .id(egui::Id::new("dmx_bridge_chdlg"))
         .open(&mut open)
         .collapsible(false)
         .resizable(true)
-        .default_width(560.0)
+        .default_width(680.0)
+        .default_height(460.0)
         .show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if one_channel {
+                    ui.label(
+                        RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1))
+                            .strong()
+                            .color(YELLOW),
+                    );
+                    ui.label(t(
+                        "– in den Zellen steht die Note, die den Kanal des jeweiligen Geräts steuert.",
+                        "– each cell shows the note that drives that channel of that device.",
+                    ));
+                } else {
+                    ui.label(t(
+                        "Die Zeile reicht über mehrere MIDI-Kanäle: K = MIDI-Kanal, dahinter die Note.",
+                        "The line spans several MIDI channels: K = MIDI channel, followed by the note.",
+                    ));
+                }
+                if unmapped {
+                    ui.colored_label(
+                        YELLOW,
+                        t(
+                            "„–“: dieser DMX-Bereich ist keinem MIDI-Kanal zugeordnet (Einstellungen).",
+                            "“–”: this DMX range is not mapped to a MIDI channel (Settings).",
+                        ),
+                    );
+                }
+            });
             if n < 2 {
                 ui.label(
                     RichText::new(t(
@@ -1422,47 +1587,76 @@ fn channel_dialog(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                     .weak(),
                 );
             }
-            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                egui::Grid::new("chgrid").striped(true).num_columns(4).show(ui, |ui| {
-                    ui.label(RichText::new("#").strong());
-                    ui.label(RichText::new(t("Funktion", "Function")).strong());
-                    ui.label(RichText::new(tf!("Für alle {n} gemeinsam", "Shared by all {n}")).strong());
-                    ui.label(RichText::new(t("MIDI-Noten", "MIDI notes")).strong());
-                    ui.end_row();
-                    for (ci, name) in names.iter().enumerate() {
-                        let c1 = (ci + 1) as u16;
-                        ui.label(c1.to_string());
-                        ui.label(name.as_str());
-                        let mut on = st.patch[i].shared.contains(&c1);
-                        if ui.add_enabled(n > 1, egui::Checkbox::without_text(&mut on)).changed() {
-                            let sh = &mut st.patch[i].shared;
-                            sh.retain(|c| *c != c1);
-                            if on {
-                                sh.push(c1);
-                                sh.sort_unstable();
+            ui.add_space(4.0);
+            egui::ScrollArea::both()
+                .max_height((ui.available_height() - 40.0).max(120.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    egui::Grid::new("chgrid")
+                        .striped(true)
+                        .num_columns(3 + cols)
+                        .min_col_width(28.0)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(t("DMX-Kanal", "DMX ch.")).strong());
+                            ui.label(RichText::new(t("Funktion", "Function")).strong());
+                            ui.label(RichText::new(t("gemeinsam", "shared")).strong()).on_hover_text(tf!(
+                                "Haken: eine Note steuert diesen Kanal bei allen {n} Geräten",
+                                "Ticked: one note drives this channel on all {n} devices"
+                            ));
+                            for k in 0..cols {
+                                ui.label(RichText::new(tf!("Gerät {}", "Dev. {}", k + 1)).strong());
                             }
-                        }
-                        let first = show.instance_start(&e, 0).0 + ci;
-                        let txt = if on && n > 1 {
-                            tf!("{} → alle {n}", "{} → all {n}", midi_text(show, e.universe, first))
-                        } else {
-                            let mut v: Vec<String> = (0..n.min(3))
-                                .map(|k| midi_text(show, e.universe, show.instance_start(&e, k).0 + ci))
-                                .collect();
-                            if n > 3 {
-                                v.push("…".into());
+                            ui.end_row();
+                            for (ci, name) in names.iter().enumerate() {
+                                let c1 = (ci + 1) as u16;
+                                ui.label(c1.to_string());
+                                ui.label(name.as_str());
+                                let mut on = st.patch[i].shared.contains(&c1);
+                                if ui.add_enabled(n > 1, egui::Checkbox::without_text(&mut on)).changed() {
+                                    let sh = &mut st.patch[i].shared;
+                                    sh.retain(|c| *c != c1);
+                                    if on {
+                                        sh.push(c1);
+                                        sh.sort_unstable();
+                                    }
+                                }
+                                let first = midi_of(0, ci);
+                                for k in 0..cols {
+                                    let own = midi_of(k, ci);
+                                    if on && n > 1 {
+                                        let r = ui.label(RichText::new(cell(first)).monospace().color(YELLOW));
+                                        if k > 0 {
+                                            r.on_hover_text(tf!(
+                                                "Gemeinsam: gesteuert von {} (Gerät 1). Die eigene Note {} geht auch.",
+                                                "Shared: driven by {} (device 1). Its own note {} still works.",
+                                                cell(first),
+                                                cell(own)
+                                            ));
+                                        }
+                                    } else {
+                                        ui.label(RichText::new(cell(own)).monospace());
+                                    }
+                                }
+                                ui.end_row();
                             }
-                            v.join(", ")
-                        };
-                        ui.label(RichText::new(txt).monospace().small());
-                        ui.end_row();
+                        });
+                    if n > MAX_COLS {
+                        ui.label(
+                            RichText::new(tf!(
+                                "… und {} weitere Geräte (gleiches Muster)",
+                                "… and {} more devices (same pattern)",
+                                n - MAX_COLS
+                            ))
+                            .weak(),
+                        );
                     }
                 });
-            });
             ui.label(
                 RichText::new(t(
-                    "Jedes Gerät behält seine eigene DMX-Adresse. Die einzelnen Noten bleiben spielbar – der höhere Wert gewinnt.",
-                    "Each device keeps its own DMX address. The individual notes still work – the higher value wins.",
+                    "Jedes Gerät behält seine eigene DMX-Adresse. Gemeinsame Kanäle: die Note von Gerät 1 steuert alle, \
+                     die einzelnen Noten bleiben spielbar – der höhere Wert gewinnt.",
+                    "Each device keeps its own DMX address. Shared channels: the note of device 1 drives all of them, \
+                     the individual notes still work – the higher value wins.",
                 ))
                 .weak()
                 .small(),
@@ -1485,8 +1679,21 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
     section(ui, t("Gruppen", "Groups"), |ui| {
         ui.horizontal_wrapped(|ui| {
             match gch {
-                Some(c) => ui.label(tf!("Gruppen-Kanal: MIDI {} – Note 0 = erste Gruppe", "Group channel: MIDI {} – note 0 = first group", c + 1)),
-                None => ui.colored_label(YELLOW, t("Gruppen-Kanal ist aus (Einstellungen)", "Group channel is off (Settings)")),
+                Some(c) => ui.label(
+                    RichText::new(tf!(
+                        "Gruppen spielst du auf MIDI-Kanal {}: Note 0 = erste Gruppe, Note 1 = zweite …",
+                        "Groups are played on MIDI channel {}: note 0 = first group, note 1 = second …",
+                        c + 1
+                    ))
+                    .color(YELLOW),
+                ),
+                None => ui.colored_label(
+                    YELLOW,
+                    t(
+                        "Gruppen sind aus – in den Einstellungen einen „MIDI-Kanal für Gruppen“ wählen.",
+                        "Groups are off – pick a “MIDI channel for groups” in Settings.",
+                    ),
+                ),
             };
             ui.label(
                 RichText::new(t(
@@ -1678,20 +1885,66 @@ fn dip_text(a: u16) -> String {
         .join(" ")
 }
 
-/// DIP switches 1–9 as small boxes (on = yellow)
+/// DIP switches 1–9 like on the fixture: lever up = ON (yellow), numbers below
 fn dip_switches(ui: &mut egui::Ui, a: u16) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(9.0 * 11.0, 14.0), egui::Sense::hover());
+    let w = 13.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(9.0 * w + 2.0, 30.0), egui::Sense::hover());
     let p = ui.painter();
+    let body_col = Color32::from_rgb(0x2B, 0x35, 0x42);
     for b in 0..9 {
         let on = (a >> b) & 1 == 1;
-        let r = egui::Rect::from_min_size(rect.min + egui::vec2(b as f32 * 11.0, 0.0), egui::vec2(9.0, 14.0));
-        p.rect_filled(r, 2.0, if on { YELLOW } else { Color32::from_rgb(0x2B, 0x35, 0x42) });
+        let x = rect.min.x + 1.0 + b as f32 * w;
+        let body = egui::Rect::from_min_size(egui::pos2(x, rect.min.y), egui::vec2(w - 3.0, 18.0));
+        p.rect_filled(body, 2.0, body_col);
+        let lever = if on {
+            egui::Rect::from_min_size(body.min + egui::vec2(1.5, 1.5), egui::vec2(w - 6.0, 7.5))
+        } else {
+            egui::Rect::from_min_size(body.min + egui::vec2(1.5, 9.0), egui::vec2(w - 6.0, 7.5))
+        };
+        p.rect_filled(
+            lever,
+            1.0,
+            if on { YELLOW } else { Color32::from_gray(120) },
+        );
+        p.text(
+            egui::pos2(body.center().x, rect.min.y + 25.0),
+            egui::Align2::CENTER_CENTER,
+            (b + 1).to_string(),
+            egui::FontId::monospace(9.0),
+            if on { YELLOW } else { Color32::from_gray(140) },
+        );
     }
     let _ = resp.on_hover_text(tf!(
-        "Schalter an: {} (Schalter 1 links)",
-        "Switches on: {} (switch 1 on the left)",
+        "Adresse {a:03}: Schalter {} auf ON (Hebel oben), alle anderen aus. Schalter 1 links.",
+        "Address {a:03}: switches {} ON (lever up), all others off. Switch 1 on the left.",
         dip_text(a)
     ));
+}
+
+/// The same as SVG for the printed plan (prints without "background graphics")
+fn dip_svg(a: u16) -> String {
+    let mut s = String::from(
+        "<svg class=\"dip\" viewBox=\"0 0 128 40\" width=\"128\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">\
+         <text x=\"0\" y=\"7\" font-size=\"7\" font-weight=\"bold\">ON ▲</text>",
+    );
+    for b in 0..9u16 {
+        let on = (a >> b) & 1 == 1;
+        let x = 1 + b * 14;
+        s.push_str(&format!(
+            "<rect x=\"{x}\" y=\"9\" width=\"12\" height=\"20\" rx=\"1.5\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"1\"/>\
+             <rect x=\"{}\" y=\"{}\" width=\"8\" height=\"8\" fill=\"{}\" stroke=\"#000\" stroke-width=\"0.8\"/>\
+             <text x=\"{}\" y=\"38\" font-size=\"8\" text-anchor=\"middle\" font-weight=\"{}\">{}</text>",
+            x + 2,
+            if on { 11 } else { 19 },
+            if on { "#000" } else { "#fff" },
+            x + 6,
+            if on { "bold" } else { "normal" },
+            b + 1
+        ));
+    }
+    s.push_str("</svg>");
+    s
 }
 
 fn plan_text(rows: &[PlanRow], dip: bool) -> String {
@@ -1721,19 +1974,27 @@ fn plan_text(rows: &[PlanRow], dip: bool) -> String {
 }
 
 fn plan_html(rows: &[PlanRow], dip: bool, patch: &str) -> String {
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
     let mut body = String::new();
     for r in rows {
-        let set = if dip {
-            (0..9)
-                .map(|b| {
-                    let on = (r.address >> b) & 1 == 1;
-                    format!("<span class=\"d{}\">{}</span>", if on { " on" } else { "" }, b + 1)
-                })
-                .collect::<String>()
-        } else {
-            format!("<b>{:03}</b>", r.address)
-        };
+        let set =
+            if dip {
+                let on = dip_text(r.address);
+                format!(
+                "{}<div class=\"on\">{}: <b>{}</b> <span class=\"addr\">({} {:03})</span></div>",
+                dip_svg(r.address),
+                t("auf ON", "ON"),
+                if on.is_empty() { "–".into() } else { on.replace(' ', ", ") },
+                t("Adresse", "address"),
+                r.address
+            )
+            } else {
+                format!("<b class=\"big\">{:03}</b>", r.address)
+            };
         body.push_str(&format!(
             "<tr{}><td>{}</td><td>{} · {}</td><td>{}</td><td>{}–{}</td><td>{}</td></tr>\n",
             if r.problem { " class=\"bad\"" } else { "" },
@@ -1746,19 +2007,42 @@ fn plan_html(rows: &[PlanRow], dip: bool, patch: &str) -> String {
             esc(&r.midi)
         ));
     }
+    let legend = if dip {
+        t(
+            "<p class=\"legend\">DIP-Schalter: <b>schwarzes Kästchen oben = ON</b>, unten = aus. Schalter 1 ist links. \
+             Schalter 10 (falls vorhanden) bleibt aus, außer die Anleitung der Lampe sagt etwas anderes.</p>",
+            "<p class=\"legend\">DIP switches: <b>black square at the top = ON</b>, at the bottom = off. Switch 1 is on \
+             the left. Switch 10 (if present) stays off unless the fixture's manual says otherwise.</p>",
+        )
+    } else {
+        ""
+    };
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title><style>\
-         body{{font-family:sans-serif;margin:24px}}table{{border-collapse:collapse;width:100%}}\
-         th,td{{border:1px solid #999;padding:6px 8px;text-align:left}}b{{font-size:1.2em}}\
-         .d{{display:inline-block;width:16px;margin-right:2px;text-align:center;border:1px solid #999;font-size:10px}}\
-         .d.on{{background:#222;color:#fff}}.bad td{{color:#c00}}</style></head><body>\
-         <h1>{title}</h1><p>{patch}</p><table><tr><th>{h1}</th><th>{h2}</th><th>{h3}</th><th>{h4}</th><th>MIDI</th></tr>\n{body}</table>\
-         <script>window.print()</script></body></html>",
+         @page{{size:A4 portrait;margin:12mm}}\
+         *{{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}}\
+         body{{font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;margin:0 auto;max-width:186mm;padding:8mm 0}}\
+         @media print{{body{{padding:0;max-width:none}}}}\
+         h1{{font-size:18pt;margin:0 0 2mm}}p{{margin:0 0 4mm}}\
+         table{{border-collapse:collapse;width:100%;table-layout:fixed}}\
+         th,td{{border:1px solid #888;padding:4px 5px;text-align:left;vertical-align:middle;overflow-wrap:anywhere}}\
+         th{{background:#eee}}tr{{page-break-inside:avoid}}thead{{display:table-header-group}}\
+         col.c1{{width:26%}}col.c2{{width:17%}}col.c3{{width:{w3}%}}col.c4{{width:{w4}%}}col.c5{{width:{w5}%}}\
+         .big{{font-size:15pt}}.dip{{display:block}}.on{{font-size:9pt;margin-top:1mm}}.addr{{color:#555}}\
+         .legend{{font-size:9.5pt;border:1px solid #888;padding:2mm 3mm}}.bad td{{color:#c00}}</style></head><body>\
+         <h1>{title}</h1><p>{patch}</p>{legend}<table><colgroup><col class=\"c1\"><col class=\"c2\"><col class=\"c3\">\
+         <col class=\"c4\"><col class=\"c5\"></colgroup>\
+         <thead><tr><th>{h1}</th><th>{h2}</th><th>{h3}</th><th>{h4}</th><th>MIDI</th></tr></thead><tbody>\n{body}</tbody></table>\
+         <script>window.onload=function(){{window.print()}}</script></body></html>",
         title = t("Adress-Plan", "Address plan"),
         patch = esc(patch),
+        legend = legend,
+        w3 = if dip { 29 } else { 15 },
+        w4 = if dip { 11 } else { 16 },
+        w5 = if dip { 17 } else { 26 },
         h1 = t("Gerät", "Device"),
         h2 = t("Universum · Ausgang", "Universe · output"),
-        h3 = if dip { t("DIP-Schalter an", "DIP switches on") } else { t("Startadresse", "Start address") },
+        h3 = if dip { t("DIP-Schalter", "DIP switches") } else { t("Startadresse", "Start address") },
         h4 = t("DMX-Kanäle", "DMX channels"),
     )
 }
@@ -2134,11 +2418,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     let len = show.entry_channels(e);
                     ui.label(len.to_string());
                     // whole range of all devices of the line
-                    let n = e.count.max(1);
+                    let cnt = e.count.max(1);
                     let step = e.spacing.unwrap_or(len.max(1));
-                    let last = e.address as usize + (n - 1) * step + len.max(1) - 1;
-                    let dmx = if n > 1 {
-                        format!("{}–{} ({n} × {})", e.address, last, len)
+                    let last = e.address as usize + (cnt - 1) * step + len.max(1) - 1;
+                    let dmx = if cnt > 1 {
+                        format!("{}–{} ({cnt} × {})", e.address, last, len)
                     } else {
                         format!("{}–{}", e.address, last)
                     };
@@ -2151,15 +2435,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     ui.horizontal(|ui| {
                         let shared_n = e.shared.len();
                         let label = if shared_n > 0 && e.count > 1 {
-                            tf!("✎ Kanäle ({shared_n} gem.)", "✎ Channels ({shared_n} shared)")
+                            tf!("Kanäle … ({shared_n} gem.)", "Channels … ({shared_n} shared)")
                         } else {
-                            t("✎ Kanäle", "✎ Channels").to_string()
+                            t("Kanäle …", "Channels …").to_string()
                         };
                         if ui
                             .add_enabled(len > 0, egui::Button::new(label))
                             .on_hover_text(t(
-                                "Kanalliste: welche Kanäle alle Geräte der Zeile gemeinsam haben",
-                                "Channel list: which channels all devices of the line share",
+                                "Alle Kanäle der Zeile mit ihren MIDI-Noten; hier legst du gemeinsame Kanäle fest",
+                                "All channels of the line with their MIDI notes; set shared channels here",
                             ))
                             .clicked()
                         {
@@ -3129,21 +3413,21 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                         let shown = if port.is_empty() {
                             t("automatisch", "automatic").to_string()
                         } else {
-                            port.clone()
+                            ports
+                                .iter()
+                                .find(|p| p.name == *port)
+                                .map(|p| p.label())
+                                .unwrap_or_else(|| tf!("{} (nicht angesteckt)", "{} (not plugged in)", port))
                         };
                         egui::ComboBox::from_id_salt(("outport", u))
                             .selected_text(shown)
-                            .width(190.0)
+                            .width(260.0)
                             .show_ui(ui, |ui| {
                                 if ui.selectable_label(port.is_empty(), t("automatisch", "automatic")).clicked() {
                                     port.clear();
                                 }
                                 for p in ports {
-                                    let label = if p.description.is_empty() {
-                                        p.name.clone()
-                                    } else {
-                                        format!("{}  ({})", p.name, p.description)
-                                    };
+                                    let label = p.label();
                                     if ui.selectable_label(*port == p.name, label).clicked() {
                                         *port = p.name.clone();
                                     }
@@ -3159,7 +3443,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 if kind.is_usb() {
                     match statuses.iter().find(|x| x.kind == kind) {
                         Some(x) => {
-                            ui.colored_label(if x.ok { GREEN } else { YELLOW }, x.text.as_str());
+                            ui.colored_label(usb_color(x.level), x.text.as_str());
                         }
                         None => {
                             ui.label(RichText::new(t("nach dem Speichern aktiv", "active after saving")).weak());
@@ -3193,6 +3477,16 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                  kompatible (DMXking …) brauchen den FTDI-Treiber; uDMX unter Windows den WinUSB-Treiber (Zadig).",
                 "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
                  (DMXking …) need the FTDI driver; uDMX on Windows needs the WinUSB driver (Zadig).",
+            ))
+            .weak()
+            .small(),
+        );
+        ui.label(
+            RichText::new(t(
+                "Status: grün = Adapter hat geantwortet. Gelb = Port ist offen, aber nicht bestätigt (Open DMX kann \
+                 nie antworten). Rot = nicht verbunden. „automatisch“ sucht einen passenden FTDI-Adapter.",
+                "Status: green = the adapter answered. Yellow = port open but not confirmed (an Open DMX can never \
+                 answer). Red = not connected. “automatic” looks for a matching FTDI adapter.",
             ))
             .weak()
             .small(),
@@ -3292,7 +3586,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     s.midi = config::default_midi_map();
                 }
                 ui.separator();
-                ui.label(t("Gruppen-Kanal:", "Group channel:"));
+                ui.label(t("MIDI-Kanal für Gruppen:", "MIDI channel for groups:"));
                 let label = |c: Option<u8>| c.map_or_else(|| t("aus", "off").to_string(), |c| format!("MIDI {}", c + 1));
                 egui::ComboBox::from_id_salt("grpch_set")
                     .selected_text(label(s.group_channel))
@@ -3305,8 +3599,12 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     })
                     .response
                     .on_hover_text(t(
-                        "Noten auf diesem Kanal steuern die Gruppen (Patch → Gruppen): Note 0 = erste Gruppe",
-                        "Notes on this channel drive the groups (Patch → Groups): note 0 = first group",
+                        "Eine Gruppe (Patch → Gruppen) schaltet mehrere Kanäle mit einer Note, z. B. alle Dimmer. \
+                         Auf diesem MIDI-Kanal steuert Note 0 die erste Gruppe, Note 1 die zweite usw. \
+                         Ohne Gruppen kannst du ihn auf „aus“ stellen.",
+                        "A group (Patch → Groups) drives several channels with one note, e.g. all dimmers. \
+                         On this MIDI channel note 0 drives the first group, note 1 the second and so on. \
+                         Without groups you can set it to “off”.",
                     ));
                 if let Some(c) = s.group_channel {
                     if s.midi[c as usize].is_some() {
@@ -3314,6 +3612,16 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     }
                 }
             });
+            ui.label(
+                RichText::new(t(
+                    "Ein MIDI-Kanal hat 128 Noten und steuert damit 128 DMX-Kanäle = ein Block. \
+                     Ein Universum (512 Kanäle) braucht 4 Blöcke: Block 1 = DMX 1–128, Block 2 = 129–256 usw.",
+                    "A MIDI channel has 128 notes and so drives 128 DMX channels = one block. \
+                     A universe (512 channels) takes 4 blocks: block 1 = DMX 1–128, block 2 = 129–256 and so on.",
+                ))
+                .weak()
+                .small(),
+            );
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 for (col, range) in [(0usize, 0..8usize), (1, 8..16)] {

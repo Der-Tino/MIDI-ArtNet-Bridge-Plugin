@@ -123,9 +123,12 @@ jobs:
       - name: Alle drei Systeme vorhanden?
         run: |
           ls -l dist
-          for z in windows macos-universal linux; do
+          for z in windows linux; do
             test -f "dist/DMX-Bridge-$z.zip" || { echo "::error::DMX-Bridge-$z.zip fehlt"; exit 1; }
           done
+          # Mac: GitHub's Mac runners are sometimes unavailable – then release without it
+          # and add the Mac ZIP later by running the release again with the same tag
+          test -f dist/DMX-Bridge-macos-universal.zip || echo "::warning::Mac-Build fehlt – Release ohne macOS"
 
       - name: Repo-Adresse in die Release-Notizen einsetzen
         run: sed -i "s#REPO_URL#${{ github.server_url }}/${{ github.repository }}#g" .github/release-notes.md

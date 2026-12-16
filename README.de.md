@@ -76,6 +76,9 @@ Unter Windows ist es immer dieser Ordner im Benutzerprofil, auch wenn deine Doku
 mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen anderen Ordner wählen.
 
 **Update:** Neues Release laden und die alte Plugin-Datei überschreiben. Der Konfig-Ordner bleibt, wie er ist.
+Das Plugin sagt Bescheid, wenn es eine neue Version gibt – es fragt einmal am Tag bei GitHub nach
+und zeigt nur einen Link, heruntergeladen wird nichts. Unter *Einstellungen → Über* kannst du auch
+Beta-Versionen einschließen oder die Prüfung abschalten.
 
 ## Schnellstart in Reaper
 
@@ -174,7 +177,8 @@ DMX-Bridge/
 ├── patch.txt             Standard-Patch: Name | Fixture | Universum | Startadresse
 ├── patches/              weitere benannte Patches (Tour.txt, Club.txt, …)
 ├── fixtures/             ein Gerätetyp pro Datei (.txt oder QLC+ .qxf)
-├── ui.txt                Größe, Sprache, Hz/BPM, Notenanzeige (alle Projekte)
+├── ui.txt                Größe, Sprache, Hz/BPM, Notenanzeige, Update-Prüfung (alle Projekte)
+├── update-check.txt      Ergebnis der letzten Update-Prüfung
 └── reaper-notennamen/    Notennamen-Dateien für Reaper (per Knopf erzeugt)
 ```
 

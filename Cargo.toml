@@ -21,6 +21,9 @@ nih_plug_egui = { path = "vendor/nih_plug_egui" }
 serialport = "4"
 # USB DMX: uDMX über libusb (libusb wird mitgebaut)
 rusb = { version = "0.9", features = ["vendored"] }
+# Update-Prüfung (GitHub-API, nur lesen)
+ureq = { version = "2", default-features = false, features = ["tls"] }
+serde_json = "1"
 
 [profile.release]
 lto = "thin"

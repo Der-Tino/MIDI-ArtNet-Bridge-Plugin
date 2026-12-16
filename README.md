@@ -75,7 +75,9 @@ On Windows it is always this folder in your user profile, even if your Documents
 folder is synced to OneDrive. You can pick another folder under *Settings*.
 
 **Updating:** download the new release and overwrite the old plugin file. Your
-configuration folder stays untouched.
+configuration folder stays untouched. The plugin tells you when a new version is out – it
+asks GitHub once a day and only shows a link, nothing is downloaded. Under
+*Settings → About* you can include beta versions or switch the check off.
 
 ## Quick start in Reaper
 
@@ -174,7 +176,8 @@ DMX-Bridge/
 ├── patch.txt           default patch: name | fixture | universe | start address
 ├── patches/            more named patches (Tour.txt, Club.txt, …)
 ├── fixtures/           one fixture type per file (.txt or QLC+ .qxf)
-├── ui.txt              size, language, Hz/BPM, note display (all projects)
+├── ui.txt              size, language, Hz/BPM, note display, update check (all projects)
+├── update-check.txt    result of the last update check
 └── reaper-notennamen/  Reaper note-name files (created on request)
 ```
 

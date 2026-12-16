@@ -770,6 +770,24 @@ fn header_rows(
     if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
         ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
     }
+    // daily update check (background) and a notice when something newer exists
+    if let Some(show) = show {
+        crate::update::auto_check(&show.dir, st.prefs.updates);
+    }
+    let newer = crate::update::state()
+        .latest
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|l| l.available(st.prefs.updates).cloned()));
+    if let Some(r) = newer {
+        if ui
+            .link(RichText::new(tf!("Update verfügbar: {}", "Update available: {}", r.tag)).color(GREEN))
+            .on_hover_text(r.url.as_str())
+            .clicked()
+        {
+            open_url(&r.url);
+        }
+    }
     if let Some(r) = shared.reaper.get() {
         reaper_auto_apply(r, st);
         if r.live.load(Relaxed) == crate::reaper::LIVE_AHEAD {
@@ -2965,6 +2983,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     ui.add_space(6.0);
     section(ui, t("Über", "About"), |ui| {
         let _ = image(ui, "lockup", LOCKUP_Z, 52.0);
+        update_ui(ui, params, show, st);
         ui.label(
             RichText::new(concat!(
                 "v",
@@ -3000,6 +3019,81 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
 const REPO_URL: &str = "https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin";
 const SPONSOR_URL: &str = "https://github.com/sponsors/Der-Tino";
 const KOFI_URL: &str = "https://ko-fi.com/dertino";
+
+fn update_mode_label(m: config::UpdateMode) -> &'static str {
+    match m {
+        config::UpdateMode::Off => t("Nicht nach Updates suchen", "Don't check for updates"),
+        config::UpdateMode::Stable => t("Nach Updates suchen", "Check for updates"),
+        config::UpdateMode::Beta => t("Nach Updates suchen, auch Beta-Versionen", "Check for updates, including betas"),
+    }
+}
+
+/// Update check in Settings → About
+fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiState) {
+    use crate::update;
+    let state = update::state();
+    ui.horizontal_wrapped(|ui| {
+        let mut mode = st.prefs.updates;
+        egui::ComboBox::from_id_salt("updmode")
+            .selected_text(update_mode_label(mode))
+            .width(260.0)
+            .show_ui(ui, |ui| {
+                for m in [config::UpdateMode::Stable, config::UpdateMode::Beta, config::UpdateMode::Off] {
+                    ui.selectable_value(&mut mode, m, update_mode_label(m));
+                }
+            });
+        if mode != st.prefs.updates {
+            st.prefs.updates = mode;
+            save_prefs(params, st);
+        }
+        let running = state.running.load(Relaxed);
+        if ui
+            .add_enabled(
+                mode != config::UpdateMode::Off && !running,
+                egui::Button::new(t("Jetzt prüfen", "Check now")),
+            )
+            .on_hover_text(t(
+                "Fragt die Release-Liste auf GitHub ab. Es wird nichts heruntergeladen oder installiert.",
+                "Asks GitHub for the list of releases. Nothing is downloaded or installed.",
+            ))
+            .clicked()
+        {
+            update::check_in_background(state, show.dir.clone());
+        }
+        if running {
+            ui.spinner();
+        }
+    });
+    if st.prefs.updates == config::UpdateMode::Off {
+        return;
+    }
+    let latest = state.latest.lock().ok().and_then(|g| g.clone());
+    let error = state.error.lock().ok().and_then(|g| g.clone());
+    match latest.as_ref().and_then(|l| l.available(st.prefs.updates).cloned()) {
+        Some(r) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(GREEN, tf!("Neue Version {} verfügbar", "New version {} available", r.tag));
+                if ui.button(t("Zur Download-Seite", "Open download page")).clicked() {
+                    open_url(&r.url);
+                }
+            });
+        }
+        None if latest.is_some() => {
+            ui.label(
+                RichText::new(tf!(
+                    "Du hast die neueste Version (v{}).",
+                    "You have the latest version (v{}).",
+                    update::CURRENT
+                ))
+                .weak(),
+            );
+        }
+        None => {}
+    }
+    if let Some(e) = error {
+        ui.label(RichText::new(tf!("Update-Prüfung fehlgeschlagen: {e}", "Update check failed: {e}")).weak().small());
+    }
+}
 
 /// Donation links (same targets as .github/FUNDING.yml)
 fn donate_buttons(ui: &mut egui::Ui) {

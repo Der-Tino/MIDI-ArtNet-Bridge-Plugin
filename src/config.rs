@@ -1938,6 +1938,16 @@ pub struct UiPrefs {
     pub window: (f32, f32),
     /// REAPER: switch on "Prevent anticipative FX" for the plugin's track automatically
     pub reaper_prevent_anticipative: bool,
+    /// update check: off, normal releases, or including pre-releases
+    pub updates: UpdateMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UpdateMode {
+    Off,
+    #[default]
+    Stable,
+    Beta,
 }
 
 impl Default for UiPrefs {
@@ -1950,6 +1960,7 @@ impl Default for UiPrefs {
             tile: TileInfo::Nothing,
             window: DEFAULT_WINDOW,
             reaper_prevent_anticipative: true,
+            updates: UpdateMode::Stable,
         }
     }
 }
@@ -2002,6 +2013,13 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.window = (w.max(MIN_WINDOW.0).min(4000.0), h.max(MIN_WINDOW.1).min(3000.0));
                 }
             }
+            "updates" | "update" => {
+                p.updates = match v.as_str() {
+                    "off" | "aus" | "no" | "nein" | "0" | "false" => UpdateMode::Off,
+                    "beta" | "pre" | "prerelease" => UpdateMode::Beta,
+                    _ => UpdateMode::Stable,
+                }
+            }
             "reaper_prevent_anticipative" | "reaper_live" => {
                 p.reaper_prevent_anticipative = !matches!(v.as_str(), "off" | "aus" | "no" | "nein" | "0" | "false")
             }
@@ -2028,7 +2046,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          notes = {}\n\
          tile = {}\n\
          window = {:.0} x {:.0}\n\
-         reaper_prevent_anticipative = {}\n",
+         reaper_prevent_anticipative = {}\n\
+         updates = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2046,6 +2065,11 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         p.window.0,
         p.window.1,
         if p.reaper_prevent_anticipative { "on" } else { "off" },
+        match p.updates {
+            UpdateMode::Off => "off",
+            UpdateMode::Stable => "stable",
+            UpdateMode::Beta => "beta",
+        },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

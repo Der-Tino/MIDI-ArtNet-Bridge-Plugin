@@ -14,13 +14,13 @@
 
 ## Next
 
-- [ ] **Check for updates** (*Settings → About*): ask the GitHub API
+- [x] **Check for updates** (*Settings → About*): ask the GitHub API
       (`/repos/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases`) at most once a day in a
       background thread, compare with `CARGO_PKG_VERSION` (semver incl. `-beta.N`), show
       “Version x.y.z available” with a link to the release page – never download or
       install anything by itself. Option to switch the check off (no network calls).
-- [ ] **Beta channel** (*Settings → About*: “Also offer beta versions”): off = only normal
-      releases count, on = pre-releases too. Stored in `ui.txt` (`updates = off|stable|beta`).
+- [x] **Beta channel** (*Settings → About*: “Also offer beta versions”): off = only normal
+      releases count, on = pre-releases too. Stored in `ui.txt` (`updates = off|stable|beta`). Done in 1.2.0-beta.2.
 
 ## Ideas / to discuss
 

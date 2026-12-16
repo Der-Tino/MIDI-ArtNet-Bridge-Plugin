@@ -17,6 +17,7 @@ mod editor;
 pub mod i18n;
 mod reaper;
 mod usb;
+mod update;
 mod qlc_import;
 mod inflate;
 mod library;

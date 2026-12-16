@@ -12,6 +12,9 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 - Note = DMX-Kanal, Velocity = Wert, CC-Lanes für Fades
 - Eingebaute Fixture-Bibliothek (~1800 Geräte) plus eigene Fixtures
 - Patch-Editor, Live-Bühnenvorschau mit Farben und Strobe
+- Ausgabe per Art-Net oder **USB-DMX-Adapter** (Enttec DMX USB Pro und kompatible,
+  Open DMX / FTDI, uDMX)
+- **Import aus QLC+**: Geräte, Ausgänge je Universum und eigene Fixtures
 - Oberfläche auf Deutsch und Englisch (richtet sich nach der Systemsprache)
 
 ## Installation
@@ -92,6 +95,26 @@ Tipps:
 - *Einstellungen → Reaper-Notennamen exportieren*, dann im MIDI-Editor
   *File → Note names → Load note names from file* – statt „C#-1“ steht dann „Washer: Rot“ da.
 
+## USB-DMX-Adapter
+
+*Einstellungen → Ausgänge je Universum*: Pro Universum **Art-Net** (Standard-IP oder eigene IP),
+**Enttec DMX USB Pro** (und kompatible wie DMXking ultraDMX), **Open DMX / FTDI-Adapter** oder
+**uDMX** wählen. Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
+ihm ein MIDI-Kanal zugeordnet ist.
+
+- Enttec Pro, Open DMX und andere FTDI-Adapter brauchen den
+  [FTDI-VCP-Treiber](https://ftdichip.com/drivers/vcp-drivers/) (bei macOS und Linux eingebaut).
+- uDMX braucht unter Windows den WinUSB-Treiber, einmalig mit [Zadig](https://zadig.akeo.ie/) installieren.
+- Linux: Benutzer in die Gruppe `dialout` aufnehmen (serielle Ports) bzw. eine udev-Regel (uDMX).
+
+## Import aus QLC+
+
+*Patch → Patches → Aus QLC+ importieren*: Workspace (`.qxw`) auswählen – das Plugin listet die,
+die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. Der Import legt einen
+**neuen benannten Patch** mit allen Geräten an, übernimmt die **Ausgänge je Universum** (Art-Net-IP,
+DMX USB, uDMX), ordnet Universen ohne MIDI-Kanal freie Kanäle zu und kopiert **deine eigenen
+QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
+
 ## Das Prinzip
 
 ```
@@ -147,7 +170,7 @@ vorherige Version als `.bak` liegen. Zum Umziehen auf ein anderes Gerät den gan
 
 ```
 DMX-Bridge/
-├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block
+├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block, Ausgänge
 ├── patch.txt             Standard-Patch: Name | Fixture | Universum | Startadresse
 ├── patches/              weitere benannte Patches (Tour.txt, Club.txt, …)
 ├── fixtures/             ein Gerätetyp pro Datei (.txt oder QLC+ .qxf)
@@ -287,4 +310,4 @@ es unter derselben Lizenz und mit Quellcode tun. Ohne jede Gewährleistung.
 
 Eingebundene Fremdkomponenten behalten ihre eigenen, GPL-kompatiblen Lizenzen:
 QLC+-Fixtures (Apache 2.0), NIH-plug (ISC), vst3-sys (GPLv3),
-`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schrift Space Grotesk Bold (SIL OFL 1.1, `assets/fonts/`).
+`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schrift Space Grotesk Bold (SIL OFL 1.1, `assets/fonts/`), serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX.

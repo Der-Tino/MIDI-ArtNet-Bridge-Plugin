@@ -12,6 +12,9 @@ plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no 
 - Note = DMX channel, velocity = value, CC lanes for fades
 - Built-in fixture library (~1800 fixtures) plus your own fixtures
 - Patch editor, live stage preview with colours and strobe
+- Output via Art-Net or a **USB DMX adapter** (Enttec DMX USB Pro and compatibles,
+  Open DMX / FTDI, uDMX)
+- **Import from QLC+**: devices, universe outputs and your own fixtures
 - English and German interface (follows your system language)
 
 ## Installation
@@ -93,6 +96,26 @@ Tips:
 - *Settings → Export Reaper note names*, then in the MIDI editor
   *File → Note names → Load note names from file* – shows “Washer: Red” instead of “C#-1”.
 
+## USB DMX adapters
+
+*Settings → Outputs per universe*: choose per universe **Art-Net** (default IP or its own IP),
+**Enttec DMX USB Pro** (and compatibles such as DMXking ultraDMX), **Open DMX / FTDI adapter**
+or **uDMX**. The port can stay on *automatic*. A universe is only sent when a MIDI channel is
+mapped to it.
+
+- Enttec Pro, Open DMX and other FTDI adapters need the
+  [FTDI VCP driver](https://ftdichip.com/drivers/vcp-drivers/) (built into macOS and Linux).
+- uDMX on Windows needs the WinUSB driver, installed once with [Zadig](https://zadig.akeo.ie/).
+- Linux: add yourself to the `dialout` group (serial ports) or set a udev rule (uDMX).
+
+## Import from QLC+
+
+*Patch → Patches → Import from QLC+*: pick a workspace (`.qxw`, the plugin lists the ones it
+finds in Documents, Desktop and Downloads) or paste its path. The import creates a **new named
+patch** with all devices, takes over the **outputs per universe** (Art-Net IP, DMX USB, uDMX),
+maps free MIDI channels to universes that have none yet and copies **your own QLC+ fixtures**
+into *Custom Fixtures*. Scenes and chasers have no counterpart – the show lives as MIDI in your DAW.
+
 ## How it works
 
 ```
@@ -147,7 +170,7 @@ version as `.bak`. To move your setup to another computer, copy the whole folder
 
 ```
 DMX-Bridge/
-├── config.txt          Art-Net target IP, refresh rate, MIDI channel → universe/block
+├── config.txt          Art-Net target IP, refresh rate, MIDI channel → universe/block, outputs
 ├── patch.txt           default patch: name | fixture | universe | start address
 ├── patches/            more named patches (Tour.txt, Club.txt, …)
 ├── fixtures/           one fixture type per file (.txt or QLC+ .qxf)
@@ -292,3 +315,5 @@ it – modified or not – must do so under the same license and include the sou
 | `vendor/nih_plug_egui` | ISC | modified copy, see `VENDORED.md` |
 | `vendor/egui-baseview` | MIT | modified copy (UI zoom), see `VENDORED.md` |
 | [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold | SIL OFL 1.1 | `assets/fonts/` – wordmark font, embedded |
+| [serialport-rs](https://github.com/serialport/serialport-rs) | MPL-2.0 | USB DMX via serial port (Enttec, FTDI) |
+| [rusb](https://github.com/a1ien/rusb) / [libusb](https://libusb.info) | MIT / LGPL-2.1 | uDMX; libusb is built in |

@@ -64,6 +64,12 @@ pub struct Shared {
     /// test button: per slot a fixed value (TEST_NONE = no test), overrides MIDI, master and blackout
     test: [Row<AtomicU16>; MAX_BUFS],
     test_on: AtomicBool,
+    /// fader override per slot (TEST_NONE = none): wins over MIDI until the next MIDI event on
+    /// the slot – unless locked; reset in the fader section
+    ovr: [Row<AtomicU16>; MAX_BUFS],
+    ovr_lock: [Row<AtomicBool>; MAX_BUFS],
+    /// a group note came in → the sender clears unlocked overrides on linked slots
+    group_touched: AtomicBool,
     /// the GUI renews this while the button is held; if the GUI goes away the test ends by itself
     test_deadline_ms: AtomicU64,
 
@@ -106,6 +112,9 @@ impl Default for Shared {
             links: RwLock::new(HashMap::new()),
             test: std::array::from_fn(|_| row(|| AtomicU16::new(TEST_NONE))),
             test_on: AtomicBool::new(false),
+            ovr: std::array::from_fn(|_| row(|| AtomicU16::new(TEST_NONE))),
+            ovr_lock: std::array::from_fn(|_| row(|| AtomicBool::new(false))),
+            group_touched: AtomicBool::new(false),
             test_deadline_ms: AtomicU64::new(0),
             reload_request: AtomicBool::new(true),
             packets_sent: AtomicU64::new(0),
@@ -151,14 +160,24 @@ impl Shared {
         (g >= 0 && g as u8 == (ch & 0x0F) && (n as usize) < BLOCK_SIZE).then_some(n as usize)
     }
 
+    /// a MIDI event on a slot ends its (unlocked) fader override
+    #[inline]
+    fn midi_touch(&self, b: usize, a: usize) {
+        if !self.ovr_lock[b][a].load(Relaxed) {
+            self.ovr[b][a].store(TEST_NONE, Relaxed);
+        }
+    }
+
     #[inline]
     fn set(&self, ch: u8, n: u8, v: u8) {
         if let Some(g) = self.group(ch, n) {
             self.group_vals[g].store(v, Relaxed);
+            self.group_touched.store(true, Relaxed);
             return;
         }
         if let Some((b, a)) = self.slot(ch, n) {
             self.values[b][a].store(v, Relaxed);
+            self.midi_touch(b, a);
         }
     }
 
@@ -186,9 +205,11 @@ impl Shared {
         let mut r = 0;
         if let Some(g) = self.group(ch, n) {
             self.group_vals[g].store(0, Relaxed);
+            self.group_touched.store(true, Relaxed);
         } else if let Some((b, a)) = self.slot(ch, n) {
             r = self.rest[b][a].load(Relaxed);
             self.values[b][a].store(r, Relaxed);
+            self.midi_touch(b, a);
         }
         self.log(EV_NOTE_OFF, ch, n, r);
     }
@@ -221,6 +242,7 @@ impl Shared {
             for g in &self.group_vals {
                 g.store(0, Relaxed);
             }
+            self.group_touched.store(true, Relaxed);
             self.log(EV_RELEASE, ch, 0, 0);
             return;
         }
@@ -231,6 +253,7 @@ impl Shared {
             if b < MAX_BUFS {
                 for a in start..start + BLOCK_SIZE {
                     self.values[b][a].store(self.rest[b][a].load(Relaxed), Relaxed);
+                    self.midi_touch(b, a);
                 }
             }
         }
@@ -266,7 +289,8 @@ impl Shared {
                 return tv as u8;
             }
         }
-        let v = self.effective_raw(b, a);
+        let o = self.ovr[b][a].load(Relaxed);
+        let v = if o != TEST_NONE { o as u8 } else { self.effective_raw(b, a) };
         if self.intensity[b][a].load(Relaxed) {
             (v as f32 * master + 0.5) as u8
         } else {
@@ -312,18 +336,85 @@ impl Shared {
         self.test_on.load(Relaxed)
     }
 
+    /// Value the fader shows: the override if there is one, else what MIDI set
     pub fn raw_value(&self, b: usize, a: usize) -> u8 {
-        self.values[b][a].load(Relaxed)
+        let o = self.ovr[b][a].load(Relaxed);
+        if o != TEST_NONE {
+            o as u8
+        } else {
+            self.values[b][a].load(Relaxed)
+        }
+    }
+
+    pub fn has_override(&self, b: usize, a: usize) -> bool {
+        self.ovr[b][a].load(Relaxed) != TEST_NONE
+    }
+
+    pub fn is_locked(&self, b: usize, a: usize) -> bool {
+        self.ovr_lock[b][a].load(Relaxed)
+    }
+
+    /// Lock: the override stays even when MIDI arrives. Locking without an override freezes the
+    /// current value.
+    pub fn set_lock(&self, b: usize, a: usize, on: bool) {
+        if b >= MAX_BUFS || a >= DMX_SIZE {
+            return;
+        }
+        if on && !self.has_override(b, a) {
+            self.ovr[b][a].store(self.effective_raw(b, a) as u16, Relaxed);
+        }
+        self.ovr_lock[b][a].store(on, Relaxed);
+    }
+
+    /// Reset fader overrides; with `locks` also the locked ones
+    pub fn reset_overrides(&self, locks: bool) {
+        for b in 0..MAX_BUFS {
+            for a in 0..DMX_SIZE {
+                if locks {
+                    self.ovr_lock[b][a].store(false, Relaxed);
+                }
+                if !self.ovr_lock[b][a].load(Relaxed) {
+                    self.ovr[b][a].store(TEST_NONE, Relaxed);
+                }
+            }
+        }
+    }
+
+    /// (any override, any lock) on active buffers – for the GUI
+    pub fn override_state(&self) -> (bool, bool) {
+        let (mut o, mut l) = (false, false);
+        for b in (0..MAX_BUFS).filter(|&b| self.buf_active[b].load(Relaxed)) {
+            for a in 0..DMX_SIZE {
+                o |= self.ovr[b][a].load(Relaxed) != TEST_NONE;
+                l |= self.ovr_lock[b][a].load(Relaxed);
+            }
+        }
+        (o, l)
+    }
+
+    /// Sender thread: a group note arrived → unlocked overrides on linked slots end
+    pub fn clear_group_overrides(&self) {
+        if !self.group_touched.swap(false, Relaxed) {
+            return;
+        }
+        for b in 0..MAX_BUFS {
+            for a in 0..DMX_SIZE {
+                if self.has_link[b][a].load(Relaxed) && !self.ovr_lock[b][a].load(Relaxed) {
+                    self.ovr[b][a].store(TEST_NONE, Relaxed);
+                }
+            }
+        }
     }
 
     /// Fader in der GUI (gilt bis zum nächsten MIDI-Event auf dem Slot)
     pub fn set_manual(&self, b: usize, a: usize, v: u8) {
         if b < MAX_BUFS && a < DMX_SIZE {
-            self.values[b][a].store(v, Relaxed);
+            self.ovr[b][a].store(v as u16, Relaxed);
         }
     }
 
     pub fn reset_all_to_rest(&self) {
+        self.reset_overrides(false);
         for b in 0..MAX_BUFS {
             if self.buf_active[b].load(Relaxed) {
                 for a in 0..DMX_SIZE {
@@ -361,6 +452,8 @@ impl Shared {
                         self.rest[b][a].store(rest, Relaxed);
                         self.intensity[b][a].store(inten, Relaxed);
                         self.values[b][a].store(rest, Relaxed);
+                        self.ovr[b][a].store(TEST_NONE, Relaxed);
+                        self.ovr_lock[b][a].store(false, Relaxed);
                     }
                     self.buf_active[b].store(true, Relaxed);
                 }

@@ -133,10 +133,13 @@ QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht –
 
 ## Lampentest und Art-Net-Monitor
 
-- **Lampentest** (*Live*): Test scharf schalten, dann einen Taster halten – alle Geräte, eine ganze
-  Patch-Zeile oder ein einzelnes Gerät (Klick = 1 s an). Überschreibt MIDI, Master und Blackout.
-  Unter *Test-Look* legst du fest, welche Kanaltypen voll gehen (Standard: Dimmer und Farben – kein
-  Strobe, kein Nebel); alles andere geht auf den Ruhewert.
+- **Fader** (*Live*): Ein bewegter Fader ist ein Override (der Fader-Bereich leuchtet gelb) und gilt,
+  bis MIDI auf dem Kanal kommt; mit dem Schloss daneben bleibt er auch gegen MIDI stehen.
+  *Fader zurücksetzen* / *Fader + Sperren zurücksetzen* geben die Kontrolle an MIDI zurück.
+- **Lampentest** (*Live → Fader → Test*, der Bereich leuchtet rot): den *Test*-Taster eines Geräts
+  oder *Alle testen* halten (Klick = 1 s). Aufgeklappt legt pro Kanal ein *Test*-Häkchen fest, was auf
+  255 geht (Standard: Dimmer und Farben – kein Strobe, kein Nebel; gespeichert in `test.txt`); alles
+  andere geht auf den Ruhewert. Der Test überschreibt MIDI, Master und Blackout.
 - **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen
   pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
 

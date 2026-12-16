@@ -133,10 +133,13 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
 
 ## Fixture test and Art-Net monitor
 
-- **Fixture test** (*Live*): arm the test, then hold a button – all devices, a whole patch line or a
-  single device (a click lights it for 1 s). It overrides MIDI, master and blackout. *Test look*
-  sets which channel types go to full (default: dimmer and colours – no strobe, no fog); everything
-  else goes to its rest value.
+- **Faders** (*Live*): a moved fader is an override (the fader area glows yellow) and holds until
+  MIDI arrives on that channel; the lock next to it keeps it even against MIDI. *Reset faders* /
+  *Reset faders + locks* hand control back to MIDI.
+- **Fixture test** (*Live → Fader → Test*, the area glows red): hold the *Test* button of a device
+  or *Test all* (a click = 1 s). Expanded, a *Test* tick per channel sets what goes to 255 (default:
+  dimmer and colours – no strobe, no fog; saved in `test.txt`); everything else goes to its rest
+  value. The test overrides MIDI, master and blackout.
 - **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per
   second and a view of all 512 channels. Two senders on one universe are flagged in red.
 

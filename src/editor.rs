@@ -87,8 +87,6 @@ enum TestTarget {
     All,
     /// index into show.fixtures
     Fixture(usize),
-    /// index into show.patch (all devices of a line)
-    Line(usize),
 }
 
 #[derive(Default)]
@@ -99,6 +97,10 @@ struct UiState {
     /// last pressed test target and until when it stays on after a short click
     test_target: Option<TestTarget>,
     test_until: f64,
+    /// per (fixture name, channel index): goes to 255 in the test; missing = by channel type
+    test_sel: std::collections::HashMap<(String, usize), bool>,
+    /// config folder test.txt was read from
+    test_sel_dir: Option<std::path::PathBuf>,
     /// Art-Net monitor: selected (sender, universe)
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
     initialized: bool,
@@ -366,7 +368,7 @@ fn reaper_section(ui: &mut egui::Ui, params: &BridgeParams, shared: &Arc<Shared>
         if GUI_ON_MAIN_THREAD {
             ui.horizontal_wrapped(|ui| match r.prevents_anticipative() {
                 Some(true) => {
-                    ui.colored_label(GREEN, t("✓ Spur wird live gerechnet.", "✓ Track is processed live."));
+                    ui.colored_label(GREEN, t("✔ Spur wird live gerechnet.", "✔ Track is processed live."));
                 }
                 Some(false) => {
                     ui.colored_label(
@@ -902,10 +904,10 @@ fn output_status_line(
                     Some(x) => {
                         ui.label(pre);
                         let short = match x.level {
-                            crate::usb::UsbLevel::Ok => t("✓ verbunden", "✓ connected"),
+                            crate::usb::UsbLevel::Ok => t("✔ verbunden", "✔ connected"),
                             crate::usb::UsbLevel::Warn => t("? nicht bestätigt", "? not confirmed"),
                             crate::usb::UsbLevel::Error => {
-                                t("✕ nicht verbunden", "✕ not connected")
+                                t("✖ nicht verbunden", "✖ not connected")
                             }
                         };
                         ui.label(k.label());
@@ -1041,9 +1043,6 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     }
     let time = ui.input(|i| i.time);
 
-    test_section(ui, show, shared, output_on, st);
-    ui.add_space(6.0);
-
     let all_vals: Vec<Vec<u8>> = show
         .fixtures
         .iter()
@@ -1087,19 +1086,210 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     ui.add_space(8.0);
 
     // ---- faders ----
-    section(ui, "Fader", |ui| {
-        ui.label(
-            RichText::new(t(
-                "Fader setzen den Wert direkt – das nächste MIDI-Event auf dem Kanal überschreibt ihn.",
-                "Faders set the value directly – the next MIDI event on that channel overrides it.",
-            ))
-            .weak()
-            .small(),
-        );
-        for (i, (f, vals)) in show.fixtures.iter().zip(&all_vals).enumerate() {
-            fader_block(ui, show, shared, st, i, f, vals, bpm, fmt);
+    if st.test_sel_dir.as_deref() != Some(show.dir.as_path()) {
+        st.test_sel = load_test_sel(&show.dir);
+        st.test_sel_dir = Some(show.dir.clone());
+    }
+    let (any_ovr, any_lock) = shared.override_state();
+    let now = ui.input(|i| i.time);
+    let mut held: Option<TestTarget> = None;
+    let mut sel_changed = false;
+
+    // red = test armed, yellow = overrides active
+    let (stroke, fill) = if st.test_armed {
+        (RED, RED.gamma_multiply(0.10))
+    } else if any_ovr {
+        (YELLOW, YELLOW.gamma_multiply(0.07))
+    } else {
+        (ui.visuals().widgets.noninteractive.bg_stroke.color, ui.visuals().faint_bg_color)
+    };
+    egui::Frame::group(ui.style())
+        .fill(fill)
+        .stroke(egui::Stroke::new(if st.test_armed || any_ovr { 2.0 } else { 1.0 }, stroke))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Fader").strong());
+                ui.add_space(8.0);
+                if ui
+                    .add_enabled(any_ovr, egui::Button::new(t("Fader zurücksetzen", "Reset faders")))
+                    .on_hover_text(t(
+                        "Alle Fader-Overrides aufheben (gesperrte bleiben) – MIDI hat wieder das Sagen",
+                        "Clear all fader overrides (locked ones stay) – MIDI is in charge again",
+                    ))
+                    .clicked()
+                {
+                    shared.reset_overrides(false);
+                }
+                if ui
+                    .add_enabled(any_lock, egui::Button::new(t("Fader + Sperren zurücksetzen", "Reset faders + locks")))
+                    .on_hover_text(t("Alle Overrides und alle Sperren aufheben", "Clear all overrides and all locks"))
+                    .clicked()
+                {
+                    shared.reset_overrides(true);
+                }
+                ui.separator();
+                let (txt, col) = if st.test_armed {
+                    (t("TEST AKTIV – beenden", "TEST ON – end"), RED)
+                } else {
+                    (t("Test", "Test"), Color32::from_gray(60))
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(txt).strong().color(Color32::WHITE)).fill(col))
+                    .on_hover_text(t(
+                        "Testmodus: Test-Taster hinter jedem Gerät schicken kurz Licht, ohne die Show zu stören.",
+                        "Test mode: test buttons behind every device send a short light check without touching the show.",
+                    ))
+                    .clicked()
+                {
+                    st.test_armed = !st.test_armed;
+                    st.test_target = None;
+                }
+                if st.test_armed {
+                    let lit = st.test_target == Some(TestTarget::All) && now < st.test_until;
+                    test_button(ui, st, &mut held, TestTarget::All, t("Alle testen", "Test all"), lit, now);
+                    if !output_on {
+                        ui.colored_label(YELLOW, t("Ausgabe ist aus – der Test sendet nichts.", "Output is off – the test sends nothing."));
+                    }
+                }
+            });
+            let hint = if st.test_armed {
+                t(
+                    "Taster halten = an (Klick = 1 s). Aufgeklappt legt das Häkchen „Test“ fest, welche Kanäle auf 255 gehen; \
+                     alle anderen gehen auf ihren Ruhewert. Der Test überschreibt MIDI, Master und Blackout.",
+                    "Hold a button = on (click = 1 s). Expanded, the “Test” tick sets which channels go to 255; all others \
+                     go to their rest value. The test overrides MIDI, master and blackout.",
+                )
+            } else {
+                t(
+                    "Ein bewegter Fader ist ein Override (gelb): er gilt, bis MIDI auf dem Kanal kommt. Mit dem Schloss \
+                     bleibt er auch gegen MIDI stehen.",
+                    "A moved fader is an override (yellow): it holds until MIDI arrives on the channel. With the lock it \
+                     stays even against MIDI.",
+                )
+            };
+            ui.label(RichText::new(hint).weak().small());
+            ui.separator();
+            for (i, (f, vals)) in show.fixtures.iter().zip(&all_vals).enumerate() {
+                fader_block(ui, show, shared, st, i, f, vals, bpm, fmt, now, &mut held, &mut sel_changed);
+            }
+        });
+
+    if sel_changed {
+        save_test_sel(&show.dir, &st.test_sel);
+    }
+    run_test(show, shared, st, held, now);
+}
+
+/// Momentary test button
+fn test_button(
+    ui: &mut egui::Ui,
+    st: &mut UiState,
+    held: &mut Option<TestTarget>,
+    target: TestTarget,
+    label: &str,
+    lit: bool,
+    now: f64,
+) {
+    let mut b = egui::Button::new(RichText::new(label).strong());
+    b = b.fill(if lit { YELLOW.gamma_multiply(0.7) } else { RED.gamma_multiply(0.45) });
+    let r = ui.add(b);
+    if r.is_pointer_button_down_on() {
+        *held = Some(target);
+    }
+    if r.clicked() || r.drag_started() {
+        st.test_target = Some(target);
+        st.test_until = now + 1.0;
+    }
+}
+
+/// Does this channel go to 255 in the test?
+fn test_on(st: &UiState, f: &PatchedFixture, c: usize) -> bool {
+    st.test_sel
+        .get(&(f.name.clone(), c))
+        .copied()
+        .unwrap_or_else(|| f.channels.get(c).is_some_and(|ch| st.prefs.test_kinds.contains(&ch.kind)))
+}
+
+/// test.txt: "Device name = 1, 3, 4" (channels that go to 255) / "Device name = -" (none)
+fn load_test_sel(dir: &Path) -> std::collections::HashMap<(String, usize), bool> {
+    let mut m = std::collections::HashMap::new();
+    let Ok(text) = std::fs::read_to_string(dir.join("test.txt")) else { return m };
+    let mut per: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
         }
-    });
+        let Some((name, list)) = l.rsplit_once('=') else { continue };
+        let v: Vec<usize> = list
+            .split(',')
+            .filter_map(|x| x.trim().parse::<usize>().ok())
+            .filter(|x| *x >= 1)
+            .collect();
+        per.insert(name.trim().to_string(), v);
+    }
+    // a listed device: every channel is decided by the file
+    for (name, on) in per {
+        for c in 0..config::DMX_SIZE {
+            m.insert((name.clone(), c), on.contains(&(c + 1)));
+        }
+    }
+    m
+}
+
+fn save_test_sel(dir: &Path, sel: &std::collections::HashMap<(String, usize), bool>) {
+    let mut names: Vec<&String> = sel.keys().map(|(n, _)| n).collect();
+    names.sort();
+    names.dedup();
+    let mut out = String::from(
+        "# Lampentest / fixture test: channels (1-based) that go to 255, \"-\" = none\n\
+         # devices not listed: by channel type (ui.txt, test =)\n",
+    );
+    for n in names {
+        let mut on: Vec<usize> = sel.iter().filter(|((k, _), v)| k == n && **v).map(|((_, c), _)| c + 1).collect();
+        on.sort_unstable();
+        let list = if on.is_empty() {
+            "-".to_string()
+        } else {
+            on.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ")
+        };
+        out.push_str(&format!("{n} = {list}\n"));
+    }
+    let _ = std::fs::write(dir.join("test.txt"), out);
+}
+
+/// Send (or stop) the test for the pressed button
+fn run_test(show: &Show, shared: &Shared, st: &mut UiState, held: Option<TestTarget>, now: f64) {
+    if !st.test_armed {
+        shared.clear_test();
+        return;
+    }
+    if let Some(h) = held {
+        st.test_target = Some(h);
+        st.test_until = st.test_until.max(now + 0.05);
+    }
+    let target = match st.test_target {
+        Some(tg) if now < st.test_until || held.is_some() => tg,
+        _ => {
+            shared.clear_test();
+            return;
+        }
+    };
+    let idx: Vec<usize> = match target {
+        TestTarget::All => (0..show.fixtures.len()).collect(),
+        TestTarget::Fixture(i) => vec![i],
+    };
+    let mut slots: Vec<(usize, usize, u8)> = Vec::new();
+    for i in idx {
+        let Some(f) = show.fixtures.get(i) else { continue };
+        let Some(b) = shared.buffer_for_universe(f.universe) else { continue };
+        for (c, ch) in f.channels.iter().enumerate() {
+            let v = if test_on(st, f, c) { 255 } else { ch.rest };
+            slots.push((b, f.slot(c), v));
+        }
+    }
+    shared.set_test(&slots);
 }
 
 fn tile_info_label(ti: TileInfo) -> &'static str {
@@ -1174,164 +1364,6 @@ fn stage_tile(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Test: armed switch, test look, one momentary button per device / patch line
-fn test_section(ui: &mut egui::Ui, show: &Show, shared: &Shared, output_on: bool, st: &mut UiState) {
-    let now = ui.input(|i| i.time);
-    let mut held: Option<TestTarget> = None;
-    let mut kinds_changed = false;
-
-    section(ui, t("Lampentest", "Fixture test"), |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let (txt, fill) = if st.test_armed {
-                (t("TEST SCHARF – zum Entschärfen klicken", "TEST ARMED – click to disarm"), RED)
-            } else {
-                (t("Test scharf schalten", "Arm test"), Color32::from_gray(60))
-            };
-            if ui
-                .add(egui::Button::new(RichText::new(txt).strong().color(Color32::WHITE)).fill(fill))
-                .on_hover_text(t(
-                    "Erst scharf geschaltet tun die Test-Taster etwas – so schickt kein Fehlklick Licht in die Show.",
-                    "The test buttons only work while armed – so a stray click never sends light into the show.",
-                ))
-                .clicked()
-            {
-                st.test_armed = !st.test_armed;
-                st.test_target = None;
-            }
-
-            // test look: which channel types go to full
-            ui.menu_button(t("Test-Look …", "Test look …"), |ui| {
-                ui.label(
-                    RichText::new(t(
-                        "Angehakt = voll (255). Alles andere geht auf den Ruhewert des Kanals.",
-                        "Ticked = full (255). Everything else goes to the channel's rest value.",
-                    ))
-                    .weak()
-                    .small(),
-                );
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for k in config::ChanKind::all() {
-                        let mut on = st.prefs.test_kinds.contains(&k);
-                        let warn = matches!(
-                            k,
-                            config::ChanKind::Shutter | config::ChanKind::Fog | config::ChanKind::Effect
-                        );
-                        let label = if warn {
-                            RichText::new(k.label()).color(YELLOW)
-                        } else {
-                            RichText::new(k.label())
-                        };
-                        if ui.checkbox(&mut on, label).changed() {
-                            st.prefs.test_kinds.retain(|x| *x != k);
-                            if on {
-                                st.prefs.test_kinds.push(k);
-                            }
-                            kinds_changed = true;
-                        }
-                    }
-                });
-                ui.separator();
-                if ui.button(t("Standard (Dimmer + Farben)", "Default (dimmer + colours)")).clicked() {
-                    st.prefs.test_kinds = config::default_test_kinds();
-                    kinds_changed = true;
-                }
-            });
-            if !output_on {
-                ui.colored_label(YELLOW, t("Ausgabe ist aus – der Test sendet nichts.", "Output is off – the test sends nothing."));
-            }
-        });
-
-        if !st.test_armed {
-            ui.label(
-                RichText::new(t(
-                    "Scharf schalten, dann einen Taster gedrückt halten (oder kurz klicken = 1 s): das Gerät geht auf \
-                     den Test-Look und überschreibt dabei MIDI, Master und Blackout.",
-                    "Arm, then hold a button (or click = 1 s): the device shows the test look and overrides MIDI, \
-                     master and blackout while doing so.",
-                ))
-                .weak()
-                .small(),
-            );
-            return;
-        }
-
-        let mut button = |ui: &mut egui::Ui, target: TestTarget, label: String| {
-            let lit = st.test_target == Some(target) && now < st.test_until;
-            let mut b = egui::Button::new(label);
-            if lit {
-                b = b.fill(YELLOW.gamma_multiply(0.6));
-            }
-            let r = ui.add(b);
-            if r.is_pointer_button_down_on() {
-                held = Some(target);
-            }
-            if r.clicked() || r.drag_started() {
-                st.test_target = Some(target);
-                st.test_until = now + 1.0;
-            }
-        };
-        ui.horizontal_wrapped(|ui| {
-            button(ui, TestTarget::All, t("Alle Geräte", "All devices").into());
-            for (li, e) in show.patch.iter().enumerate() {
-                if e.count > 1 {
-                    button(ui, TestTarget::Line(li), tf!("{} (alle {})", "{} (all {})", e.name, e.count));
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (fi, f) in show.fixtures.iter().enumerate() {
-                button(ui, TestTarget::Fixture(fi), f.name.clone());
-            }
-        });
-    });
-    if kinds_changed {
-        st.prefs_dirty = true;
-    }
-
-    if !st.test_armed {
-        shared.clear_test();
-        return;
-    }
-    if let Some(h) = held {
-        st.test_target = Some(h);
-        st.test_until = st.test_until.max(now + 0.05);
-    }
-    let target = match st.test_target {
-        Some(tg) if now < st.test_until || held.is_some() => tg,
-        _ => {
-            shared.clear_test();
-            return;
-        }
-    };
-
-    // which fixtures
-    let idx: Vec<usize> = match target {
-        TestTarget::All => (0..show.fixtures.len()).collect(),
-        TestTarget::Fixture(i) => vec![i],
-        TestTarget::Line(li) => match show.patch.get(li) {
-            Some(e) => (0..e.count)
-                .filter_map(|k| {
-                    let start = show.instance_start(e, k).0;
-                    show.fixtures
-                        .iter()
-                        .position(|f| f.universe == e.universe && f.slot(0) == start)
-                })
-                .collect(),
-            None => Vec::new(),
-        },
-    };
-    let mut slots: Vec<(usize, usize, u8)> = Vec::new();
-    for i in idx {
-        let Some(f) = show.fixtures.get(i) else { continue };
-        let Some(b) = shared.buffer_for_universe(f.universe) else { continue };
-        for (c, ch) in f.channels.iter().enumerate() {
-            let v = if st.prefs.test_kinds.contains(&ch.kind) { 255 } else { ch.rest };
-            slots.push((b, f.slot(c), v));
-        }
-    }
-    shared.set_test(&slots);
-}
-
 /// Art-Net monitor: who sends what on the network
 fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
     let m = crate::monitor::touch();
@@ -1513,8 +1545,12 @@ fn fader_block(
     vals: &[u8],
     bpm: bool,
     fmt: NoteFmt,
+    now: f64,
+    held: &mut Option<TestTarget>,
+    sel_changed: &mut bool,
 ) {
     let buf = shared.buffer_for_universe(f.universe);
+    let dev_ovr = buf.is_some_and(|b| (0..f.channels.len()).any(|c| shared.has_override(b, f.slot(c))));
     let title = format!(
         "{}   ·   {} ({})   ·   U{} DMX {}–{}   ·   {}",
         f.name,
@@ -1526,9 +1562,17 @@ fn fader_block(
         midi_range_text(show, f, fmt)
     );
     ui.push_id(i, |ui| {
-        egui::CollapsingHeader::new(title)
-            .default_open(show.fixtures.len() <= 2)
-            .show(ui, |ui| {
+        let id = ui.make_persistent_id("fxblock");
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2)
+            .show_header(ui, |ui| {
+                if st.test_armed {
+                    let lit = st.test_target == Some(TestTarget::Fixture(i)) && now < st.test_until;
+                    test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"), lit, now);
+                }
+                let txt = RichText::new(title);
+                ui.label(if dev_ovr { txt.color(YELLOW) } else { txt });
+            })
+            .body(|ui| {
                 if buf.is_none() {
                     ui.colored_label(
                         YELLOW,
@@ -1546,10 +1590,46 @@ fn fader_block(
                         ui.label(RichText::new(ch.kind.label()).weak());
                         match buf {
                             Some(b) => {
-                                let mut v = shared.raw_value(b, slot);
-                                if ui.add(egui::Slider::new(&mut v, 0..=255u8)).changed() {
-                                    shared.set_manual(b, slot, v);
-                                }
+                                let ovr = shared.has_override(b, slot);
+                                let locked = shared.is_locked(b, slot);
+                                ui.horizontal(|ui| {
+                                    let mut v = shared.raw_value(b, slot);
+                                    if ovr {
+                                        ui.style_mut().visuals.selection.bg_fill = YELLOW.gamma_multiply(0.8);
+                                    }
+                                    if ui.add(egui::Slider::new(&mut v, 0..=255u8)).changed() {
+                                        shared.set_manual(b, slot, v);
+                                    }
+                                    let lock = RichText::new(if locked { "🔒" } else { "🔓" })
+                                        .color(if locked { YELLOW } else { Color32::from_gray(110) });
+                                    if ui
+                                        .add(egui::Button::new(lock).frame(false))
+                                        .on_hover_text(if locked {
+                                            t("Gesperrt: bleibt auch gegen MIDI stehen. Klick = entsperren.", "Locked: holds even against MIDI. Click = unlock.")
+                                        } else {
+                                            t("Sperren: der Wert bleibt auch gegen MIDI stehen", "Lock: the value holds even against MIDI")
+                                        })
+                                        .clicked()
+                                    {
+                                        shared.set_lock(b, slot, !locked);
+                                    }
+                                    if st.test_armed {
+                                        let mut on = test_on(st, f, c);
+                                        if ui
+                                            .checkbox(&mut on, RichText::new("Test").color(if on { RED } else { Color32::from_gray(140) }))
+                                            .on_hover_text(t("Im Test auf 255 (sonst Ruhewert)", "255 in the test (else rest value)"))
+                                            .changed()
+                                        {
+                                            // the whole device goes into test.txt, so pin all its channels
+                                            let cur: Vec<bool> = (0..f.channels.len()).map(|cc| test_on(st, f, cc)).collect();
+                                            for (cc, v) in cur.into_iter().enumerate() {
+                                                st.test_sel.insert((f.name.clone(), cc), v);
+                                            }
+                                            st.test_sel.insert((f.name.clone(), c), on);
+                                            *sel_changed = true;
+                                        }
+                                    }
+                                });
                             }
                             None => {
                                 ui.label("–");
@@ -2049,7 +2129,7 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                             m.instances.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
                         };
                         if ui
-                            .button(format!("{} · {ch_name} ({who})  ✕", m.entry))
+                            .button(format!("{} · {ch_name} ({who})  ✖", m.entry))
                             .on_hover_text(t("Aus der Gruppe entfernen", "Remove from the group"))
                             .clicked()
                         {

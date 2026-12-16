@@ -2249,7 +2249,7 @@ fn dip_svg(a: u16) -> String {
             "<rect x=\"{x}\" y=\"0.5\" width=\"14\" height=\"35\" rx=\"1.5\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"1\"/>\
              <rect x=\"{}\" y=\"{}\" width=\"11\" height=\"16\" rx=\"1\" fill=\"{}\" stroke=\"#000\" stroke-width=\"0.8\"/>\
              <text x=\"{}\" y=\"{}\" font-size=\"9\" font-family=\"Arial\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
-            x + 1.5,
+            f32::from(x) + 1.5,
             ly as f32 + 0.5,
             if on { "#000" } else { "#fff" },
             x + 7,

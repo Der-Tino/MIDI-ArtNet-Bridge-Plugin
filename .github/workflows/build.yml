@@ -1,4 +1,4 @@
-# Baut DMX Bridge für Windows, macOS (Universal: Intel + Apple Silicon) und Linux.
+# Baut DMX Bridge für Windows, macOS (Universal: Intel + Apple Silicon, auf zwei Runner-Pools) und Linux.
 #
 # Auslöser:
 #   - Push auf main          → Builds als Download unter "Actions" → Lauf → "Artifacts"
@@ -31,19 +31,30 @@ jobs:
       matrix:
         include:
           - name: windows
+            zip: windows
             os: windows-latest
             cmd: cargo xtask bundle dmx_bridge --release
-          - name: macos-universal
-            # Intel runner: the arm64 pool (macos-latest) often has no capacity; the
-            # universal build cross-compiles both architectures anyway
+          # macOS twice (Apple Silicon and Intel runner pool): GitHub's Mac pools are
+          # sometimes out of capacity and give up after ~15 min. Both build the same
+          # universal bundle; the release needs only one of them.
+          - name: macos-arm
+            zip: macos-universal
+            os: macos-latest
+            cmd: cargo xtask bundle-universal dmx_bridge --release
+            optional: true
+          - name: macos-intel
+            zip: macos-universal
             os: macos-15-intel
             cmd: cargo xtask bundle-universal dmx_bridge --release
+            optional: true
           - name: linux
+            zip: linux
             os: ubuntu-22.04
             cmd: cargo xtask bundle dmx_bridge --release
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
 
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +90,7 @@ jobs:
           cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
           printf 'Die eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt).\n' > target/bundled/HINWEIS-QLCPLUS.txt
           cd target/bundled
-          ZIP="DMX-Bridge-${{ matrix.name }}.zip"
+          ZIP="DMX-Bridge-${{ matrix.zip }}.zip"
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "../../$ZIP" ./*
           else
@@ -90,13 +101,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DMX-Bridge-${{ matrix.name }}
-          path: DMX-Bridge-${{ matrix.name }}.zip
+          path: DMX-Bridge-${{ matrix.zip }}.zip
 
   release:
     name: release
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    # also when one of the two Mac builds failed or got no runner – checked below
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') }}
     env:
       TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
     steps:
@@ -107,6 +119,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Alle drei Systeme vorhanden?
+        run: |
+          ls -l dist
+          for z in windows macos-universal linux; do
+            test -f "dist/DMX-Bridge-$z.zip" || { echo "::error::DMX-Bridge-$z.zip fehlt"; exit 1; }
+          done
 
       - name: Repo-Adresse in die Release-Notizen einsetzen
         run: sed -i "s#REPO_URL#${{ github.server_url }}/${{ github.repository }}#g" .github/release-notes.md

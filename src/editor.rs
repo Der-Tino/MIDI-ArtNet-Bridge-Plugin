@@ -1615,8 +1615,9 @@ fn fader_block(
                                     }
                                     if st.test_armed {
                                         let mut on = test_on(st, f, c);
+                                        let tcol = if on { RED } else { Color32::from_gray(140) };
                                         if ui
-                                            .checkbox(&mut on, RichText::new("Test").color(if on { RED } else { Color32::from_gray(140) }))
+                                            .checkbox(&mut on, RichText::new("Test").color(tcol))
                                             .on_hover_text(t("Im Test auf 255 (sonst Ruhewert)", "255 in the test (else rest value)"))
                                             .changed()
                                         {

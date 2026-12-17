@@ -1648,57 +1648,71 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             let seen_col = if phosphor { Color32::from_rgb(14, 40, 22) } else { Color32::from_rgb(0x1E, 0x4E, 0x5E) };
             let screen = rect.expand(6.0);
 
-            // ---- instrument front (phosphor): grey panel, light bezel with screws, knob row ----
+            // ---- instrument front (phosphor): shaded panel, recessed bezel, glass tube, knob row ----
             if phosphor {
-                let ink = Color32::from_rgb(40, 38, 34);
+                let ink = Color32::from_rgb(46, 44, 40);
                 let panel = outer.shrink(1.0);
-                p.rect_filled(panel, 6.0, Color32::from_rgb(186, 181, 168));
-                p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_gray(95)), egui::StrokeKind::Inside);
+                // painted front panel: soft top-to-bottom shading, hairline edge
+                grad_rounded(&p, panel, 6.0, Color32::from_rgb(201, 196, 184), Color32::from_rgb(168, 163, 150));
+                p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 70)), egui::StrokeKind::Inside);
                 p.line_segment(
-                    [panel.left_top() + egui::vec2(6.0, 1.5), panel.right_top() + egui::vec2(-6.0, 1.5)],
-                    egui::Stroke::new(1.0_f32, Color32::from_gray(225)),
+                    [panel.left_top() + egui::vec2(6.0, 1.0), panel.right_top() + egui::vec2(-6.0, 1.0)],
+                    egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
                 );
-                // CRT bezel: light plastic, a darker lip, then the tube
+                // bezel: moulded plastic, slightly lit from above, soft drop shadow
                 let bezel = screen.expand(20.0);
-                p.rect_filled(bezel.translate(egui::vec2(0.0, 2.0)), 5.0, Color32::from_rgba_unmultiplied(0, 0, 0, 45));
-                p.rect_filled(bezel, 5.0, Color32::from_rgb(222, 219, 207));
-                p.rect_stroke(bezel, 5.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(140, 136, 126)), egui::StrokeKind::Inside);
-                p.rect_filled(screen.expand(7.0), 4.0, Color32::from_rgb(178, 174, 162));
-                p.rect_filled(screen.expand(3.0), 6.0, Color32::from_rgb(28, 28, 26));
-                p.rect_filled(screen, 6.0, bg);
-                // four screws in the bezel corners, clear of the rounded edges
+                for (g, a) in [(4.0, 14u8), (2.5, 22), (1.2, 30)] {
+                    p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+                }
+                grad_rounded(&p, bezel, 5.0, Color32::from_rgb(232, 229, 219), Color32::from_rgb(200, 196, 184));
+                p.line_segment(
+                    [bezel.left_top() + egui::vec2(5.0, 0.8), bezel.right_top() + egui::vec2(-5.0, 0.8)],
+                    egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 120)),
+                );
+                // recess around the tube: dark at the top (shadow), lighter at the bottom
+                grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(118, 114, 104), Color32::from_rgb(186, 182, 170));
+                grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(10, 10, 9), Color32::from_rgb(34, 33, 30));
+                // the tube: brighter in the middle, darker towards the curved edges
+                radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(10, 30, 16), Color32::from_rgb(2, 9, 4));
+                // screws: brushed metal disc, thin slot
                 for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {
                     let ctr = c + egui::vec2(
                         if c.x < bezel.center().x { 7.0 } else { -7.0 },
                         if c.y < bezel.center().y { 7.0 } else { -7.0 },
                     );
-                    p.circle_filled(ctr, 4.0, Color32::from_rgb(196, 194, 186));
-                    p.circle_stroke(ctr, 4.0, egui::Stroke::new(1.0_f32, Color32::from_gray(110)));
-                    let d = egui::vec2(2.6, -2.6);
-                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.2_f32, Color32::from_gray(85)));
+                    p.circle_filled(ctr + egui::vec2(0.4, 0.8), 4.4, Color32::from_rgba_unmultiplied(0, 0, 0, 50));
+                    shaded_disc(&p, ctr, 4.0, Color32::from_rgb(236, 234, 228), Color32::from_rgb(140, 138, 130));
+                    let d = egui::vec2(2.7, -2.7);
+                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.0_f32, Color32::from_rgb(70, 68, 62)));
+                    p.line_segment([ctr - d + egui::vec2(0.5, 0.5), ctr + d + egui::vec2(0.5, 0.5)], egui::Stroke::new(0.6_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)));
                 }
-                // knobs: black knurled caps on a grey skirt, label below
+                // knobs: satin black cap with soft highlight on a metal skirt
                 for (c, name, which) in knobs {
                     let v = match which {
                         0 => focus,
                         1 => (intensity - 0.2) / 1.4,
                         _ => illum,
                     };
-                    p.circle_filled(c + egui::vec2(1.0, 2.0), knob_r + 4.0, Color32::from_rgba_unmultiplied(0, 0, 0, 55));
-                    p.circle_filled(c, knob_r + 4.0, Color32::from_rgb(150, 146, 136));
-                    p.circle_filled(c, knob_r, Color32::from_gray(26));
-                    for n in 0..24 {
-                        let a = (n as f32 * 15.0).to_radians();
+                    for (g, a) in [(3.0, 18u8), (1.5, 34)] {
+                        p.circle_filled(c + egui::vec2(0.5, 2.0), knob_r + 4.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+                    }
+                    shaded_disc(&p, c, knob_r + 4.0, Color32::from_rgb(214, 210, 200), Color32::from_rgb(120, 116, 106));
+                    shaded_disc(&p, c, knob_r, Color32::from_rgb(78, 78, 76), Color32::from_rgb(14, 14, 14));
+                    for n in 0..36 {
+                        let a = (n as f32 * 10.0).to_radians();
                         let dir = egui::vec2(a.cos(), a.sin());
                         p.line_segment(
-                            [c + dir * (knob_r - 3.0), c + dir * (knob_r - 0.5)],
-                            egui::Stroke::new(1.0_f32, Color32::from_gray(70)),
+                            [c + dir * (knob_r - 2.2), c + dir * (knob_r - 0.4)],
+                            egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)),
                         );
                     }
-                    p.circle_filled(c, knob_r - 4.0, Color32::from_gray(34));
+                    shaded_disc(&p, c, knob_r - 3.5, Color32::from_rgb(62, 62, 60), Color32::from_rgb(22, 22, 22));
                     let a = (135.0_f32 + 270.0 * v.clamp(0.0, 1.0)).to_radians();
                     let dir = egui::vec2(a.cos(), a.sin());
-                    p.line_segment([c + dir * (knob_r - 7.0), c + dir * (knob_r + 3.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(235)));
+                    p.line_segment(
+                        [c + dir * (knob_r - 7.5), c + dir * (knob_r - 1.0)],
+                        egui::Stroke::new(1.6_f32, Color32::from_rgb(226, 222, 210)),
+                    );
                     p.text(
                         egui::pos2(c.x, c.y + knob_r + 13.0),
                         egui::Align2::CENTER_CENTER,
@@ -1707,7 +1721,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                         ink,
                     );
                 }
-                // nameplate + power lamp on the right of the knob row
+                // nameplate + incandescent pilot lamp
                 let plate = egui::pos2(outer.right() - 22.0, knob_y - 6.0);
                 p.text(plate, egui::Align2::RIGHT_CENTER, "DMX MONITOR", egui::FontId::proportional(15.0), ink);
                 p.text(
@@ -1715,20 +1729,20 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                     egui::Align2::RIGHT_CENTER,
                     "ART-NET  ·  512 CH",
                     egui::FontId::monospace(9.0),
-                    Color32::from_rgb(90, 86, 76),
+                    Color32::from_rgb(96, 92, 82),
                 );
                 let lamp = egui::pos2(outer.right() - 150.0, knob_y + 1.0);
-                // incandescent pilot lamp: warm white core, soft warm halo
-                for (r, a) in [(9.0, 18u8), (7.0, 30), (5.5, 50)] {
+                shaded_disc(&p, lamp, 6.0, Color32::from_rgb(210, 206, 196), Color32::from_rgb(110, 106, 98));
+                for (r, a) in [(9.0, 14u8), (7.0, 26), (5.5, 44)] {
                     p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, a));
                 }
-                p.circle_filled(lamp, 4.0, Color32::from_rgb(255, 214, 150));
-                p.circle_filled(lamp, 2.0, Color32::from_rgb(255, 244, 220));
-                p.circle_stroke(lamp, 4.5, egui::Stroke::new(1.0_f32, Color32::from_gray(90)));
+                shaded_disc(&p, lamp, 4.0, Color32::from_rgb(255, 246, 225), Color32::from_rgb(255, 190, 110));
             }
 
             // ---- screen content ----
-            p.rect_filled(grid, 0.0, bg);
+            if !phosphor {
+                p.rect_filled(grid, 0.0, bg);
+            }
             for i in (0..config::DMX_SIZE).filter(|i| memory && s.seen[*i]) {
                 p.rect_filled(cell_of(i), 0.0, seen_col);
             }
@@ -1866,30 +1880,129 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 if lit { info_c } else { label_c },
             );
 
-            // ---- tube look: scanlines + vignette ----
+            // ---- tube look: faint scanlines, curved-glass edge falloff, reflection ----
             if phosphor {
                 let sp = ui.painter_at(screen);
                 let mut y = screen.top();
                 while y < screen.bottom() {
                     sp.line_segment(
                         [egui::pos2(screen.left(), y), egui::pos2(screen.right(), y)],
-                        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 38)),
+                        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 16)),
                     );
-                    y += 3.0;
+                    y += 2.0;
                 }
-                for k in 0..8 {
-                    let a = (70 - k * 9).max(0) as u8;
-                    sp.rect_stroke(
-                        screen.shrink(k as f32 * 3.0),
-                        (8.0 - k as f32).max(2.0),
-                        egui::Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, a)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                // edges fall off smoothly (no rings): clear inner area → dark rim
+                rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 130));
+                // soft reflection on the glass, upper left
+                let refl = egui::Rect::from_min_size(
+                    screen.min + egui::vec2(10.0, 6.0),
+                    egui::vec2(screen.width() * 0.45, screen.height() * 0.22),
+                );
+                grad_rounded(
+                    &sp,
+                    refl,
+                    refl.height() / 2.0,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 0),
+                );
             }
         },
     );
     let _ = shared;
+}
+
+// ---------------------------------------------------------------------------
+// Shading helpers (vertex-coloured meshes = smooth gradients)
+// ---------------------------------------------------------------------------
+
+/// Outline of a rounded rectangle as points (clockwise)
+fn rounded_poly(r: egui::Rect, rad: f32) -> Vec<egui::Pos2> {
+    let rad = rad.min(r.width() / 2.0).min(r.height() / 2.0);
+    let mut v = Vec::with_capacity(40);
+    let corners = [
+        (egui::pos2(r.right() - rad, r.top() + rad), -90.0_f32),
+        (egui::pos2(r.right() - rad, r.bottom() - rad), 0.0),
+        (egui::pos2(r.left() + rad, r.bottom() - rad), 90.0),
+        (egui::pos2(r.left() + rad, r.top() + rad), 180.0),
+    ];
+    for (c, start) in corners {
+        for k in 0..=8 {
+            let a = (start + 90.0 * k as f32 / 8.0).to_radians();
+            v.push(c + egui::vec2(a.cos(), a.sin()) * rad);
+        }
+    }
+    v
+}
+
+/// Vertical gradient in a rounded rectangle
+fn grad_rounded(p: &egui::Painter, r: egui::Rect, rad: f32, top: Color32, bottom: Color32) {
+    let pts = rounded_poly(r, rad);
+    let lerp = |y: f32| {
+        let k = ((y - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
+        // Color32 stores premultiplied values – interpolate them as they are
+        Color32::from_rgba_premultiplied(m(top.r(), bottom.r()), m(top.g(), bottom.g()), m(top.b(), bottom.b()), m(top.a(), bottom.a()))
+    };
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(r.center(), lerp(r.center().y));
+    for q in &pts {
+        m.colored_vertex(*q, lerp(q.y));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Radial gradient (centre → edge) in a rounded rectangle, centre can be offset
+fn radial_rounded(p: &egui::Painter, r: egui::Rect, rad: f32, centre: egui::Pos2, inner: Color32, outer: Color32) {
+    let pts = rounded_poly(r, rad);
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(centre, inner);
+    for q in &pts {
+        m.colored_vertex(*q, outer);
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Dark falloff from an inner rounded rect (clear) out to the edge (colour) – curved glass
+fn rim_fade(p: &egui::Painter, r: egui::Rect, rad: f32, edge: Color32) {
+    let inner = rounded_poly(r.shrink2(egui::vec2(r.width() * 0.16, r.height() * 0.2)), rad * 3.0);
+    let outer = rounded_poly(r, rad);
+    let mut m = egui::Mesh::default();
+    for q in &inner {
+        m.colored_vertex(*q, Color32::TRANSPARENT);
+    }
+    for q in &outer {
+        m.colored_vertex(*q, edge);
+    }
+    let n = inner.len() as u32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(i, j, n + i);
+        m.add_triangle(j, n + j, n + i);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Radial gradient disc, highlight centre offset (light from top left)
+fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: Color32) {
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c + egui::vec2(-r * 0.35, -r * 0.4), light);
+    let n = 36u32;
+    for i in 0..n {
+        let a = (i as f32 / n as f32) * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, dark);
+    }
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
 }
 
 fn fader_block(

@@ -1804,119 +1804,125 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
 }
 
 /// Black knurled knob as on the scope, white index line; `cap` = red centre cap (big knobs)
-fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, kind: u8, seed: u32) {
-    // after the 475's VOLTS/DIV and POSITION knobs: light grey, deeply ribbed, with a cap –
-    // kind 0: red knurled cap with a white line (INTENSITY, FOCUS, SCALE ILLUM)
-    // kind 1: bigger red cap, white line on the grey too (CHANNEL, SOURCE)
-    // kind 2: black cap with a white line (POSITION)
-    shadow_disc(p, c + egui::vec2(0.8, 2.4), r, 4.0, 90);
-    p.circle_filled(c, r, Color32::from_rgb(118, 118, 114));
-    let a = angle_deg.to_radians();
-    let dir = egui::vec2(a.cos(), a.sin());
-    // ribs all round, lit from the top left; they turn with the knob
-    let ridges = (r * 2.4) as usize;
+/// Knurled ring between two radii, ribs lit from the top left; turns with `angle`
+fn knurl(p: &egui::Painter, c: egui::Pos2, r_in: f32, r_out: f32, base: Color32, light: [u8; 3], angle: f32) {
+    p.circle_filled(c, r_out, base);
+    let ridges = (r_out * 2.4) as usize;
     for n in 0..ridges {
-        let ra = n as f32 / ridges as f32 * std::f32::consts::TAU + a;
+        let ra = n as f32 / ridges as f32 * std::f32::consts::TAU + angle;
         let d = egui::vec2(ra.cos(), ra.sin());
         let lit = (0.5 - 0.5 * (ra + 2.2).cos()).clamp(0.0, 1.0);
         p.line_segment(
-            [c + d * (r * 0.52), c + d * (r - 0.6)],
-            egui::Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(236, 236, 230, (40.0 + 120.0 * lit) as u8)),
+            [c + d * r_in, c + d * (r_out - 0.6)],
+            egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(light[0], light[1], light[2], (30.0 + 110.0 * lit) as u8)),
         );
         let sa = ra + 0.5 / ridges as f32 * std::f32::consts::TAU;
         let sd = egui::vec2(sa.cos(), sa.sin());
         p.line_segment(
-            [c + sd * (r * 0.55), c + sd * (r - 0.8)],
-            egui::Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(30, 30, 28, (50.0 + 60.0 * (1.0 - lit)) as u8)),
+            [c + sd * (r_in + 0.3), c + sd * (r_out - 0.8)],
+            egui::Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(16, 16, 12, (50.0 + 70.0 * (1.0 - lit)) as u8)),
         );
     }
-    p.circle_stroke(c, r - 0.4, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)));
-    let cr = r * if kind == 1 { 0.45 } else { 0.5 };
-    if kind == 1 {
-        p.line_segment([c + dir * (cr + 1.5), c + dir * (r - 1.5)], egui::Stroke::new(2.0_f32, Color32::from_rgb(242, 238, 228)));
-    }
-    // the cap
-    p.circle_filled(c + egui::vec2(0.4, 1.0), cr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 100));
-    let (hi, lo, edge) = if kind == 2 {
-        (Color32::from_gray(56), Color32::from_gray(14), Color32::from_gray(6))
-    } else {
-        (Color32::from_rgb(222, 68, 56), Color32::from_rgb(124, 18, 14), Color32::from_rgb(96, 12, 8))
-    };
-    shaded_disc(p, c, cr, hi, lo);
-    if kind != 2 {
-        // knurled edge of the red cap
-        let k = (cr * 3.0) as usize;
-        for n in 0..k {
-            let ka = n as f32 / k as f32 * std::f32::consts::TAU + a;
-            let d = egui::vec2(ka.cos(), ka.sin());
-            p.line_segment([c + d * (cr - 1.4), c + d * cr], egui::Stroke::new(0.7_f32, edge));
+    p.circle_stroke(c, r_out - 0.4, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)));
+}
+
+/// Knobs after the 475:
+/// kind 0 – INTENSITY / FOCUS / SCALE ILLUM: dark olive-grey knurled skirt, plain black centre,
+///          a short white mark where black meets olive
+/// kind 1 – SOURCE / CHANNEL: grey knurled skirt with a short mark, a thin black spacer ring,
+///          a red knurled knob on top with a short white bar
+/// kind 2 – POSITION: olive-grey knurled skirt, knurled tan cap with a white line
+fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, kind: u8, seed: u32) {
+    let white = Color32::from_rgb(244, 240, 230);
+    let a = angle_deg.to_radians();
+    let dir = egui::vec2(a.cos(), a.sin());
+    shadow_disc(p, c + egui::vec2(0.8, 2.4), r, 4.0, 90);
+    match kind {
+        0 => {
+            knurl(p, c, r * 0.58, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
+            let cr = r * 0.56;
+            shaded_disc(p, c, cr, Color32::from_gray(40), Color32::from_gray(10));
+            p.circle_stroke(c, cr, egui::Stroke::new(0.8_f32, Color32::from_gray(4)));
+            p.line_segment([c + dir * (cr - 2.5), c + dir * (cr + 2.5)], egui::Stroke::new(1.5_f32, white));
+        }
+        1 => {
+            knurl(p, c, r * 0.6, r, Color32::from_rgb(126, 126, 122), [226, 226, 220], a);
+            p.line_segment([c + dir * (r * 0.66), c + dir * (r - 1.5)], egui::Stroke::new(1.6_f32, white));
+            // black spacer ring, then the red knob
+            p.circle_filled(c, r * 0.58, Color32::from_gray(14));
+            let cr = r * 0.48;
+            p.circle_filled(c + egui::vec2(0.4, 1.2), cr + 0.6, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+            knurl(p, c, cr * 0.82, cr, Color32::from_rgb(168, 34, 26), [255, 150, 136], a);
+            shaded_disc(p, c, cr * 0.82, Color32::from_rgb(222, 68, 56), Color32::from_rgb(130, 20, 14));
+            p.line_segment([c + dir * (cr * 0.35), c + dir * (cr * 0.78)], egui::Stroke::new(1.6_f32, white));
+        }
+        _ => {
+            knurl(p, c, r * 0.6, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
+            let cr = r * 0.56;
+            p.circle_filled(c + egui::vec2(0.4, 1.0), cr + 0.6, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+            knurl(p, c, cr * 0.55, cr, Color32::from_rgb(170, 146, 98), [236, 220, 180], a);
+            shaded_disc(p, c, cr * 0.55, Color32::from_rgb(212, 190, 140), Color32::from_rgb(160, 136, 90));
+            p.line_segment([c + dir * (cr * 0.2), c + dir * (cr - 1.0)], egui::Stroke::new(1.5_f32, white));
         }
     }
-    p.circle_stroke(c, cr, egui::Stroke::new(0.8_f32, edge));
-    // a short white bar near the edge of the cap – no lettering
-    p.line_segment([c + dir * (cr * 0.45), c + dir * (cr - 1.6)], egui::Stroke::new(1.6_f32, Color32::from_rgb(245, 238, 228)));
     let _ = seed;
 }
 
-/// CH/DIV dial after the 475's TIME/DIV: the values are printed on the panel and read through a
-/// clear plastic skirt that turns over them; two black lines on the skirt frame the chosen value
-/// (lit from behind). Outside, on the panel, a scale arc with marks like on a multimeter.
-/// In the middle a black knurled knob with white ring lettering and the red VAR trim.
+/// CH/DIV dial after the 475's TIME/DIV: values and a black scale ring (with breaks between the
+/// marks) are printed on the panel and lie under a clear plastic skirt that turns over them; two
+/// black lines on the skirt frame the chosen value, which is lit from behind. In the middle the
+/// knob: grey knurled, a black disc with white ring lettering, a red knurled trim (blank).
 fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32, ink: Color32) {
     const LABELS: [&str; 6] = ["64", "32", "16", "8", "4", "2"];
     let ang = |i: f32| (-160.0 + i * 28.0_f32).to_radians(); // the scale runs over the top
     let dir = |a: f32| egui::vec2(a.cos(), a.sin());
-    let num_r = r - 6.5; // under the clear rim, outside the knob
-    let kr = r * 0.55;
-    // panel scale outside the skirt: an arc with a mark for every value, end stops bent outwards
-    let arc: Vec<egui::Pos2> = (0..=30).map(|k| c + dir(ang(-0.35 + 5.7 * k as f32 / 30.0)) * (r + 3.0)).collect();
-    p.add(egui::Shape::line(arc, egui::Stroke::new(0.9_f32, ink)));
-    for e in [-0.35_f32, 5.35] {
-        p.line_segment([c + dir(ang(e)) * (r + 3.0), c + dir(ang(e)) * (r + 7.0)], egui::Stroke::new(0.9_f32, ink));
-    }
+    let kr = r * 0.56; // grey knurled knob
+    let num_r = r - 10.5;
+    let ring_r = r - 4.0;
+    // under the skirt: the black scale ring, broken between the values, with marks and end stops
     for i in 0..LABELS.len() {
+        let (a0, a1) = (ang(i as f32 - 0.32), ang(i as f32 + 0.32));
+        let arc: Vec<egui::Pos2> = (0..=6).map(|k| c + dir(a0 + (a1 - a0) * k as f32 / 6.0) * ring_r).collect();
+        p.add(egui::Shape::line(arc, egui::Stroke::new(1.6_f32, ink)));
         let d = dir(ang(i as f32));
-        p.line_segment([c + d * (r + 3.0), c + d * (r + 6.5)], egui::Stroke::new(1.1_f32, ink));
+        p.line_segment([c + d * (ring_r - 3.0), c + d * (ring_r + 1.5)], egui::Stroke::new(1.0_f32, ink));
+    }
+    for e in [-0.32_f32, 5.32] {
+        p.line_segment([c + dir(ang(e)) * (ring_r - 3.5), c + dir(ang(e)) * ring_r], egui::Stroke::new(1.2_f32, ink));
     }
     // the chosen value is lit from behind (a small liberty: the real one is not lit)
     let sel = c + dir(ang(step as f32)) * num_r;
     if lit > 0.02 {
         glow_disc(p, sel, 9.0, Color32::from_rgba_unmultiplied(255, 214, 150, (170.0 * lit) as u8));
     }
-    // values printed on the panel, under the skirt
     for (i, l) in LABELS.iter().enumerate() {
-        p.text(c + dir(ang(i as f32)) * num_r, egui::Align2::CENTER_CENTER, *l, egui::FontId::monospace(7.5), ink);
+        p.text(c + dir(ang(i as f32)) * num_r, egui::Align2::CENTER_CENTER, *l, egui::FontId::monospace(8.0), ink);
     }
-    // clear skirt: barely there – a faint shadow, a darker edge where the plastic is thick,
+    // clear skirt over all of it: a faint shadow, a darker edge where the plastic is thick,
     // an inner bevel and a bright highlight along the top left
     shadow_disc(p, c + egui::vec2(0.5, 1.4), r, 2.5, 30);
     p.circle_filled(c, r, Color32::from_rgba_unmultiplied(240, 244, 236, 16));
     p.circle_stroke(c, r - 0.5, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(40, 44, 40, 110)));
-    p.circle_stroke(c, r - 2.6, egui::Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(40, 44, 40, 35)));
-    let hl: Vec<egui::Pos2> = (0..=16).map(|k| c + dir((-165.0 + 90.0 * k as f32 / 16.0_f32).to_radians()) * (r - 1.5)).collect();
+    p.circle_stroke(c, r - 1.8, egui::Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(40, 44, 40, 35)));
+    let hl: Vec<egui::Pos2> = (0..=16).map(|k| c + dir((-165.0 + 90.0 * k as f32 / 16.0_f32).to_radians()) * (r - 1.2)).collect();
     p.add(egui::Shape::line(hl, egui::Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 130))));
-    // the window: two black lines printed on the skirt, inside its edge, either side of the value
+    // the window: two black lines on the skirt either side of the value
     let a0 = ang(step as f32);
     for s in [-1.0_f32, 1.0] {
-        let a = a0 + s * 11.0_f32.to_radians();
-        p.line_segment([c + dir(a) * (kr + 1.5), c + dir(a) * (r - 1.2)], egui::Stroke::new(1.3_f32, ink));
+        let a = a0 + s * 10.0_f32.to_radians();
+        p.line_segment([c + dir(a) * (kr + 1.5), c + dir(a) * (r - 1.0)], egui::Stroke::new(1.3_f32, ink));
     }
-    // black knurled knob, turning with the skirt
+    // the knob, turning with the skirt
     shadow_disc(p, c + egui::vec2(0.8, 2.0), kr, 3.0, 90);
-    p.circle_filled(c, kr, Color32::from_gray(34));
-    let ridges = (kr * 3.2) as usize;
-    for n in 0..ridges {
-        let a = n as f32 / ridges as f32 * std::f32::consts::TAU + a0;
-        let lit_ = (0.5 - 0.5 * (a + 2.2).cos()).clamp(0.0, 1.0);
-        let col = Color32::from_rgba_unmultiplied(150, 150, 146, (25.0 + 80.0 * lit_) as u8);
-        p.line_segment([c + dir(a) * (kr - 2.6), c + dir(a) * (kr - 0.4)], egui::Stroke::new(0.8_f32, col));
-    }
-    shaded_disc(p, c, kr - 2.8, Color32::from_gray(44), Color32::from_gray(18));
-    // white ring lettering, turning with the knob: "CH/DIV" over the top, "ZOOM" below
-    let ring = kr - 5.6;
+    knurl(p, c, kr * 0.74, kr, Color32::from_rgb(126, 126, 122), [226, 226, 220], a0);
+    let br = kr * 0.74; // black disc
+    p.circle_filled(c, br, Color32::from_gray(16));
+    shaded_disc(p, c, br - 0.8, Color32::from_gray(40), Color32::from_gray(14));
+    // white ring lettering on the black disc: "CH/DIV" over the top, "ZOOM" below
+    let ring = br - 4.2;
     let letters = |txt: &str, centre_deg: f32, below: bool| {
         let font = egui::FontId::monospace(5.2);
-        let step_deg = 14.0;
+        let step_deg = 15.0;
         let nch = txt.chars().count() as f32;
         for (k, ch) in txt.chars().enumerate() {
             let off = (k as f32 - (nch - 1.0) / 2.0) * step_deg * if below { -1.0 } else { 1.0 };
@@ -1932,17 +1938,13 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
     };
     letters("CH/DIV", -90.0, false);
     letters("ZOOM", 90.0, true);
-    // red VAR trim: knurled, blank, a short white bar near its edge
-    let tr = r * 0.24;
-    p.circle_filled(c + egui::vec2(0.4, 1.0), tr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 100));
-    shaded_disc(p, c, tr, Color32::from_rgb(220, 66, 54), Color32::from_rgb(124, 18, 14));
-    for n in 0..22 {
-        let a = n as f32 / 22.0 * std::f32::consts::TAU;
-        p.line_segment([c + dir(a) * (tr - 1.4), c + dir(a) * tr], egui::Stroke::new(0.7_f32, Color32::from_rgb(110, 14, 10)));
-    }
-    p.circle_stroke(c, tr, egui::Stroke::new(0.8_f32, Color32::from_rgb(90, 12, 10)));
+    // red knurled trim (VAR), blank, a short white bar
+    let tr = br * 0.5;
+    p.circle_filled(c + egui::vec2(0.4, 1.0), tr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+    knurl(p, c, tr * 0.78, tr, Color32::from_rgb(168, 34, 26), [255, 150, 136], 0.0);
+    shaded_disc(p, c, tr * 0.78, Color32::from_rgb(222, 68, 56), Color32::from_rgb(130, 20, 14));
     let up = dir(-std::f32::consts::FRAC_PI_2);
-    p.line_segment([c + up * (tr * 0.45), c + up * (tr - 1.6)], egui::Stroke::new(1.4_f32, Color32::from_rgb(245, 236, 226)));
+    p.line_segment([c + up * (tr * 0.3), c + up * (tr * 0.72)], egui::Stroke::new(1.4_f32, Color32::from_rgb(245, 236, 226)));
 }
 
 /// Pistachio anodised plate (shiny, brushed) that carries bakelite buttons
@@ -1997,7 +1999,7 @@ fn monitor_scope(
     let alu = 10.0; // the aluminium frame around the front panel
     let side = alu + 22.0 + 26.0; // frame + panel margin + bezel
     let top_m = alu + 56.0 + 26.0;
-    let foot = 132.0;
+    let foot = 142.0;
     let avail = ui.available_width();
     let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
     let ch = 16.0;
@@ -2200,8 +2202,8 @@ fn monitor_scope(
     // CH/DIV (big knob with a clear dial skirt, like the 475's TIME/DIV) zooms the TRACE;
     // POSITION picks which block of channels is on screen. Only TRACE uses them.
     const ZOOMS: usize = 6; // 512, 256, 128, 64, 32, 16 channels across the screen
-    let td_c = egui::pos2(bezel.left() + 276.0, bezel.bottom() + 66.0);
-    let td_r = 34.0;
+    let td_c = egui::pos2(bezel.left() + 272.0, bezel.bottom() + 70.0);
+    let td_r = 42.0;
     let pos_c = egui::pos2(bezel.left() + 376.0, cy + 8.0);
     let tdr = ui.interact(egui::Rect::from_center_size(td_c, egui::vec2(2.0 * td_r + 20.0, 2.0 * td_r + 20.0)), id.with("timediv"), egui::Sense::click_and_drag());
     if tdr.dragged() {
@@ -2679,11 +2681,21 @@ fn monitor_scope(
             let capsule = |a: egui::Pos2, b: egui::Pos2, wd: f32, col: Color32| {
                 sp.rect_filled(egui::Rect::from_two_pos(a, b).expand(wd / 2.0), wd / 2.0, col);
             };
-            // halo: tight when in focus, spreading only when FOCUS is turned away
+            // overdrive: turned up past normal, slow (bright) parts bloom into a white smear
+            // while the fast jumps catch up and turn white themselves
+            let od = (tb - 1.0).max(0.0);
+            // halo: tight when in focus, spreading only when FOCUS is turned away – and with overdrive
             let halo = |a: egui::Pos2, b: egui::Pos2, k: f32| {
-                for (wd, al) in [(4.6 + 6.0 * blur, 8.0), (2.8 + 3.0 * blur, 18.0)] {
-                    let al = (al * tb.min(1.6) * k) as u8;
-                    capsule(a, b, wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), al));
+                let o = od * k;
+                for (wd, al) in [
+                    (14.0 + 10.0 * blur + 10.0 * o, 7.0 * o.min(3.0)),
+                    (4.6 + 6.0 * blur + 5.0 * o, 8.0 + 8.0 * o),
+                    (2.8 + 3.0 * blur + 2.0 * o, 18.0 + 12.0 * o),
+                ] {
+                    let al = (al * tb.min(1.6) * k).min(90.0) as u8;
+                    if al > 0 {
+                        capsule(a, b, wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), al));
+                    }
                 }
             };
             // afterglow: where a level has dropped, the old line still glows and sinks away
@@ -2710,24 +2722,35 @@ fn monitor_scope(
                 let (a, b) = (egui::pos2(x_of(i), y), egui::pos2(x_of(j - 1) + w, y));
                 let flat = if dim(i) { 0.55 } else { 1.0 };
                 halo(a, b, flat);
-                capsule(a, b, 1.5, beam_t(tb * flat));
+                capsule(a, b, 1.5 + 1.2 * od.min(2.0), beam_t(tb * flat));
                 // the jump to the next level: the beam races across it, so it stays faint
                 if j < range.end && val(j) != val(i) {
                     let y2 = y_of(val(j) as f32);
                     let k = (5.0 / (y2 - y).abs()).clamp(0.12, 1.0);
-                    halo(b, egui::pos2(b.x, y2), k * 0.6);
-                    capsule(b, egui::pos2(b.x, y2), 1.1, beam_t(tb * k));
+                    // fast strokes need more beam before they light up, then go white
+                    let jb = tb * k + od * 0.8;
+                    halo(b, egui::pos2(b.x, y2), (k * 0.6 + od * 0.25).min(1.0));
+                    capsule(b, egui::pos2(b.x, y2), 1.1, beam_t(jb));
                 }
                 i = j;
             }
-            // cursor on the selected channel: a dotted vertical line and a bright spot on the trace
+            // cursor on the selected channel: a faint, hastily traced vertical line – long uneven
+            // dashes, soft and washed out – and a bright spot where it meets the trace
             if range.contains(&shown) {
                 let cx = x_of(shown) + w / 2.0;
-                let cc = beam_t(tb * 0.45);
-                let mut y = grid.top();
-                while y < grid.bottom() {
-                    sp.line_segment([egui::pos2(cx, y), egui::pos2(cx, (y + 2.0).min(grid.bottom()))], egui::Stroke::new(1.0_f32, cc));
-                    y += 5.0;
+                let mut y = grid.top() + 2.0;
+                let mut k = 0u32;
+                while y < grid.bottom() - 2.0 {
+                    let h = |m: u32| ((k.wrapping_mul(2_654_435_761).wrapping_add(m) >> 11) % 1000) as f32 / 1000.0;
+                    let len = 10.0 + 8.0 * h(1);
+                    let y2 = (y + len).min(grid.bottom() - 2.0);
+                    let jx = (h(2) - 0.5) * 0.8;
+                    let b = tb * (0.16 + 0.14 * h(3));
+                    let (p0, p1) = (egui::pos2(cx + jx, y), egui::pos2(cx + jx, y2));
+                    capsule(p0, p1, 3.4 + 2.0 * blur, beam(b).gamma_multiply(0.10));
+                    capsule(p0, p1, 1.0, beam_t(b));
+                    y = y2 + 6.0 + 6.0 * h(4);
+                    k += 1;
                 }
                 let dot = egui::pos2(cx, y_of(val(shown) as f32));
                 for (r, a) in [(6.0, 0.12), (3.5, 0.3)] {
@@ -2789,10 +2812,23 @@ fn monitor_scope(
     // CH/DIV: clear dial skirt around a grey knob with a red trim in the middle (after the 475's
     // TIME/DIV); the value sits backlit in a window between two printed lines at the top
     timediv_dial(&p, td_c, td_r, st.mon_zoom, pwr, ink);
-    p.text(egui::pos2(td_c.x, td_c.y + td_r + 13.0), egui::Align2::CENTER_CENTER, "CH / DIV", egui::FontId::monospace(8.5), ink);
+    p.text(egui::pos2(td_c.x, td_c.y + td_r + 10.0), egui::Align2::CENTER_CENTER, "CH / DIV", egui::FontId::monospace(8.5), ink);
     // POSITION: which block of channels the trace shows, read out in a window above
     scope_knob(&p, pos_c, 17.0, -90.0 + (first / vis) as f32 * 22.0, 2, 0x5EED_0500);
     p.text(egui::pos2(pos_c.x, pos_c.y + 17.0 + 12.0), egui::Align2::CENTER_CENTER, "POSITION", egui::FontId::monospace(8.5), ink);
+    {
+        // a thin, very pointed double arrow under the caption
+        let y = pos_c.y + 17.0 + 22.0;
+        let (l, r) = (pos_c.x - 18.0, pos_c.x + 18.0);
+        p.line_segment([egui::pos2(l + 4.0, y), egui::pos2(r - 4.0, y)], egui::Stroke::new(1.0_f32, ink));
+        for (tip, back) in [(l, l + 9.0), (r, r - 9.0)] {
+            p.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(tip, y), egui::pos2(back, y - 2.0), egui::pos2(back, y + 2.0)],
+                ink,
+                egui::Stroke::NONE,
+            ));
+        }
+    }
     {
         let r = egui::Rect::from_center_size(egui::pos2(pos_c.x, bezel.bottom() + 22.0), egui::vec2(80.0, 20.0));
         p.rect_filled(r.expand(1.5), 3.0, Color32::from_rgb(120, 116, 106));

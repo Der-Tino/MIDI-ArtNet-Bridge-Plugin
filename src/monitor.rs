@@ -23,6 +23,8 @@ pub struct Source {
     pub universe: u16,
     pub data: [u8; DMX_SIZE],
     pub len: usize,
+    /// memory: channel was above 0 at least once since the list / memory was cleared
+    pub seen: [bool; DMX_SIZE],
     pub packets: u64,
     pub last: Instant,
     /// packets per second, updated once a second
@@ -72,6 +74,32 @@ pub fn touch() -> Arc<Monitor> {
         }
     }
     m
+}
+
+/// Forget which channels were used (memory)
+pub fn clear_memory() {
+    if let Ok(mut s) = global().sources.lock() {
+        for x in s.iter_mut() {
+            x.seen = [false; DMX_SIZE];
+        }
+    }
+}
+
+/// "1–8, 40, 97–99"
+pub fn ranges(flags: &[bool]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < flags.len() {
+        if flags[i] {
+            let start = i;
+            while i + 1 < flags.len() && flags[i + 1] {
+                i += 1;
+            }
+            out.push(if start == i { format!("{}", start + 1) } else { format!("{}–{}", start + 1, i + 1) });
+        }
+        i += 1;
+    }
+    out.join(", ")
 }
 
 pub fn clear() {
@@ -171,6 +199,7 @@ fn record(m: &Monitor, ip: Ipv4Addr, universe: u16, data: &[u8]) {
                 universe,
                 data: [0; DMX_SIZE],
                 len: 0,
+                seen: [false; DMX_SIZE],
                 packets: 0,
                 last: now,
                 rate: 0.0,
@@ -184,6 +213,11 @@ fn record(m: &Monitor, ip: Ipv4Addr, universe: u16, data: &[u8]) {
     };
     s.data = [0; DMX_SIZE];
     s.data[..data.len()].copy_from_slice(data);
+    for (i, v) in data.iter().enumerate() {
+        if *v > 0 {
+            s.seen[i] = true;
+        }
+    }
     s.len = data.len();
     s.packets += 1;
     s.last = now;

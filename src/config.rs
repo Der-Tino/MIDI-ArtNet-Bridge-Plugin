@@ -2195,6 +2195,8 @@ pub struct UiPrefs {
     pub address_dip: bool,
     /// channel types the test button drives to full (everything else goes to its rest value)
     pub test_kinds: Vec<ChanKind>,
+    /// Art-Net monitor drawn like an old oscilloscope (green phosphor, afterglow, Tek frame)
+    pub phosphor: bool,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2233,6 +2235,7 @@ impl Default for UiPrefs {
             updates: UpdateMode::Stable,
             address_dip: false,
             test_kinds: default_test_kinds(),
+            phosphor: false,
         }
     }
 }
@@ -2286,6 +2289,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 }
             }
             "adressansicht" | "address_view" => p.address_dip = v.as_str() == "dip",
+            "monitor" | "monitor_style" => p.phosphor = v.as_str() == "phosphor",
             "test" => {
                 p.test_kinds = v.split(',').filter_map(ChanKind::parse).collect();
             }
@@ -2326,7 +2330,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          updates = {}\n\
          address_view = {}\n\
          # test button: these channel types go to full, all others to their rest value\n\
-         test = {}\n",
+         test = {}\n\
+         monitor = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2360,6 +2365,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
             })
             .collect::<Vec<_>>()
             .join(", "),
+        if p.phosphor { "phosphor" } else { "normal" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

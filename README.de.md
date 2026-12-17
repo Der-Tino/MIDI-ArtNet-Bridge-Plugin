@@ -144,6 +144,9 @@ QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht –
   andere geht auf den Ruhewert. Der Test überschreibt MIDI, Master und Blackout.
 - **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen
   pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
+  *Memory* markiert jeden Kanal, der schon einmal über 0 war (und listet sie auf) – praktisch, wenn
+  eine MIDI-Note auf dem falschen Kanal landet. *Einstellungen → Art-Net-Monitor → Phosphor* zeigt
+  ihn wie ein Oszilloskop: grüner Leuchtschirm mit Nachglühen im Messgeräte-Rahmen.
 
 ## Das Prinzip
 

@@ -104,6 +104,10 @@ struct UiState {
     test_sel_dir: Option<std::path::PathBuf>,
     /// Art-Net monitor: selected (sender, universe)
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
+    /// monitor: highlight channels that were used (memory)
+    mon_memory: bool,
+    /// phosphor afterglow per (sender, universe)
+    mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
     info: Option<(bool, String)>,
     dir_edit: String,
@@ -1495,61 +1499,163 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
     // channel view of the selected sender
     let sel = st.mon_sel.and_then(|(ip, u)| sources.iter().find(|s| s.ip == ip && s.universe == u));
     let Some(s) = sel.or(sources.first()) else { return };
+    let phosphor = st.prefs.phosphor;
+    let memory = st.mon_memory;
+    // afterglow: shown value = max(now, previous · decay) – about a second to fade out
+    let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+    let glow = st.mon_glow.entry((s.ip, s.universe)).or_insert_with(|| vec![0.0; config::DMX_SIZE]);
+    let decay = (-dt / 0.35).exp();
+    for i in 0..config::DMX_SIZE {
+        let v = if i < s.len { s.data[i] as f32 / 255.0 } else { 0.0 };
+        glow[i] = if phosphor { v.max(glow[i] * decay) } else { v };
+    }
+    let glow = glow.clone();
+
     ui.add_space(6.0);
     section(
         ui,
         &tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip),
         |ui| {
-            let w = ui.available_width();
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut st.mon_memory, t("Memory", "Memory")).on_hover_text(t(
+                    "Markiert jeden Kanal, der seit dem Löschen schon einmal über 0 war – zum Finden von Noten, \
+                     die auf dem falschen Kanal landen.",
+                    "Marks every channel that was above 0 since the last clear – to find notes that land on the \
+                     wrong channel.",
+                ));
+                if ui.small_button(t("Memory löschen", "Clear memory")).clicked() {
+                    crate::monitor::clear_memory();
+                }
+                if memory {
+                    let used = crate::monitor::ranges(&s.seen);
+                    ui.label(
+                        RichText::new(if used.is_empty() {
+                            t("noch nichts angespielt", "nothing played yet").to_string()
+                        } else {
+                            tf!("angespielt: {used}", "played: {used}")
+                        })
+                        .monospace()
+                        .color(Color32::from_rgb(0x6E, 0xC8, 0xE6)),
+                    );
+                }
+            });
+            ui.add_space(4.0);
+
+            // ---- geometry ----
+            let pad = if phosphor { 24.0 } else { 0.0 }; // alu frame + beige panel
+            let w = ui.available_width() - 2.0 * pad;
             let label_w = 34.0;
             let cols: usize = if w >= 32.0 * 21.0 + label_w { 32 } else { 16 };
             let cw = ((w - label_w) / cols as f32).clamp(19.0, 24.0);
             let ch = 16.0;
             let rows = config::DMX_SIZE.div_ceil(cols);
             let top = 18.0; // line for the hovered channel
-            let (rect, resp) = ui.allocate_exact_size(
-                egui::vec2(label_w + cw * cols as f32, top + ch * rows as f32),
-                egui::Sense::hover(),
-            );
-            let p = ui.painter_at(rect);
+            let inner = egui::vec2(label_w + cw * cols as f32, top + ch * rows as f32);
+            let (outer, resp) =
+                ui.allocate_exact_size(inner + egui::vec2(2.0 * pad, 2.0 * pad), egui::Sense::hover());
+            let rect = egui::Rect::from_min_size(outer.min + egui::vec2(pad, pad), inner);
+            let p = ui.painter_at(outer);
             let grid_x0 = rect.min.x + label_w;
             let grid_y0 = rect.min.y + top;
+            let grid = egui::Rect::from_min_size(egui::pos2(grid_x0, grid_y0), egui::vec2(cw * cols as f32, ch * rows as f32));
             let cell_of = |i: usize| {
                 let (r, c) = (i / cols, i % cols);
-                egui::Rect::from_min_size(
-                    egui::pos2(grid_x0 + c as f32 * cw, grid_y0 + r as f32 * ch),
-                    egui::vec2(cw, ch),
+                egui::Rect::from_min_size(egui::pos2(grid_x0 + c as f32 * cw, grid_y0 + r as f32 * ch), egui::vec2(cw, ch))
+            };
+
+            // ---- colours per style ----
+            let (bg, thin_c, thick_c, label_c, text_hi, text_lo, info_c) = if phosphor {
+                (
+                    Color32::from_rgb(6, 20, 10),
+                    Color32::from_rgb(18, 52, 26),
+                    Color32::from_rgb(34, 92, 46),
+                    Color32::from_rgb(60, 150, 80),
+                    Color32::from_rgb(4, 30, 10),
+                    Color32::from_rgb(140, 255, 160),
+                    Color32::from_rgb(120, 255, 140),
+                )
+            } else {
+                (
+                    Color32::from_gray(48),
+                    Color32::from_gray(80),
+                    Color32::from_gray(150),
+                    Color32::from_gray(170),
+                    Color32::BLACK,
+                    Color32::WHITE,
+                    YELLOW,
                 )
             };
-            // background + grid lines (light grey), stronger line every 4 channels
-            p.rect_filled(
-                egui::Rect::from_min_size(egui::pos2(grid_x0, grid_y0), egui::vec2(cw * cols as f32, ch * rows as f32)),
-                0.0,
-                Color32::from_gray(48),
-            );
-            for i in 0..config::DMX_SIZE {
-                let v = if i < s.len { s.data[i] } else { 0 };
-                if v == 0 {
-                    continue;
+            let cell_col = |k: f32| {
+                if phosphor {
+                    Color32::from_rgb((18.0 + 110.0 * k) as u8, (60.0 + 195.0 * k) as u8, (28.0 + 112.0 * k) as u8)
+                } else {
+                    Color32::from_rgb(
+                        (70.0 + (0xF2 as f32 - 70.0) * k) as u8,
+                        (62.0 + (0xB7 as f32 - 62.0) * k) as u8,
+                        (30.0 + (0x05 as f32 - 30.0) * k) as u8,
+                    )
                 }
-                let k = v as f32 / 255.0;
-                let bg = Color32::from_rgb(
-                    (70.0 + (0xF2 as f32 - 70.0) * k) as u8,
-                    (62.0 + (0xB7 as f32 - 62.0) * k) as u8,
-                    (30.0 + (0x05 as f32 - 30.0) * k) as u8,
+            };
+            let seen_col = if phosphor { Color32::from_rgb(14, 40, 22) } else { Color32::from_rgb(0x1E, 0x4E, 0x5E) };
+
+            // ---- instrument frame (phosphor) ----
+            if phosphor {
+                let alu = outer.shrink(1.0);
+                p.rect_filled(alu, 7.0, Color32::from_gray(168));
+                // bevel: light top/left, dark bottom/right
+                p.line_segment([alu.left_top() + egui::vec2(4.0, 1.0), alu.right_top() + egui::vec2(-4.0, 1.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(222)));
+                p.line_segment([alu.left_top() + egui::vec2(1.0, 4.0), alu.left_bottom() + egui::vec2(1.0, -4.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(210)));
+                p.line_segment([alu.left_bottom() + egui::vec2(4.0, -1.0), alu.right_bottom() + egui::vec2(-4.0, -1.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(105)));
+                p.line_segment([alu.right_top() + egui::vec2(-1.0, 4.0), alu.right_bottom() + egui::vec2(-1.0, -4.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(115)));
+                let panel = alu.shrink(6.0);
+                p.rect_filled(panel, 4.0, Color32::from_rgb(222, 213, 188));
+                // screws in the corners
+                for c in [panel.left_top(), panel.right_top(), panel.left_bottom(), panel.right_bottom()] {
+                    let ctr = c + egui::vec2(if c.x < panel.center().x { 9.0 } else { -9.0 }, if c.y < panel.center().y { 9.0 } else { -9.0 });
+                    p.circle_filled(ctr, 5.0, Color32::from_gray(190));
+                    p.circle_stroke(ctr, 5.0, egui::Stroke::new(1.0_f32, Color32::from_gray(95)));
+                    let d = egui::vec2(3.2, -3.2);
+                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.4_f32, Color32::from_gray(80)));
+                }
+                // screen with a rounded bezel
+                let screen = rect.expand(6.0);
+                p.rect_filled(screen.expand(2.0), 9.0, Color32::from_rgb(40, 36, 30));
+                p.rect_filled(screen, 8.0, bg);
+                p.text(
+                    egui::pos2(panel.center().x, panel.bottom() - 6.0),
+                    egui::Align2::CENTER_CENTER,
+                    "ART-NET  MONITOR",
+                    egui::FontId::monospace(9.0),
+                    Color32::from_rgb(90, 80, 62),
                 );
-                p.rect_filled(cell_of(i), 0.0, bg);
             }
-            let thin = egui::Stroke::new(1.0, Color32::from_gray(80));
-            let thick = egui::Stroke::new(2.0, Color32::from_gray(150));
+
+            // ---- cells ----
+            p.rect_filled(grid, 0.0, bg);
+            for i in 0..config::DMX_SIZE {
+                let k = glow[i];
+                if k > 0.004 {
+                    p.rect_filled(cell_of(i), 0.0, cell_col(k));
+                } else if memory && s.seen[i] {
+                    p.rect_filled(cell_of(i), 0.0, seen_col);
+                }
+            }
+            let thin = egui::Stroke::new(1.0_f32, thin_c);
+            let thick = egui::Stroke::new(2.0_f32, thick_c);
             for c in 0..=cols {
                 let x = grid_x0 + c as f32 * cw;
-                let st_ = if c % 4 == 0 { thick } else { thin };
-                p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid_y0 + ch * rows as f32)], st_);
+                p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid.bottom())], if c % 4 == 0 { thick } else { thin });
             }
             for r in 0..=rows {
                 let y = grid_y0 + r as f32 * ch;
-                p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid_x0 + cw * cols as f32, y)], thin);
+                p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid.right(), y)], thin);
+            }
+            // memory: a frame around used channels, also when they are at 0 right now
+            if memory {
+                let mc = if phosphor { Color32::from_rgb(90, 200, 110) } else { Color32::from_rgb(0x6E, 0xC8, 0xE6) };
+                for i in (0..config::DMX_SIZE).filter(|i| s.seen[*i]) {
+                    p.rect_stroke(cell_of(i).shrink(1.0), 1.0, egui::Stroke::new(1.0_f32, mc), egui::StrokeKind::Inside);
+                }
             }
             for r in 0..rows {
                 p.text(
@@ -1557,7 +1663,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                     egui::Align2::RIGHT_CENTER,
                     (r * cols + 1).to_string(),
                     egui::FontId::monospace(10.0),
-                    Color32::from_gray(170),
+                    label_c,
                 );
             }
             for i in 0..config::DMX_SIZE {
@@ -1568,11 +1674,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                         egui::Align2::CENTER_CENTER,
                         v.to_string(),
                         egui::FontId::monospace(9.5),
-                        if v > 127 { Color32::BLACK } else { Color32::WHITE },
+                        if glow[i] > 0.5 { text_hi } else { text_lo },
                     );
                 }
             }
-            // hovered channel: frame around the cell + line on top
+
+            // ---- hovered channel ----
             let hover = resp.hover_pos().and_then(|pos| {
                 let c = ((pos.x - grid_x0) / cw).floor();
                 let r = ((pos.y - grid_y0) / ch).floor();
@@ -1583,13 +1690,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             let info = match hover {
                 Some(i) => {
                     let v = if i < s.len { s.data[i] } else { 0 };
-                    p.rect_stroke(cell_of(i), 0.0, egui::Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
-                    tf!(
-                        "DMX-Kanal {}  =  {v}  ({:.0} %)",
-                        "DMX channel {}  =  {v}  ({:.0} %)",
-                        i + 1,
-                        v as f32 / 2.55
-                    )
+                    p.rect_stroke(cell_of(i), 0.0, egui::Stroke::new(2.0_f32, if phosphor { text_lo } else { Color32::WHITE }), egui::StrokeKind::Inside);
+                    let mut txt = tf!("DMX-Kanal {}  =  {v}  ({:.0} %)", "DMX channel {}  =  {v}  ({:.0} %)", i + 1, v as f32 / 2.55);
+                    if memory && s.seen[i] && v == 0 {
+                        txt.push_str(t("  · war schon an", "  · was on before"));
+                    }
+                    txt
                 }
                 None => t("Maus über ein Feld: Kanal und Wert", "Hover a cell: channel and value").into(),
             };
@@ -1597,8 +1703,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 egui::pos2(grid_x0, rect.min.y + top / 2.0 - 1.0),
                 egui::Align2::LEFT_CENTER,
                 info,
-                egui::FontId::proportional(13.0),
-                if hover.is_some() { YELLOW } else { Color32::from_gray(150) },
+                if phosphor { egui::FontId::monospace(12.0) } else { egui::FontId::proportional(13.0) },
+                if hover.is_some() { info_c } else { label_c },
             );
         },
     );
@@ -4138,6 +4244,16 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.radio_value(&mut prefs.notes, NoteFmt::Number, t("Zahl", "Number"));
                     ui.radio_value(&mut prefs.notes, NoteFmt::Name, "Name");
                     ui.radio_value(&mut prefs.notes, NoteFmt::Both, t("beides", "both"));
+                });
+                ui.end_row();
+                ui.label("Art-Net-Monitor");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut prefs.phosphor, false, t("normal", "normal"));
+                    ui.radio_value(&mut prefs.phosphor, true, t("Phosphor (Oszilloskop)", "Phosphor (oscilloscope)"))
+                        .on_hover_text(t(
+                            "Grüner Leuchtschirm mit Nachglühen im Messgeräte-Rahmen",
+                            "Green phosphor screen with afterglow in an instrument frame",
+                        ));
                 });
                 ui.end_row();
                 ui.label(t("Fenster", "Window"));

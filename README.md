@@ -144,6 +144,9 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
   value. The test overrides MIDI, master and blackout.
 - **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per
   second and a view of all 512 channels. Two senders on one universe are flagged in red.
+  *Memory* marks every channel that was ever above 0 (and lists them) – handy when a MIDI note
+  lands on the wrong channel. *Settings → Art-Net monitor → Phosphor* draws it as an oscilloscope:
+  green phosphor with afterglow in an instrument frame.
 
 ## How it works
 

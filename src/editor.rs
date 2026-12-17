@@ -2313,7 +2313,7 @@ fn monitor_scope(
     // Memory: a channel that was on before (and is at 0 now) gets a short glowing dash.
     if memory {
         let mb = 0.75 * eff;
-        for i in (0..n).filter(|i| s.seen[*i] && val(i) == 0) {
+        for i in (0..n).filter(|i| s.seen[*i] && val(*i) == 0) {
             let c = cell(i).center();
             let half = cw * 0.22;
             let a = c - egui::vec2(half, 0.0);

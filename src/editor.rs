@@ -2136,7 +2136,7 @@ fn monitor_scope(
             .map(|i| {
                 let t = i as f32 / 48.0;
                 let x = -er * 0.82 + t * er * 1.64;
-                let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.5;
+                let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.78;
                 ec + egui::vec2(x, y)
             })
             .collect();
@@ -2144,8 +2144,8 @@ fn monitor_scope(
         // slanted block letters on a gentle arc across the disc: shadow, outline, light face
         let word = "TINOTRONIX";
         let size = 7.5;
-        let arc_r = 44.0;
-        let arc_c = ec + egui::vec2(0.0, arc_r + 1.5);
+        // rising diagonally from lower left to upper right
+        let slope = (-20.0_f32).to_radians();
         let adv = size * 0.62;
         let glyphs: Vec<std::sync::Arc<egui::Galley>> = word
             .chars()
@@ -2162,8 +2162,8 @@ fn monitor_scope(
         let n_ch = glyphs.len() as f32;
         let place = |i: usize, off: egui::Vec2| {
             let s_ = (i as f32 - (n_ch - 1.0) / 2.0) * adv;
-            let ang = s_ / arc_r;
-            let center = arc_c + egui::vec2(ang.sin(), -ang.cos()) * arc_r + off;
+            let ang = slope;
+            let center = ec + egui::vec2(slope.cos(), slope.sin()) * s_ + egui::vec2(0.0, 1.5) + off;
             // galleys are placed by their top-left corner: shift so the glyph centre sits on the arc
             let g = &glyphs[i];
             let half = g.size() / 2.0;
@@ -2328,6 +2328,10 @@ fn monitor_scope(
                     );
                 }
                 sp.line_segment([a, b], egui::Stroke::new(1.4_f32, beam_t(mb * 1.3)));
+                // driven hard, the dash blooms like the characters
+                if mb > 0.9 {
+                    bloom(egui::Rect::from_two_pos(a, b).expand2(egui::vec2(0.0, 0.7)), (mb - 0.9) * 0.75);
+                }
             }
         }
     }

@@ -68,6 +68,13 @@
 - Sine thinner again, smoother (less angular), running right to the edge of the disc
 - TINOTRONIX: diagonal AND a slight swing (arc) together, like the original's sweep
 
+## Scope – after the font test
+- Screen font decided: **Share Tech Mono** becomes the only one (drop Hershey / Lekton / B612
+  and their licences again, fixed font instead of the selector)
+- SCALE ILLUM: light the graticule unevenly like a real bulb – slightly brighter in the
+  middle, a soft falloff towards the edges; only on the illuminated grid, not on the dark one
+- The four FONT buttons get a new job (to be decided, see chat)
+
 ## Ideas / to discuss
 
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes

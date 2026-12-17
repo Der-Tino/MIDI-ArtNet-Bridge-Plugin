@@ -2112,8 +2112,16 @@ fn monitor_scope(
 
     // graticule (lit only by SCALE ILLUM; the phosphor is drawn over it)
     // SCALE ILLUM also lights the faceplate from its edge: a warm glow creeping in, under the trace
+    // additive (alpha 0 in premultiplied colour = light is added), a narrow band at the edge only
     if illum > 0.02 {
-        rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(255, 150, 60, (illum * 120.0) as u8));
+        let k = illum * 0.32;
+        rim_band(
+            &sp,
+            screen,
+            7.0,
+            egui::vec2(14.0, 12.0),
+            Color32::from_rgba_premultiplied((255.0 * k) as u8, (140.0 * k) as u8, (50.0 * k) as u8, 0),
+        );
     }
     let thin_c = warm(illum * 0.42, [3.0, 10.0, 13.0]);
     let thick_c = warm(illum * 0.7, [3.0, 10.0, 13.0]);
@@ -2548,6 +2556,26 @@ fn glow_disc(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32) {
         m.add_triangle(0, 1 + i, 1 + j);
         m.add_triangle(1 + i, 1 + j, 1 + n + i);
         m.add_triangle(1 + j, 1 + n + j, 1 + n + i);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Narrow band along the inside edge: `edge` colour at the rim fading to nothing `inset` inwards
+fn rim_band(p: &egui::Painter, r: egui::Rect, rad: f32, inset: egui::Vec2, edge: Color32) {
+    let inner = rounded_poly(r.shrink2(inset), (rad + inset.x).min(rad * 3.0));
+    let outer = rounded_poly(r, rad);
+    let mut m = egui::Mesh::default();
+    for q in &inner {
+        m.colored_vertex(*q, Color32::TRANSPARENT);
+    }
+    for q in &outer {
+        m.colored_vertex(*q, edge);
+    }
+    let n = inner.len() as u32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(i, j, n + i);
+        m.add_triangle(j, n + j, n + i);
     }
     p.add(egui::Shape::mesh(m));
 }

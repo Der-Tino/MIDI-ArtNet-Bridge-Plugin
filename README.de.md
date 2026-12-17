@@ -348,4 +348,4 @@ es unter derselben Lizenz und mit Quellcode tun. Ohne jede Gewährleistung.
 
 Eingebundene Fremdkomponenten behalten ihre eigenen, GPL-kompatiblen Lizenzen:
 QLC+-Fixtures (Apache 2.0), NIH-plug (ISC), vst3-sys (GPLv3),
-`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schrift Space Grotesk Bold (SIL OFL 1.1, `assets/fonts/`), serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Art-Net-Monitor.
+`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schriften Space Grotesk Bold (SIL OFL 1.1) und Comic Mono (MIT), beide in `assets/fonts/`, serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Art-Net-Monitor.

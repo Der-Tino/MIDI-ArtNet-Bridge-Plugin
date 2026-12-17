@@ -214,6 +214,15 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 egui::FontFamily::Name(BRAND_FONT.into()),
                 vec!["SpaceGrotesk".to_owned(), "Hack".to_owned()],
             );
+            // Comic Mono (MIT): rounded monospace for what the beam writes on the scope screen
+            fonts.font_data.insert(
+                "ComicMono".to_owned(),
+                Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/ComicMono.ttf"))),
+            );
+            fonts.families.insert(
+                egui::FontFamily::Name(SCOPE_FONT.into()),
+                vec!["ComicMono".to_owned(), "Hack".to_owned()],
+            );
             ctx.set_fonts(fonts);
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
@@ -673,6 +682,7 @@ fn header(
 }
 
 const BRAND_FONT: &str = "brand";
+const SCOPE_FONT: &str = "scope";
 const BRAND_TEXT: Color32 = Color32::from_rgb(0xF1, 0xF4, 0xF7);
 
 /// Wordmark: logo + "MIDI ArtNet / Bridge vX.Y.Z" as text, without padding
@@ -2299,32 +2309,36 @@ fn monitor_scope(
             }
         }
     };
+    // the beam writes no boxes – only characters and short strokes.
+    // Memory: a channel that was on before (and is at 0 now) gets a short glowing dash.
     if memory {
-        // channels played before: only their outline glows (filling areas was hard for a scope)
-        let mb = 0.55 * eff;
-        for i in (0..n).filter(|i| s.seen[*i]) {
-            let r = cell(i).shrink(1.5);
-            line_glow(r, mb - 0.9);
-            sp.rect_stroke(r, round, egui::Stroke::new(1.0_f32, beam_t(mb)), egui::StrokeKind::Middle);
+        let mb = 0.75 * eff;
+        for i in (0..n).filter(|i| s.seen[*i] && val(i) == 0) {
+            let c = cell(i).center();
+            let half = cw * 0.22;
+            let a = c - egui::vec2(half, 0.0);
+            let b = c + egui::vec2(half, 0.0);
+            let soft = blur + (0.12 + 0.5 * blur) * edge(c);
+            if mb > 0.02 {
+                let gc = beam(mb.min(2.0));
+                for (w, al) in [(5.0 + 3.0 * soft, 18.0), (3.0 + 2.0 * soft, 34.0)] {
+                    sp.line_segment(
+                        [a, b],
+                        egui::Stroke::new(w, Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (al * mb.min(1.5)) as u8)),
+                    );
+                }
+                sp.line_segment([a, b], egui::Stroke::new(1.4_f32, beam_t(mb * 1.3)));
+            }
         }
     }
-    for i in 0..n {
-        bloom(cell(i), lvl(i));
-    }
-    for i in 0..n {
-        let k = lvl(i);
-        if k > 0.01 {
-            let soft = blur + (0.12 + 0.5 * blur) * edge(cell(i).center());
-            sp.rect_filled(cell(i).shrink(1.0 + soft), round, beam_t(k));
-        }
-    }
+    let _ = (lvl(0), round);
     // characters: they turn white first, only then the bloom follows into wash-out
     let text = |pos: egui::Pos2, align: egui::Align2, txt: String, size: f32, b: f32| {
         if b < 0.02 {
             return;
         }
         let col = beam_t(b * 1.6);
-        let font = egui::FontId::monospace(size);
+        let font = egui::FontId::new(size + 0.5, egui::FontFamily::Name(SCOPE_FONT.into()));
         if b > 0.9 {
             // the bloom announces itself a little before the characters are fully white
             let w = txt.chars().count() as f32 * size * 0.6;

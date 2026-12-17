@@ -1543,6 +1543,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
 
             // ---- geometry ----
             let pad = if phosphor { 24.0 } else { 0.0 }; // alu frame + beige panel
+            let foot = if phosphor { 50.0 } else { 0.0 }; // knobs below the screen
             let w = ui.available_width() - 2.0 * pad;
             let label_w = 34.0;
             let cols: usize = if w >= 32.0 * 21.0 + label_w { 32 } else { 16 };
@@ -1552,27 +1553,68 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             let top = 18.0; // line for the hovered channel
             let inner = egui::vec2(label_w + cw * cols as f32, top + ch * rows as f32);
             let (outer, resp) =
-                ui.allocate_exact_size(inner + egui::vec2(2.0 * pad, 2.0 * pad), egui::Sense::hover());
+                ui.allocate_exact_size(inner + egui::vec2(2.0 * pad, 2.0 * pad + foot), egui::Sense::hover());
             let rect = egui::Rect::from_min_size(outer.min + egui::vec2(pad, pad), inner);
-            let p = ui.painter_at(outer);
             let grid_x0 = rect.min.x + label_w;
             let grid_y0 = rect.min.y + top;
-            let grid = egui::Rect::from_min_size(egui::pos2(grid_x0, grid_y0), egui::vec2(cw * cols as f32, ch * rows as f32));
+            let grid = egui::Rect::from_min_size(
+                egui::pos2(grid_x0, grid_y0),
+                egui::vec2(cw * cols as f32, ch * rows as f32),
+            );
             let cell_of = |i: usize| {
                 let (r, c) = (i / cols, i % cols);
                 egui::Rect::from_min_size(egui::pos2(grid_x0 + c as f32 * cw, grid_y0 + r as f32 * ch), egui::vec2(cw, ch))
             };
 
+            // ---- knobs (phosphor): drag up/down, double-click = default ----
+            let mut intensity = st.prefs.phosphor_intensity;
+            let mut focus = st.prefs.phosphor_focus;
+            let knob_r = 14.0;
+            let knob_y = outer.bottom() - 6.0 - foot / 2.0;
+            let knobs = [
+                (egui::pos2(outer.right() - 6.0 - 36.0, knob_y), "FOCUS", 0usize),
+                (egui::pos2(outer.right() - 6.0 - 104.0, knob_y), "INTENSITY", 1usize),
+            ];
+            let mut knob_hover: Option<String> = None;
+            if phosphor {
+                for (c, _, which) in knobs {
+                    let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * knob_r + 6.0, 2.0 * knob_r + 6.0));
+                    let kr = ui.interact(r, ui.id().with(("knob", which)), egui::Sense::click_and_drag());
+                    let v = if which == 0 { &mut focus } else { &mut intensity };
+                    let (lo, hi, def) = if which == 0 { (0.0, 1.0, 0.7) } else { (0.2, 1.6, 1.0) };
+                    if kr.dragged() {
+                        let d = -kr.drag_delta().y + kr.drag_delta().x;
+                        *v = (*v + d * (hi - lo) / 160.0).clamp(lo, hi);
+                    }
+                    if kr.double_clicked() {
+                        *v = def;
+                    }
+                    if kr.drag_stopped() || kr.double_clicked() {
+                        st.prefs_dirty = true;
+                    }
+                    if kr.hovered() || kr.dragged() {
+                        knob_hover = Some(if which == 0 {
+                            tf!("FOCUS {:.0} % – ziehen, Doppelklick = Standard", "FOCUS {:.0} % – drag, double-click = default", *v * 100.0)
+                        } else {
+                            tf!("INTENSITY {:.0} % – ziehen, Doppelklick = Standard", "INTENSITY {:.0} % – drag, double-click = default", *v * 100.0)
+                        });
+                    }
+                }
+                st.prefs.phosphor_intensity = intensity;
+                st.prefs.phosphor_focus = focus;
+            }
+            let p = ui.painter_at(outer);
+
             // ---- colours per style ----
             let (bg, thin_c, thick_c, label_c, text_hi, text_lo, info_c) = if phosphor {
                 (
                     Color32::from_rgb(6, 20, 10),
-                    Color32::from_rgb(18, 52, 26),
-                    Color32::from_rgb(34, 92, 46),
+                    Color32::from_rgb(20, 56, 28),
+                    Color32::from_rgb(38, 98, 50),
                     Color32::from_rgb(60, 150, 80),
                     Color32::from_rgb(4, 30, 10),
-                    Color32::from_rgb(140, 255, 160),
-                    Color32::from_rgb(120, 255, 140),
+                    Color32::from_rgb(150, 255, 170),
+                    Color32::from_rgb(130, 255, 150),
                 )
             } else {
                 (
@@ -1585,9 +1627,11 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                     YELLOW,
                 )
             };
+            // phosphor brightness of a cell, INTENSITY applied
+            let lvl = |i: usize| if phosphor { (glow[i] * intensity).min(1.0) } else { glow[i] };
             let cell_col = |k: f32| {
                 if phosphor {
-                    Color32::from_rgb((18.0 + 110.0 * k) as u8, (60.0 + 195.0 * k) as u8, (28.0 + 112.0 * k) as u8)
+                    Color32::from_rgb((18.0 + 120.0 * k) as u8, (60.0 + 195.0 * k) as u8, (28.0 + 122.0 * k) as u8)
                 } else {
                     Color32::from_rgb(
                         (70.0 + (0xF2 as f32 - 70.0) * k) as u8,
@@ -1597,49 +1641,108 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 }
             };
             let seen_col = if phosphor { Color32::from_rgb(14, 40, 22) } else { Color32::from_rgb(0x1E, 0x4E, 0x5E) };
+            let screen = rect.expand(6.0);
 
             // ---- instrument frame (phosphor) ----
             if phosphor {
                 let alu = outer.shrink(1.0);
                 p.rect_filled(alu, 7.0, Color32::from_gray(168));
                 // bevel: light top/left, dark bottom/right
-                p.line_segment([alu.left_top() + egui::vec2(4.0, 1.0), alu.right_top() + egui::vec2(-4.0, 1.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(222)));
-                p.line_segment([alu.left_top() + egui::vec2(1.0, 4.0), alu.left_bottom() + egui::vec2(1.0, -4.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(210)));
-                p.line_segment([alu.left_bottom() + egui::vec2(4.0, -1.0), alu.right_bottom() + egui::vec2(-4.0, -1.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(105)));
-                p.line_segment([alu.right_top() + egui::vec2(-1.0, 4.0), alu.right_bottom() + egui::vec2(-1.0, -4.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(115)));
+                let bevel = |a: egui::Pos2, b: egui::Pos2, g: u8| {
+                    p.line_segment([a, b], egui::Stroke::new(2.0_f32, Color32::from_gray(g)));
+                };
+                bevel(alu.left_top() + egui::vec2(4.0, 1.0), alu.right_top() + egui::vec2(-4.0, 1.0), 222);
+                bevel(alu.left_top() + egui::vec2(1.0, 4.0), alu.left_bottom() + egui::vec2(1.0, -4.0), 210);
+                bevel(alu.left_bottom() + egui::vec2(4.0, -1.0), alu.right_bottom() + egui::vec2(-4.0, -1.0), 105);
+                bevel(alu.right_top() + egui::vec2(-1.0, 4.0), alu.right_bottom() + egui::vec2(-1.0, -4.0), 115);
                 let panel = alu.shrink(6.0);
                 p.rect_filled(panel, 4.0, Color32::from_rgb(222, 213, 188));
-                // screws in the corners
                 for c in [panel.left_top(), panel.right_top(), panel.left_bottom(), panel.right_bottom()] {
-                    let ctr = c + egui::vec2(if c.x < panel.center().x { 9.0 } else { -9.0 }, if c.y < panel.center().y { 9.0 } else { -9.0 });
+                    let ctr = c + egui::vec2(
+                        if c.x < panel.center().x { 9.0 } else { -9.0 },
+                        if c.y < panel.center().y { 9.0 } else { -9.0 },
+                    );
                     p.circle_filled(ctr, 5.0, Color32::from_gray(190));
                     p.circle_stroke(ctr, 5.0, egui::Stroke::new(1.0_f32, Color32::from_gray(95)));
                     let d = egui::vec2(3.2, -3.2);
                     p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.4_f32, Color32::from_gray(80)));
                 }
-                // screen with a rounded bezel
-                let screen = rect.expand(6.0);
-                p.rect_filled(screen.expand(2.0), 9.0, Color32::from_rgb(40, 36, 30));
+                // bezel + screen
+                p.rect_filled(screen.expand(3.0), 10.0, Color32::from_rgb(38, 34, 28));
                 p.rect_filled(screen, 8.0, bg);
+                // nameplate and power lamp
+                let plate_y = knob_y;
+                p.circle_filled(egui::pos2(panel.left() + 26.0, plate_y), 4.0, Color32::from_rgb(120, 255, 140));
+                p.circle_filled(egui::pos2(panel.left() + 26.0, plate_y), 8.0, Color32::from_rgba_unmultiplied(120, 255, 140, 30));
                 p.text(
-                    egui::pos2(panel.center().x, panel.bottom() - 6.0),
-                    egui::Align2::CENTER_CENTER,
+                    egui::pos2(panel.left() + 40.0, plate_y),
+                    egui::Align2::LEFT_CENTER,
                     "ART-NET  MONITOR",
-                    egui::FontId::monospace(9.0),
-                    Color32::from_rgb(90, 80, 62),
+                    egui::FontId::monospace(11.0),
+                    Color32::from_rgb(80, 70, 54),
                 );
-            }
-
-            // ---- cells ----
-            p.rect_filled(grid, 0.0, bg);
-            for i in 0..config::DMX_SIZE {
-                let k = glow[i];
-                if k > 0.004 {
-                    p.rect_filled(cell_of(i), 0.0, cell_col(k));
-                } else if memory && s.seen[i] {
-                    p.rect_filled(cell_of(i), 0.0, seen_col);
+                // knobs
+                for (c, name, which) in knobs {
+                    let v = if which == 0 { (focus - 0.0) / 1.0 } else { (intensity - 0.2) / 1.4 };
+                    // scale: 270° arc with ticks
+                    for tk in 0..=10 {
+                        let a = (135.0_f32 + 270.0 * tk as f32 / 10.0).to_radians();
+                        let dir = egui::vec2(a.cos(), a.sin());
+                        p.line_segment(
+                            [c + dir * (knob_r + 3.0), c + dir * (knob_r + if tk % 5 == 0 { 7.0 } else { 5.0 })],
+                            egui::Stroke::new(1.0_f32, Color32::from_rgb(90, 80, 62)),
+                        );
+                    }
+                    p.circle_filled(c + egui::vec2(1.0, 2.0), knob_r, Color32::from_rgba_unmultiplied(0, 0, 0, 60));
+                    p.circle_filled(c, knob_r, Color32::from_gray(38));
+                    p.circle_filled(c, knob_r - 4.0, Color32::from_gray(58));
+                    p.circle_stroke(c, knob_r, egui::Stroke::new(1.0_f32, Color32::from_gray(20)));
+                    let a = (135.0_f32 + 270.0 * v.clamp(0.0, 1.0)).to_radians();
+                    let dir = egui::vec2(a.cos(), a.sin());
+                    p.line_segment([c + dir * 3.0, c + dir * (knob_r - 2.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(230)));
+                    p.text(
+                        egui::pos2(c.x, c.y - knob_r - 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        name,
+                        egui::FontId::monospace(8.0),
+                        Color32::from_rgb(80, 70, 54),
+                    );
                 }
             }
+
+            // ---- screen content ----
+            p.rect_filled(grid, 0.0, bg);
+            for i in (0..config::DMX_SIZE).filter(|i| memory && s.seen[*i]) {
+                p.rect_filled(cell_of(i), 0.0, seen_col);
+            }
+            // bloom: soft halos around lit cells – wider and softer when out of focus
+            if phosphor {
+                let blur = 1.5 + (1.0 - focus) * 7.0;
+                let layers = 4;
+                for i in 0..config::DMX_SIZE {
+                    let k = lvl(i);
+                    if k < 0.02 {
+                        continue;
+                    }
+                    for l in (1..=layers).rev() {
+                        let grow = blur * l as f32;
+                        let alpha = (k * intensity * 70.0 / (l as f32 + 1.0)).min(90.0) as u8;
+                        p.rect_filled(
+                            cell_of(i).expand(grow),
+                            grow + 2.0,
+                            Color32::from_rgba_unmultiplied(60, 255, 110, alpha / 2),
+                        );
+                    }
+                }
+            }
+            for i in 0..config::DMX_SIZE {
+                let k = lvl(i);
+                if k > 0.004 {
+                    let r = if phosphor { cell_of(i).shrink(1.0 - focus.min(1.0)) } else { cell_of(i) };
+                    p.rect_filled(r, if phosphor { 2.0 } else { 0.0 }, cell_col(k));
+                }
+            }
+            // graticule
             let thin = egui::Stroke::new(1.0_f32, thin_c);
             let thick = egui::Stroke::new(2.0_f32, thick_c);
             for c in 0..=cols {
@@ -1650,15 +1753,25 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 let y = grid_y0 + r as f32 * ch;
                 p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid.right(), y)], thin);
             }
-            // memory: a frame around used channels, also when they are at 0 right now
             if memory {
                 let mc = if phosphor { Color32::from_rgb(90, 200, 110) } else { Color32::from_rgb(0x6E, 0xC8, 0xE6) };
                 for i in (0..config::DMX_SIZE).filter(|i| s.seen[*i]) {
                     p.rect_stroke(cell_of(i).shrink(1.0), 1.0, egui::Stroke::new(1.0_f32, mc), egui::StrokeKind::Inside);
                 }
             }
+            // text: out of focus = ghost copies around the sharp one
+            let ghost = if phosphor { (1.0 - focus) * 2.2 } else { 0.0 };
+            let text = |pos: egui::Pos2, align: egui::Align2, txt: String, font: egui::FontId, col: Color32| {
+                if ghost > 0.25 {
+                    let gc = col.gamma_multiply(0.35);
+                    for d in [egui::vec2(ghost, 0.0), egui::vec2(-ghost, 0.0), egui::vec2(0.0, ghost), egui::vec2(0.0, -ghost)] {
+                        p.text(pos + d, align, txt.clone(), font.clone(), gc);
+                    }
+                }
+                p.text(pos, align, txt, font, if ghost > 0.25 { col.gamma_multiply(0.75) } else { col });
+            };
             for r in 0..rows {
-                p.text(
+                text(
                     egui::pos2(grid_x0 - 4.0, grid_y0 + r as f32 * ch + ch / 2.0),
                     egui::Align2::RIGHT_CENTER,
                     (r * cols + 1).to_string(),
@@ -1669,12 +1782,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             for i in 0..config::DMX_SIZE {
                 let v = if i < s.len { s.data[i] } else { 0 };
                 if v > 0 {
-                    p.text(
+                    text(
                         cell_of(i).center(),
                         egui::Align2::CENTER_CENTER,
                         v.to_string(),
                         egui::FontId::monospace(9.5),
-                        if glow[i] > 0.5 { text_hi } else { text_lo },
+                        if lvl(i) > 0.5 { text_hi } else { text_lo },
                     );
                 }
             }
@@ -1687,25 +1800,54 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                     .then(|| r as usize * cols + c as usize)
                     .filter(|i| *i < config::DMX_SIZE)
             });
-            let info = match hover {
-                Some(i) => {
+            let info = match (&knob_hover, hover) {
+                (Some(k), _) => k.clone(),
+                (None, Some(i)) => {
                     let v = if i < s.len { s.data[i] } else { 0 };
-                    p.rect_stroke(cell_of(i), 0.0, egui::Stroke::new(2.0_f32, if phosphor { text_lo } else { Color32::WHITE }), egui::StrokeKind::Inside);
+                    p.rect_stroke(
+                        cell_of(i),
+                        0.0,
+                        egui::Stroke::new(2.0_f32, if phosphor { text_lo } else { Color32::WHITE }),
+                        egui::StrokeKind::Inside,
+                    );
                     let mut txt = tf!("DMX-Kanal {}  =  {v}  ({:.0} %)", "DMX channel {}  =  {v}  ({:.0} %)", i + 1, v as f32 / 2.55);
                     if memory && s.seen[i] && v == 0 {
                         txt.push_str(t("  · war schon an", "  · was on before"));
                     }
                     txt
                 }
-                None => t("Maus über ein Feld: Kanal und Wert", "Hover a cell: channel and value").into(),
+                (None, None) => t("Maus über ein Feld: Kanal und Wert", "Hover a cell: channel and value").into(),
             };
-            p.text(
+            let lit = hover.is_some() || knob_hover.is_some();
+            text(
                 egui::pos2(grid_x0, rect.min.y + top / 2.0 - 1.0),
                 egui::Align2::LEFT_CENTER,
                 info,
                 if phosphor { egui::FontId::monospace(12.0) } else { egui::FontId::proportional(13.0) },
-                if hover.is_some() { info_c } else { label_c },
+                if lit { info_c } else { label_c },
             );
+
+            // ---- tube look: scanlines + vignette ----
+            if phosphor {
+                let sp = ui.painter_at(screen);
+                let mut y = screen.top();
+                while y < screen.bottom() {
+                    sp.line_segment(
+                        [egui::pos2(screen.left(), y), egui::pos2(screen.right(), y)],
+                        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 38)),
+                    );
+                    y += 3.0;
+                }
+                for k in 0..8 {
+                    let a = (70 - k * 9).max(0) as u8;
+                    sp.rect_stroke(
+                        screen.shrink(k as f32 * 3.0),
+                        (8.0 - k as f32).max(2.0),
+                        egui::Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, a)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
         },
     );
     let _ = shared;

@@ -2197,6 +2197,9 @@ pub struct UiPrefs {
     pub test_kinds: Vec<ChanKind>,
     /// Art-Net monitor drawn like an old oscilloscope (green phosphor, afterglow, Tek frame)
     pub phosphor: bool,
+    /// phosphor knobs: INTENSITY 0.2–1.6, FOCUS 0 (blurry) – 1 (sharp)
+    pub phosphor_intensity: f32,
+    pub phosphor_focus: f32,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2236,6 +2239,8 @@ impl Default for UiPrefs {
             address_dip: false,
             test_kinds: default_test_kinds(),
             phosphor: false,
+            phosphor_intensity: 1.0,
+            phosphor_focus: 0.7,
         }
     }
 }
@@ -2290,6 +2295,16 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
             }
             "adressansicht" | "address_view" => p.address_dip = v.as_str() == "dip",
             "monitor" | "monitor_style" => p.phosphor = v.as_str() == "phosphor",
+            "intensity" => {
+                if let Ok(x) = v.replace(',', ".").parse::<f32>() {
+                    p.phosphor_intensity = x.clamp(0.2, 1.6);
+                }
+            }
+            "focus" => {
+                if let Ok(x) = v.replace(',', ".").parse::<f32>() {
+                    p.phosphor_focus = x.clamp(0.0, 1.0);
+                }
+            }
             "test" => {
                 p.test_kinds = v.split(',').filter_map(ChanKind::parse).collect();
             }
@@ -2331,7 +2346,9 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          address_view = {}\n\
          # test button: these channel types go to full, all others to their rest value\n\
          test = {}\n\
-         monitor = {}\n",
+         monitor = {}\n\
+         intensity = {:.2}\n\
+         focus = {:.2}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2366,6 +2383,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join(", "),
         if p.phosphor { "phosphor" } else { "normal" },
+        p.phosphor_intensity,
+        p.phosphor_focus,
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

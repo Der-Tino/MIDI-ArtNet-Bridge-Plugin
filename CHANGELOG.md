@@ -27,7 +27,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   channels with *Memory* (channels that were ever on). Shown as a vintage oscilloscope by
   default – INTENSITY, FOCUS, SCALE ILLUM, POWER, SOURCE and CHANNEL knobs; plain grid in
   *Settings*. DISPLAY buttons: values as DEC, % or HEX, or TRACE – all 512 channels drawn as
-  one beam curve with afterglow and a cursor on the selected channel.
+  one beam curve with afterglow and a cursor on the selected channel. In TRACE, CH / DIV zooms
+  (512 down to 16 channels across the screen) and POSITION picks the block.
 - **Update check** (*Settings → About*), optionally including betas.
 - **REAPER:** the CLAP version switches “Prevent anticipative FX” on for its track by itself.
 

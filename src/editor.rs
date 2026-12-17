@@ -117,6 +117,11 @@ struct UiState {
     mon_rx: (u64, u64, f64, f32, f32),
     /// scope power fade 0..1 (tube warms up / goes dark)
     mon_power_lvl: f32,
+    /// TRACE: CH/DIV zoom step (0 = all 512 … 5 = 16 channels), POSITION block, drag remainders
+    mon_zoom: usize,
+    mon_block: usize,
+    mon_zoom_acc: f32,
+    mon_pos_acc: f32,
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -1801,18 +1806,18 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
 /// Black knurled knob as on the scope, white index line; `cap` = red centre cap (big knobs)
 fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: bool, seed: u32) {
     shadow_disc(p, c + egui::vec2(0.8, 2.4), r, 4.0, 90);
-    p.circle_filled(c, r, Color32::from_gray(16));
+    p.circle_filled(c, r, Color32::from_gray(58));
     // knurling: fine ridges around the rim, lit from the top left
     let ridges = (r * 3.2) as usize;
     for n in 0..ridges {
         let a = n as f32 / ridges as f32 * std::f32::consts::TAU;
         let dir = egui::vec2(a.cos(), a.sin());
         let lit = (0.5 - 0.5 * (a + 2.2).cos()).clamp(0.0, 1.0); // brighter towards the top left
-        let col = Color32::from_rgba_unmultiplied(170, 170, 165, (20.0 + 70.0 * lit) as u8);
+        let col = Color32::from_rgba_unmultiplied(214, 212, 206, (40.0 + 110.0 * lit) as u8);
         p.line_segment([c + dir * (r - 3.2), c + dir * (r - 0.4)], egui::Stroke::new(0.9_f32, col));
     }
-    // flat top face, matte
-    shaded_disc(p, c, r - 3.4, Color32::from_gray(44), Color32::from_gray(22));
+    // flat top face, matte grey
+    shaded_disc(p, c, r - 3.4, Color32::from_rgb(150, 150, 146), Color32::from_rgb(92, 92, 88));
     p.circle_stroke(c, r - 3.4, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 120)));
     let a = angle_deg.to_radians();
     let dir = egui::vec2(a.cos(), a.sin());
@@ -1825,9 +1830,56 @@ fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: boo
         p.circle_stroke(c, cr, egui::Stroke::new(0.8_f32, Color32::from_rgb(90, 12, 10)));
         p.text(c, egui::Align2::CENTER_CENTER, "CH", egui::FontId::monospace(cr * 0.75), Color32::from_rgb(245, 236, 226));
     } else {
-        p.line_segment([c + dir * (r * 0.15), c + dir * (r - 3.8)], egui::Stroke::new(1.8_f32, Color32::from_rgb(232, 228, 216)));
+        p.line_segment([c + dir * (r * 0.15), c + dir * (r - 3.8)], egui::Stroke::new(2.0_f32, Color32::from_rgb(196, 40, 32)));
     }
     let _ = seed;
+}
+
+/// CH/DIV dial: a clear plastic skirt with the values printed on it, turning under a fixed
+/// window (two printed lines, lit from behind); a grey knurled knob and a red trim in the middle
+fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32, ink: Color32) {
+    const LABELS: [&str; 6] = ["64", "32", "16", "8", "4", "2"];
+    const STEP_DEG: f32 = 34.0;
+    shadow_disc(p, c + egui::vec2(0.6, 1.6), r, 3.0, 50);
+    // backlight behind the window, shining through the clear skirt
+    let win = c + egui::vec2(0.0, -(r - 8.0));
+    if lit > 0.02 {
+        glow_disc(p, win, 13.0, Color32::from_rgba_unmultiplied(255, 214, 150, (150.0 * lit) as u8));
+    }
+    // the clear skirt: faint tint, a darker edge where the plastic is thick, a highlight on top
+    p.circle_filled(c, r, Color32::from_rgba_unmultiplied(232, 238, 230, 70));
+    p.circle_stroke(c, r - 0.6, egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(60, 66, 60, 120)));
+    p.circle_stroke(c, r - 2.2, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
+    let arc: Vec<egui::Pos2> = (0..=16)
+        .map(|k| {
+            let a = (-150.0 + 80.0 * k as f32 / 16.0_f32).to_radians();
+            c + egui::vec2(a.cos(), a.sin()) * (r - 3.5)
+        })
+        .collect();
+    p.add(egui::Shape::line(arc, egui::Stroke::new(1.6_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110))));
+    // printed values and ticks, turning with the knob
+    for (i, l) in LABELS.iter().enumerate() {
+        let a = (-90.0 + (i as f32 - step as f32) * STEP_DEG).to_radians();
+        let d = egui::vec2(a.cos(), a.sin());
+        if a.to_degrees() < -270.0 || a.to_degrees() > 90.0 {
+            continue; // out of sight under the bottom of the dial
+        }
+        p.line_segment([c + d * (r - 3.0), c + d * (r - 0.8)], egui::Stroke::new(1.0_f32, ink));
+        p.text(c + d * (r - 9.5), egui::Align2::CENTER_CENTER, *l, egui::FontId::monospace(8.5), ink);
+    }
+    // the window: two printed lines either side of the value at the top
+    for s in [-1.0_f32, 1.0] {
+        let a = (-90.0 + s * 12.0_f32).to_radians();
+        let d = egui::vec2(a.cos(), a.sin());
+        p.line_segment([c + d * (r - 15.0), c + d * (r + 5.0)], egui::Stroke::new(1.4_f32, ink));
+    }
+    // grey knurled knob (turns with the skirt) and the red trim in its middle
+    scope_knob(p, c, r * 0.58, -90.0, false, 0x5EED_0600);
+    let tr = r * 0.2;
+    p.circle_filled(c + egui::vec2(0.4, 1.0), tr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+    shaded_disc(p, c, tr, Color32::from_rgb(214, 62, 52), Color32::from_rgb(128, 20, 16));
+    p.circle_stroke(c, tr, egui::Stroke::new(0.8_f32, Color32::from_rgb(90, 12, 10)));
+    p.line_segment([c - egui::vec2(0.0, tr * 0.8), c + egui::vec2(0.0, tr * 0.2)], egui::Stroke::new(1.4_f32, Color32::from_rgb(245, 236, 226)));
 }
 
 /// Pistachio anodised plate (shiny, brushed) that carries bakelite buttons
@@ -1882,7 +1934,7 @@ fn monitor_scope(
     let alu = 10.0; // the aluminium frame around the front panel
     let side = alu + 22.0 + 26.0; // frame + panel margin + bezel
     let top_m = alu + 56.0 + 26.0;
-    let foot = 118.0;
+    let foot = 132.0;
     let avail = ui.available_width();
     let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
     let ch = 16.0;
@@ -1960,10 +2012,11 @@ fn monitor_scope(
     st.prefs.phosphor_focus = focus;
     st.prefs.phosphor_illum = illum;
 
-    // pistachio button strip with MEMORY (latching) and CLEAR
-    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 310.0, cy + 2.0), egui::vec2(176.0, 62.0));
-    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(40.0, 0.0), egui::vec2(62.0, 26.0));
-    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(40.0, 0.0), egui::vec2(62.0, 26.0));
+    // pistachio button strip with MEMORY (latching) and CLEAR – in the top bar, left of DISPLAY
+    let plate_y0 = outer.top() + alu + (top_m - 26.0 - alu) / 2.0;
+    let strip = egui::Rect::from_center_size(egui::pos2(bezel.right() - 251.0 - 72.0 - 72.0, plate_y0), egui::vec2(144.0, 36.0));
+    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(34.0, 0.0), egui::vec2(60.0, 22.0));
+    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(34.0, 0.0), egui::vec2(60.0, 22.0));
     let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
     if mem_resp.clicked() {
         st.mon_memory_off = !st.mon_memory_off;
@@ -2011,6 +2064,7 @@ fn monitor_scope(
         id.with("chknob"),
         egui::Sense::click_and_drag(),
     );
+    let ch_before = st.mon_ch;
     if kr.dragged() {
         st.mon_knob_acc += kr.drag_delta().x - kr.drag_delta().y;
     }
@@ -2025,12 +2079,17 @@ fn monitor_scope(
         st.mon_knob_acc += DETENT;
         st.mon_ch = st.mon_ch.saturating_sub(1);
     }
+    if st.mon_ch != ch_before {
+        // turning CHANNEL past the edge of the block takes POSITION along
+        st.mon_block = st.mon_ch / (n >> st.mon_zoom);
+    }
     // mouse over the screen still works; a click sets the knob there
     let gr = ui.interact(grid, id.with("grid"), egui::Sense::click());
     let hovered = gr.hover_pos().and_then(|pos| {
         if st.prefs.scope_display >= 3 {
-            let i = ((pos.x - gx) / (cw * cols as f32) * n as f32).floor();
-            return (i >= 0.0).then(|| (i as usize).min(n - 1));
+            let vis = n >> st.mon_zoom;
+            let i = ((pos.x - gx) / (cw * cols as f32) * vis as f32).floor();
+            return (i >= 0.0).then(|| (st.mon_block * vis + i as usize).min(n - 1));
         }
         let c = ((pos.x - gx) / cw).floor();
         let r = ((pos.y - gy) / ch).floor();
@@ -2058,7 +2117,6 @@ fn monitor_scope(
     let pwr = st.mon_power_lvl.clamp(0.0, 1.0);
     // DISPLAY: four interlocking bakelite buttons on their own pistachio plate, top right –
     // values as DEC / % / HEX, or TRACE: all 512 channels drawn as one beam curve
-    let plate_y0 = outer.top() + alu + (top_m - 26.0 - alu) / 2.0;
     let (fbw, fgap) = (54.0, 5.0);
     let fplate = egui::Rect::from_min_size(
         egui::pos2(bezel.right() - (4.0 * fbw + 3.0 * fgap + 20.0), plate_y0 - 18.0),
@@ -2076,6 +2134,52 @@ fn monitor_scope(
             st.prefs_dirty = true;
         }
     }
+    // CH/DIV (big knob with a clear dial skirt, like the 475's TIME/DIV) zooms the TRACE;
+    // POSITION picks which block of channels is on screen. Only TRACE uses them.
+    const ZOOMS: usize = 6; // 512, 256, 128, 64, 32, 16 channels across the screen
+    let td_c = egui::pos2(bezel.left() + 262.0, bezel.bottom() + 66.0);
+    let td_r = 38.0;
+    let pos_c = egui::pos2(bezel.left() + 360.0, cy + 10.0);
+    let tdr = ui.interact(egui::Rect::from_center_size(td_c, egui::vec2(2.0 * td_r, 2.0 * td_r)), id.with("timediv"), egui::Sense::click_and_drag());
+    if tdr.dragged() {
+        st.mon_zoom_acc += tdr.drag_delta().x - tdr.drag_delta().y;
+    }
+    st.mon_zoom_acc += wheel(ui, &tdr) as f32 * 26.0;
+    st.wheel_lock |= tdr.hovered();
+    let old_zoom = st.mon_zoom;
+    while st.mon_zoom_acc >= 26.0 {
+        st.mon_zoom_acc -= 26.0;
+        st.mon_zoom = (st.mon_zoom + 1).min(ZOOMS - 1);
+    }
+    while st.mon_zoom_acc <= -26.0 {
+        st.mon_zoom_acc += 26.0;
+        st.mon_zoom = st.mon_zoom.saturating_sub(1);
+    }
+    if tdr.double_clicked() {
+        st.mon_zoom = 0;
+    }
+    let vis = n >> st.mon_zoom; // channels on screen
+    let blocks = n / vis;
+    if st.mon_zoom != old_zoom {
+        // zooming keeps the selected channel on screen
+        st.mon_block = st.mon_ch / vis;
+    }
+    let pr_ = ui.interact(egui::Rect::from_center_size(pos_c, egui::vec2(40.0, 40.0)), id.with("position"), egui::Sense::click_and_drag());
+    if pr_.dragged() {
+        st.mon_pos_acc += pr_.drag_delta().x - pr_.drag_delta().y;
+    }
+    st.mon_pos_acc += wheel(ui, &pr_) as f32 * 16.0;
+    st.wheel_lock |= pr_.hovered();
+    while st.mon_pos_acc >= 16.0 {
+        st.mon_pos_acc -= 16.0;
+        st.mon_block += 1;
+    }
+    while st.mon_pos_acc <= -16.0 {
+        st.mon_pos_acc += 16.0;
+        st.mon_block = st.mon_block.saturating_sub(1);
+    }
+    st.mon_block = st.mon_block.min(blocks - 1);
+    let first = st.mon_block * vis; // first channel on screen (0-based)
     let mode = st.prefs.scope_display.min(3) as usize;
     let trace = mode == 3;
     let fmt = move |v: u8| match mode {
@@ -2492,76 +2596,76 @@ fn monitor_scope(
         put(egui::Vec2::ZERO, col);
     };
     if trace {
-        // ---- TRACE: one sweep across the screen, channel 1 left, 512 right, 0 at the bottom ----
-        // the grid is 256 px tall: one pixel per DMX step
-        let w = grid.width() / n as f32;
+        // ---- TRACE: one sweep across the screen, 0 at the bottom ----
+        // CH/DIV sets how many channels fit (512 … 16), POSITION which block is shown.
+        // The grid is 256 px tall: one pixel per DMX step.
+        let w = grid.width() / vis as f32;
+        let x_of = |i: usize| gx + (i - first) as f32 * w;
         let y_of = |v: f32| grid.bottom() - v / 255.0 * grid.height();
         let tb = 1.15 * eff;
+        let range = first..first + vis;
         // scale: values on every 4th line
         for r in (0..=rows).step_by(4) {
             let v = 255 * (rows - r) / rows;
             text(egui::pos2(gx - 4.0, gy + r as f32 * ch), egui::Align2::RIGHT_CENTER, v.to_string(), 10.0, eff);
         }
         if tb > 0.02 {
+            let gcol = beam(tb.min(2.0));
+            let halo = |a: egui::Pos2, b: egui::Pos2, k: f32| {
+                for (wd, al) in [(7.0 + 5.0 * blur, 9.0), (4.0 + 3.0 * blur, 20.0), (2.4 + 1.5 * blur, 36.0)] {
+                    let al = (al * tb.min(1.6) * k) as u8;
+                    sp.line_segment([a, b], egui::Stroke::new(wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), al)));
+                }
+            };
             // afterglow: where a level has dropped, the old line still glows and sinks away
-            for i in 0..n {
+            for i in range.clone() {
                 let g = glow[i] * 255.0;
                 let v = val(i) as f32;
                 if g > v + 2.0 {
                     let k = ((g - v) / 60.0).clamp(0.15, 1.0) * 0.45;
                     let y = y_of(g);
-                    sp.line_segment(
-                        [egui::pos2(gx + i as f32 * w, y), egui::pos2(gx + (i + 1) as f32 * w, y)],
-                        egui::Stroke::new(1.2_f32, beam_t(tb * k)),
-                    );
+                    sp.line_segment([egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y)], egui::Stroke::new(1.2_f32, beam_t(tb * k)));
                 }
             }
-            // the beam path: a step per channel
-            let mut path: Vec<egui::Pos2> = Vec::with_capacity(2 * n);
-            for i in 0..n {
+            // flat runs: neighbouring channels at the same level (and the same memory state) are
+            // one line – bright, with the full halo. With MEMORY, channels that were never on stay
+            // a little darker on the base line.
+            let dim = |i: usize| memory && val(i) == 0 && !s.seen[i];
+            let mut i = first;
+            while i < range.end {
+                let mut j = i + 1;
+                while j < range.end && val(j) == val(i) && dim(j) == dim(i) {
+                    j += 1;
+                }
                 let y = y_of(val(i) as f32);
-                path.push(egui::pos2(gx + i as f32 * w, y));
-                path.push(egui::pos2(gx + (i + 1) as f32 * w, y));
-            }
-            // halo: wide faint passes, wider out of focus
-            let gcol = beam(tb.min(2.0));
-            for (wd, al) in [(7.0 + 5.0 * blur, 10.0), (4.0 + 3.0 * blur, 22.0), (2.4 + 1.5 * blur, 40.0)] {
-                let a = (al * tb.min(1.6)) as u8;
-                sp.add(egui::Shape::line(path.clone(), egui::Stroke::new(wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), a))));
-            }
-            // core: flat runs are bright, jumps are dim (the beam races across them);
-            // with MEMORY, channels that were never on stay a little darker on the base line
-            for i in 0..n {
-                let v = val(i);
-                let y = y_of(v as f32);
-                let x0 = gx + i as f32 * w;
-                let flat = if memory && v == 0 && !s.seen[i] { 0.55 } else { 1.0 };
-                sp.line_segment([egui::pos2(x0, y), egui::pos2(x0 + w, y)], egui::Stroke::new(1.3_f32, beam_t(tb * flat)));
-                if i + 1 < n {
-                    let y2 = y_of(val(i + 1) as f32);
-                    let len = (y2 - y).abs();
-                    if len > 0.5 {
-                        let k = (5.0 / len).clamp(0.2, 1.0);
-                        sp.line_segment([egui::pos2(x0 + w, y), egui::pos2(x0 + w, y2)], egui::Stroke::new(1.0_f32, beam_t(tb * k)));
-                    }
+                let (a, b) = (egui::pos2(x_of(i), y), egui::pos2(x_of(j - 1) + w, y));
+                let flat = if dim(i) { 0.55 } else { 1.0 };
+                halo(a, b, flat);
+                sp.line_segment([a, b], egui::Stroke::new(1.3_f32, beam_t(tb * flat)));
+                // the jump to the next level: the beam races across it, so it stays faint
+                if j < range.end && val(j) != val(i) {
+                    let y2 = y_of(val(j) as f32);
+                    let k = (5.0 / (y2 - y).abs()).clamp(0.12, 1.0);
+                    halo(b, egui::pos2(b.x, y2), k * 0.6);
+                    sp.line_segment([b, egui::pos2(b.x, y2)], egui::Stroke::new(1.0_f32, beam_t(tb * k)));
                 }
-            }
-            if tb > 0.9 {
-                bloom(grid.shrink2(egui::vec2(0.0, grid.height() * 0.45)), (tb - 0.9) * 0.3);
+                i = j;
             }
             // cursor on the selected channel: a dotted vertical line and a bright spot on the trace
-            let cx = gx + (shown as f32 + 0.5) * w;
-            let cc = beam_t(tb * 0.45);
-            let mut y = grid.top();
-            while y < grid.bottom() {
-                sp.line_segment([egui::pos2(cx, y), egui::pos2(cx, (y + 2.0).min(grid.bottom()))], egui::Stroke::new(1.0_f32, cc));
-                y += 5.0;
+            if range.contains(&shown) {
+                let cx = x_of(shown) + w / 2.0;
+                let cc = beam_t(tb * 0.45);
+                let mut y = grid.top();
+                while y < grid.bottom() {
+                    sp.line_segment([egui::pos2(cx, y), egui::pos2(cx, (y + 2.0).min(grid.bottom()))], egui::Stroke::new(1.0_f32, cc));
+                    y += 5.0;
+                }
+                let dot = egui::pos2(cx, y_of(val(shown) as f32));
+                for (r, a) in [(6.0, 0.12), (3.5, 0.3)] {
+                    sp.circle_filled(dot, r, beam_t(tb).gamma_multiply(a));
+                }
+                sp.circle_filled(dot, 2.0, beam_t(tb * 1.6));
             }
-            let dot = egui::pos2(cx, y_of(val(shown) as f32));
-            for (r, a) in [(6.0, 0.12), (3.5, 0.3)] {
-                sp.circle_filled(dot, r, beam_t(tb).gamma_multiply(a));
-            }
-            sp.circle_filled(dot, 2.0, beam_t(tb * 1.6));
         }
     } else {
         // scale numbers and the digits in the cells: same brightness, always above the cells
@@ -2612,6 +2716,21 @@ fn monitor_scope(
         };
         scope_knob(&p, c, small_r, 135.0 + 270.0 * v.clamp(0.0, 1.0), false, 0x5EED_0100 + which as u32);
         p.text(egui::pos2(c.x, c.y + small_r + 13.0), egui::Align2::CENTER_CENTER, name, egui::FontId::monospace(8.5), ink);
+    }
+    // CH/DIV: clear dial skirt around a grey knob with a red trim in the middle (after the 475's
+    // TIME/DIV); the value sits backlit in a window between two printed lines at the top
+    timediv_dial(&p, td_c, td_r, st.mon_zoom, pwr, ink);
+    p.text(egui::pos2(td_c.x, td_c.y + td_r + 9.0), egui::Align2::CENTER_CENTER, "CH / DIV", egui::FontId::monospace(8.5), ink);
+    // POSITION: which block of channels the trace shows, read out in a window above
+    scope_knob(&p, pos_c, 15.0, -90.0 + (first / vis) as f32 * 22.0, false, 0x5EED_0500);
+    p.text(egui::pos2(pos_c.x, pos_c.y + 15.0 + 13.0), egui::Align2::CENTER_CENTER, "POSITION", egui::FontId::monospace(8.5), ink);
+    {
+        let r = egui::Rect::from_center_size(egui::pos2(pos_c.x, bezel.bottom() + 22.0), egui::vec2(80.0, 20.0));
+        p.rect_filled(r.expand(1.5), 3.0, Color32::from_rgb(120, 116, 106));
+        grad_rounded(&p, r, 2.0, Color32::from_rgb(4, 4, 4), Color32::from_rgb(24, 23, 21));
+        let txt = format!("{:03}-{:03}", first + 1, first + vis);
+        let col = if trace { Color32::from_rgb(236, 230, 214) } else { Color32::from_rgb(90, 88, 82) };
+        p.text(r.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::monospace(13.0), col);
     }
     // pistachio anodised strip (shiny, brushed) with bakelite buttons
     pistachio_plate(&p, strip);

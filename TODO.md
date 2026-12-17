@@ -68,6 +68,12 @@
 - [x] SCALE ILLUM lit like a bulb: brighter in the middle, softer towards the edges
 - [x] DISPLAY buttons: DEC / % / HEX / TRACE
 
+## Scope – beta.23
+- [x] TRACE: halo per flat run, jumps stay faint (no more bright bars)
+- [x] CH / DIV dial (clear skirt, grey knob, red trim) zooms the trace; POSITION knob + window picks the block
+- [x] MEMORY / CLEAR moved to the top bar; knobs grey with red pointer
+- [ ] Red trim in the CH / DIV knob has no job yet
+
 ## Ideas / to discuss
 
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes

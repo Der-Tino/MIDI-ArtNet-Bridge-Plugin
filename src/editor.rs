@@ -1600,13 +1600,23 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             let p = ui.painter_at(outer);
 
             // ---- colours per style ----
-            let gi = 0.25 + 1.1 * illum; // SCALE ILLUM
+            // SCALE ILLUM = a small incandescent bulb lighting the etched graticule:
+            // off → dark lines, on → warm white
+            let mix = |a: [f32; 3], b: [f32; 3], k: f32| {
+                let k = k.clamp(0.0, 1.0);
+                Color32::from_rgb(
+                    (a[0] + (b[0] - a[0]) * k) as u8,
+                    (a[1] + (b[1] - a[1]) * k) as u8,
+                    (a[2] + (b[2] - a[2]) * k) as u8,
+                )
+            };
+            let warm = [255.0, 206.0, 140.0];
             let (bg, thin_c, thick_c, label_c, text_hi, text_lo, info_c) = if phosphor {
                 (
                     Color32::from_rgb(6, 20, 10),
-                    Color32::from_rgb((22.0 * gi) as u8, (62.0 * gi) as u8, (32.0 * gi) as u8),
-                    Color32::from_rgb((40.0 * gi) as u8, (108.0 * gi) as u8, (56.0 * gi) as u8),
-                    Color32::from_rgb(60, 150, 80),
+                    mix([2.0, 8.0, 4.0], warm, illum * 0.45),
+                    mix([2.0, 8.0, 4.0], warm, illum * 0.75),
+                    mix([55.0, 130.0, 72.0], warm, illum * 0.8),
                     Color32::from_rgb(4, 30, 10),
                     Color32::from_rgb(150, 255, 170),
                     Color32::from_rgb(130, 255, 150),
@@ -1708,8 +1718,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                     Color32::from_rgb(90, 86, 76),
                 );
                 let lamp = egui::pos2(outer.right() - 150.0, knob_y + 1.0);
-                p.circle_filled(lamp, 7.0, Color32::from_rgba_unmultiplied(255, 140, 40, 45));
-                p.circle_filled(lamp, 4.0, Color32::from_rgb(255, 150, 50));
+                // incandescent pilot lamp: warm white core, soft warm halo
+                for (r, a) in [(9.0, 18u8), (7.0, 30), (5.5, 50)] {
+                    p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, a));
+                }
+                p.circle_filled(lamp, 4.0, Color32::from_rgb(255, 214, 150));
+                p.circle_filled(lamp, 2.0, Color32::from_rgb(255, 244, 220));
                 p.circle_stroke(lamp, 4.5, egui::Stroke::new(1.0_f32, Color32::from_gray(90)));
             }
 

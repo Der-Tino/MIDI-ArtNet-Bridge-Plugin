@@ -278,14 +278,26 @@ pub fn universe_label(u: u16) -> String {
     )
 }
 
-pub fn listening_text(m: &Monitor) -> String {
+/// Status line: packets per second on port 6454. Anything that is not ArtDmx (ArtPoll,
+/// ArtPollReply, ArtSync …) is counted apart so it is clear why the numbers can differ.
+pub fn listening_text(m: &Monitor, rate: f32, dmx_rate: f32) -> String {
     match m.error.lock().ok().and_then(|g| g.clone()) {
         Some(e) => e,
-        None => tf!(
-            "lauscht auf UDP-Port 6454 · {} Pakete empfangen, davon {} DMX",
-            "listening on UDP port 6454 · {} packets received, {} of them DMX",
-            m.rx_packets.load(Relaxed),
-            m.rx_dmx.load(Relaxed)
-        ),
+        None => {
+            let other = (rate - dmx_rate).max(0.0);
+            let mut t = tf!(
+                "lauscht auf UDP-Port 6454 · {:.0} DMX-Pakete/s",
+                "listening on UDP port 6454 · {:.0} DMX packets/s",
+                dmx_rate
+            );
+            if other >= 0.5 {
+                t.push_str(&tf!(
+                    " (+{:.0}/s andere, z. B. ArtPoll)",
+                    " (+{:.0}/s other, e.g. ArtPoll)",
+                    other
+                ));
+            }
+            t
+        }
     }
 }

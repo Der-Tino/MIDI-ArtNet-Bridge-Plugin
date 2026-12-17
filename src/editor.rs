@@ -111,6 +111,10 @@ struct UiState {
     mon_ch: usize,
     mon_knob_acc: f32,
     mon_src_acc: f32,
+    /// a scope knob is under the mouse: the page must not scroll with the wheel
+    wheel_lock: bool,
+    /// monitor receive rate (packets per second, all / ArtDmx)
+    mon_rx: (u64, u64, f64, f32, f32),
     /// scope power fade 0..1 (tube warms up / goes dark)
     mon_power_lvl: f32,
     /// phosphor afterglow per (sender, universe)
@@ -256,9 +260,12 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     library_tab(ui, show, &shared, st);
                     return;
                 }
+                // while the mouse is over a scope knob the wheel turns the knob, not the page
+                let wheel_lock = std::mem::take(&mut st.wheel_lock);
                 egui::ScrollArea::vertical()
                     .id_salt("main-scroll")
                     .auto_shrink([false, false])
+                    .enable_scrolling(!wheel_lock)
                     .show(ui, |ui| match st.tab {
                         Tab::Live => live_tab(ui, show, &shared, master, params.output_enabled.value(), st),
                         Tab::Monitor => monitor_tab(ui, show, &shared, master, st),
@@ -787,6 +794,8 @@ fn header_rows(
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
         ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
+        ui.label("·");
+        ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
         if errors > 0 {
             ui.label("·");
             ui.colored_label(RED, tf!("{errors} Sendefehler", "{errors} send errors"));
@@ -841,7 +850,6 @@ fn header_rows(
             );
         }
     }
-    ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
 }
 
 fn usb_color(l: crate::usb::UsbLevel) -> Color32 {
@@ -1435,7 +1443,18 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st:
     section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
         ui.horizontal_wrapped(|ui| {
             let col = if err.is_some() { RED } else { GREEN };
-            ui.colored_label(col, crate::monitor::listening_text(&m));
+            let now = ui.input(|i| i.time);
+            let (pk, dm) = (m.rx_packets.load(Relaxed), m.rx_dmx.load(Relaxed));
+            let (lp, ld, lt, _, _) = st.mon_rx;
+            if now - lt >= 1.0 {
+                let dt = (now - lt).max(0.001) as f32;
+                st.mon_rx = (pk, dm, now, pk.saturating_sub(lp) as f32 / dt, dm.saturating_sub(ld) as f32 / dt);
+                if lt == 0.0 {
+                    st.mon_rx.3 = 0.0;
+                    st.mon_rx.4 = 0.0;
+                }
+            }
+            ui.colored_label(col, crate::monitor::listening_text(&m, st.mon_rx.3, st.mon_rx.4));
             ui.label("·");
             ui.label(tf!("{} Sender", "{} senders", sources.iter().filter(|s| s.active()).count()));
             if ui.small_button(t("Liste leeren", "Clear list")).clicked() {
@@ -1757,9 +1776,7 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
 
 /// Black knurled knob as on the scope, white index line; `cap` = red centre cap (big knobs)
 fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: bool, seed: u32) {
-    for (g, a) in [(3.0, 20u8), (1.6, 45), (0.6, 70)] {
-        p.circle_filled(c + egui::vec2(0.8, 2.2), r + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
-    }
+    shadow_disc(p, c + egui::vec2(0.8, 2.4), r, 4.0, 90);
     p.circle_filled(c, r, Color32::from_gray(16));
     // knurling: fine ridges around the rim, lit from the top left
     let ridges = (r * 3.2) as usize;
@@ -1882,6 +1899,7 @@ fn monitor_scope(
         let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * small_r + 14.0, 2.0 * small_r + 14.0));
         let kr = ui.interact(r, id.with(("knob", which)), egui::Sense::click_and_drag());
         let notch = wheel(ui, &kr);
+        st.wheel_lock |= kr.hovered();
         let (v, lo, hi, def) = match which {
             0 => (&mut focus, 0.0, 1.0, 0.5),
             1 => (&mut intensity, 0.0, 3.0, 1.0),
@@ -1936,6 +1954,7 @@ fn monitor_scope(
         st.mon_src_acc += sr.drag_delta().x - sr.drag_delta().y;
     }
     st.mon_src_acc += wheel(ui, &sr) as f32 * 22.0;
+    st.wheel_lock |= sr.hovered();
     let mut new_idx = src_idx as i32;
     while st.mon_src_acc >= 22.0 {
         st.mon_src_acc -= 22.0;
@@ -1961,6 +1980,7 @@ fn monitor_scope(
     }
     const DETENT: f32 = 9.0;
     st.mon_knob_acc += wheel(ui, &kr) as f32 * DETENT;
+    st.wheel_lock |= kr.hovered();
     while st.mon_knob_acc >= DETENT {
         st.mon_knob_acc -= DETENT;
         st.mon_ch = (st.mon_ch + 1).min(n - 1);
@@ -2055,23 +2075,28 @@ fn monitor_scope(
         // the tube behind the disc: bulb top left, neck running to the bottom right
         let dir = egui::vec2(1.0, 0.72).normalized();
         let nrm = egui::vec2(-dir.y, dir.x);
-        let bulb = ec - dir * (er * 0.95);
-        let tail = ec + dir * (er * 1.25);
-        p.add(egui::Shape::convex_polygon(
-            vec![bulb + nrm * 6.5, bulb - nrm * 6.5, tail - nrm * 2.2, tail + nrm * 2.2],
-            ink,
-            egui::Stroke::NONE,
-        ));
-        p.circle_filled(bulb, 6.5, ink);
+        let bulb = ec - dir * (er * 1.05);
+        let tail = ec + dir * (er * 1.2);
+        // one continuous outline: round bulb face, cone, then a slim neck
+        let mut tube: Vec<egui::Pos2> = Vec::new();
+        for k in 0..=16 {
+            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 16.0;
+            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * 4.8);
+        }
+        tube.push(bulb + dir * 5.0 - nrm * 2.2);
+        tube.push(tail - nrm * 1.5);
+        tube.push(tail + nrm * 1.5);
+        tube.push(bulb + dir * 5.0 + nrm * 2.2);
+        p.add(egui::Shape::convex_polygon(tube, ink, egui::Stroke::NONE));
         // tube base with pins
-        let base = tail + dir * 2.5;
+        let base = tail + dir * 1.0;
         p.add(egui::Shape::convex_polygon(
-            vec![base + nrm * 3.2, base - nrm * 3.2, base - nrm * 3.2 + dir * 4.0, base + nrm * 3.2 + dir * 4.0],
+            vec![base + nrm * 2.6, base - nrm * 2.6, base - nrm * 2.6 + dir * 3.5, base + nrm * 2.6 + dir * 3.5],
             ink,
             egui::Stroke::NONE,
         ));
         for k in [-2.0_f32, 0.0, 2.0] {
-            let pin = base + dir * 4.0 + nrm * k;
+            let pin = base + dir * 3.5 + nrm * k * 0.8;
             p.line_segment([pin, pin + dir * 2.2], egui::Stroke::new(0.9_f32, ink));
         }
         // the disc with its sine trace
@@ -2351,7 +2376,7 @@ fn monitor_scope(
     let sec_x = (ks.x + kc.x) / 2.0 + 4.0;
     p.line_segment([egui::pos2(sec_x, bezel.bottom() + 16.0), egui::pos2(sec_x, cy + 44.0)], egui::Stroke::new(1.6_f32, ink));
     let link = egui::pos2(ks.x - 44.0, ks.y - 4.0);
-    soft_disc(&p, link + egui::vec2(0.3, 0.8), 5.6, Color32::from_rgba_unmultiplied(0, 0, 0, 60), 1.2);
+    shadow_disc(&p, link + egui::vec2(0.3, 0.9), 4.8, 2.5, 70);
     soft_disc(&p, link, 4.8, Color32::from_rgb(166, 162, 152), 0.7);
     let on = if linked { pwr } else { 0.0 };
     let mixc = |a: [f32; 3], b: [f32; 3]| {
@@ -2378,7 +2403,7 @@ fn monitor_scope(
     win(egui::Rect::from_min_size(egui::pos2(x0 + 82.0, cy - 14.0), egui::vec2(68.0, 24.0)), format!("{:03}", val(shown)), "VALUE");
 
     // pilot lamp: incandescent, glows with the power level (smooth falloff, no rings)
-    soft_disc(&p, lamp + egui::vec2(0.4, 1.0), 7.6, Color32::from_rgba_unmultiplied(0, 0, 0, 70), 1.5);
+    shadow_disc(&p, lamp + egui::vec2(0.4, 1.0), 6.5, 3.0, 75);
     soft_disc(&p, lamp, 6.5, Color32::from_rgb(168, 164, 154), 0.8); // chrome bezel ring
     let lit = |a: [f32; 3], b: [f32; 3]| {
         Color32::from_rgb(
@@ -2394,9 +2419,7 @@ fn monitor_scope(
     // pull switch: olive mushroom cap; pulled out = bigger, stem and longer shadow visible
     let out = if power_on { 1.0 } else { 0.0 };
     let cap_r = 10.0 + 1.5 * out;
-    for (g, a) in [(3.0 + 2.0 * out, 16u8), (1.5 + out, 34), (0.6, 60)] {
-        p.circle_filled(pw_c + egui::vec2(1.0 + 2.0 * out, 2.0 + 3.0 * out), cap_r + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
-    }
+    shadow_disc(&p, pw_c + egui::vec2(1.0 + 2.0 * out, 2.0 + 3.0 * out), cap_r, 3.0 + 3.0 * out, 80);
     p.circle_filled(pw_c, 6.5, Color32::from_gray(150)); // collar
     if power_on {
         p.rect_filled(
@@ -2559,23 +2582,63 @@ fn radial_disc(p: &egui::Painter, c: egui::Pos2, r: f32, centre: Color32, rim: C
 
 /// Light glow: colour in the middle fading smoothly to nothing at `r`
 fn glow_disc(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32) {
+    // several rings with a quadratic falloff – no visible steps
     let n = 64u32;
+    let rings = 8u32;
     let mut m = egui::Mesh::default();
     m.colored_vertex(c, col);
-    // two rings for a softer (roughly quadratic) falloff
-    for i in 0..n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r * 0.45), col.gamma_multiply(0.45));
-    }
-    for i in 0..n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, Color32::TRANSPARENT);
+    for k in 1..=rings {
+        let t = k as f32 / rings as f32;
+        let f = (1.0 - t) * (1.0 - t);
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r * t), col.gamma_multiply(f));
+        }
     }
     for i in 0..n {
         let j = (i + 1) % n;
         m.add_triangle(0, 1 + i, 1 + j);
-        m.add_triangle(1 + i, 1 + j, 1 + n + i);
-        m.add_triangle(1 + j, 1 + n + j, 1 + n + i);
+    }
+    for k in 0..rings - 1 {
+        let (a0, b0) = (1 + k * n, 1 + (k + 1) * n);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            m.add_triangle(a0 + i, a0 + j, b0 + i);
+            m.add_triangle(a0 + j, b0 + j, b0 + i);
+        }
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Soft drop shadow: dark under the object, fading out smoothly over `spread`
+fn shadow_disc(p: &egui::Painter, c: egui::Pos2, r: f32, spread: f32, alpha: u8) {
+    let n = 64u32;
+    let rings = 6u32;
+    let mut m = egui::Mesh::default();
+    let base = Color32::from_rgba_unmultiplied(0, 0, 0, alpha);
+    m.colored_vertex(c, base);
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r - 1.0).max(0.0), base);
+    }
+    for k in 1..=rings {
+        let t = k as f32 / rings as f32;
+        let f = (1.0 - t) * (1.0 - t);
+        for i in 0..n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r - 1.0 + (spread + 1.0) * t), base.gamma_multiply(f));
+        }
+    }
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    for k in 0..rings {
+        let (a0, b0) = (1 + k * n, 1 + (k + 1) * n);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            m.add_triangle(a0 + i, a0 + j, b0 + i);
+            m.add_triangle(a0 + j, b0 + j, b0 + i);
+        }
     }
     p.add(egui::Shape::mesh(m));
 }

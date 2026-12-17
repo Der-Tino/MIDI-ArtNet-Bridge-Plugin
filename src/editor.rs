@@ -1228,7 +1228,7 @@ fn test_button(ui: &mut egui::Ui, st: &mut UiState, held: &mut Option<TestTarget
     } else if r.is_pointer_button_down_on() {
         *held = Some(target);
         // light the pressed button
-        ui.painter().rect_stroke(r.rect, 4.0, egui::Stroke::new(2.0, YELLOW), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(r.rect, 4.0, egui::Stroke::new(2.0_f32, YELLOW), egui::StrokeKind::Outside);
     }
 }
 
@@ -1323,6 +1323,78 @@ fn run_test(show: &Show, shared: &Shared, st: &mut UiState, held: Option<TestTar
     shared.set_test(&slots);
 }
 
+fn tile_info_label(ti: TileInfo) -> &'static str {
+    match ti {
+        TileInfo::Nothing => t("nichts", "nothing"),
+        TileInfo::Address => t("DMX-Adresse", "DMX address"),
+        TileInfo::Dimmer => "Dimmer %",
+        TileInfo::Midi => t("MIDI-Noten", "MIDI notes"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_tile(
+    ui: &mut egui::Ui,
+    show: &Show,
+    f: &PatchedFixture,
+    vals: &[u8],
+    time: f64,
+    bpm: bool,
+    fmt: NoteFmt,
+    tile: TileInfo,
+) {
+    let p = preview::compute(f, vals, time);
+    ui.vertical(|ui| {
+        ui.set_max_width(80.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(72.0, 44.0), egui::Sense::hover());
+        let fill = if p.lit {
+            Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2])
+        } else {
+            Color32::from_rgb(18, 18, 18)
+        };
+        ui.painter().rect_filled(rect, 4.0, fill);
+        if let preview::Shutter::Blink { hz, .. } = p.shutter {
+            // high contrast: black on bright, white on dark – also while flashing white
+            ui.painter().text(
+                rect.right_bottom() - egui::vec2(3.0, 2.0),
+                egui::Align2::RIGHT_BOTTOM,
+                freq_text(hz, bpm),
+                egui::FontId::proportional(11.0),
+                text_on(fill),
+            );
+        }
+        resp.on_hover_text(format!(
+            "{}\n{} · {}\nU{} · DMX {}\n{}",
+            f.name,
+            f.type_name,
+            f.mode_name,
+            f.universe,
+            f.address,
+            midi_range_text(show, f, fmt)
+        ));
+        ui.label(RichText::new(f.name.as_str()).small());
+        let extra = match tile {
+            TileInfo::Nothing => None,
+            TileInfo::Address => Some(format!("U{} · {}", f.universe, f.address)),
+            TileInfo::Dimmer => f
+                .channels
+                .iter()
+                .position(|c| c.kind == ChanKind::Dimmer)
+                .map(|c| format!("{:.0} %", vals[c] as f32 / 2.55)),
+            TileInfo::Midi => show.midi_for(f.universe, f.slot(0)).map(|(mc, n1)| {
+                let n2 = show
+                    .midi_for(f.universe, f.slot(f.channels.len() - 1))
+                    .map_or(n1, |(_, n)| n);
+                format!("M{} · {}", mc + 1, note_range(fmt, n1, n2))
+            }),
+        };
+        if let Some(x) = extra {
+            ui.label(RichText::new(x).small().weak());
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 /// Art-Net monitor: who sends what on the network
 fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
     let m = crate::monitor::touch();

@@ -1654,7 +1654,7 @@ impl Grain {
 }
 
 /// Wear on a surface: fine scratches and specks of dirt, denser towards the bottom
-fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, specks: usize, light: bool) {
+fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, specks: usize, light: bool, strength: f32) {
     // splitmix-style scramble: nearby seeds must not give similar (copied-looking) patterns
     let mut h = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
     h ^= h >> 15;
@@ -1669,7 +1669,7 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
         let ang = (g.next() * 50.0 - 25.0 + if g.next() > 0.7 { 90.0 } else { 0.0 }).to_radians();
         let len = 4.0 + g.next() * g.next() * 46.0;
         let dir = egui::vec2(ang.cos(), ang.sin());
-        let peak = if light { 5.0 + g.next() * 11.0 } else { 4.0 + g.next() * 9.0 };
+        let peak = strength * if light { 5.0 + g.next() * 11.0 } else { 4.0 + g.next() * 9.0 };
         let w = 0.4 + g.next() * 0.4;
         // tapered: strongest in the middle, fading out at both ends; soft halo + thin core
         let segs = 8;
@@ -1690,9 +1690,9 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
         let c = egui::pos2(r.left() + g.next() * r.width(), r.top() + y * r.height());
         let rr = 0.4 + g.next() * g.next() * 1.4;
         let (rgb, al) = if light {
-            ([200u8, 200, 190], 8.0 + g.next() * 18.0)
+            ([200u8, 200, 190], strength * (8.0 + g.next() * 18.0))
         } else {
-            ([40u8, 32, 20], 10.0 + g.next() * 24.0)
+            ([40u8, 32, 20], strength * (10.0 + g.next() * 24.0))
         };
         // feathered speck: soft halo around a small core
         p.circle_filled(c, rr * 2.0, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.3) as u8));
@@ -1753,7 +1753,7 @@ fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, se
             egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 240, 110)),
         );
     }
-    weathering(p, r, seed, 0, 4, false);
+    weathering(p, r, seed, 0, 4, false, 1.0);
     p.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(8.5), Color32::from_rgb(52, 46, 34));
 }
 
@@ -1889,7 +1889,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
 
     // ---- colours ----
     // focus has its sweet spot in the middle; either way off makes it soft
-    let blur = ((focus - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+    let blur = ((focus - 0.5).abs() * 2.0).clamp(0.0, 1.0) * 2.0; // 0 … 2
     // beam: dim blue-green → cyan → (overdriven) white
     let beam = |b: f32| {
         let b = b.max(0.0);
@@ -1926,8 +1926,8 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         [panel.left_bottom() + egui::vec2(3.0, 0.5), panel.right_bottom() + egui::vec2(-3.0, 0.5)],
         egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
     );
-    weathering(&p, panel.shrink(4.0), 0x1D2F_A531, 60, 140, false);
-    weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true);
+    weathering(&p, panel.shrink(4.0), 0x1D2F_A531, 60, 140, false, 1.0);
+    weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true, 1.0);
     // nameplate + incandescent pilot lamp, top right
     let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
     p.text(
@@ -1943,7 +1943,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
     }
     grad_rounded(&p, bezel, 5.0, Color32::from_rgb(230, 227, 217), Color32::from_rgb(198, 194, 182));
-    weathering(&p, bezel, 0x6A09_E667, 18, 60, false);
+    weathering(&p, bezel, 0x6A09_E667, 18, 60, false, 1.0);
     grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(112, 108, 98), Color32::from_rgb(184, 180, 168));
     grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(8, 8, 8), Color32::from_rgb(32, 31, 28));
     radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(8, 30, 38), Color32::from_rgb(2, 9, 12));
@@ -1989,18 +1989,15 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     }
 
     // ---- phosphor ----
-    // everything here is drawn by the beam: it fades to nothing with INTENSITY 0 or POWER off
-    let lvl = |i: usize| glow[i] * intensity;
+    // everything here is drawn by the beam: it fades to nothing with INTENSITY 0 or POWER off.
+    // The knob is not linear: gentle at the bottom, quickly into wash-out at the top.
+    let eff = intensity.powf(1.6);
+    // filled areas get far less beam than lines and characters (a scope writes vectors)
+    let lvl = |i: usize| glow[i] * eff * 0.22;
     let beam_t = |b: f32| beam(b).gamma_multiply((b / 0.35).clamp(0.0, 1.0));
     let round = 4.5; // analogue hardware draws no razor-sharp corners
-    if memory {
-        // channels played before: only their outline glows (filling areas was hard for a scope)
-        for i in (0..n).filter(|i| s.seen[*i]) {
-            sp.rect_stroke(cell(i).shrink(1.5), round, egui::Stroke::new(1.0_f32, beam_t(0.42 * intensity)), egui::StrokeKind::Inside);
-        }
-    }
-    // bloom: thin faint rings, wider when out of focus or overdriven
-    let step = 0.45 + blur * 1.3 + (intensity - 1.0).max(0.0) * 0.5;
+    let step = 0.45 + blur * 1.3 + (eff - 1.0).max(0.0) * 0.35;
+    // glow around an area (outwards, the area itself is lit)
     let bloom = |r: egui::Rect, k: f32| {
         if k < 0.02 {
             return;
@@ -2013,6 +2010,33 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
             sp.rect_filled(r.expand(grow), grow + round, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
         }
     };
+    // glow centred on a drawn line: spreads inwards and outwards alike
+    let line_glow = |r: egui::Rect, k: f32| {
+        if k < 0.02 {
+            return;
+        }
+        let bc = beam(k.min(2.2));
+        for l in (1..=6).rev() {
+            let grow = step * l as f32 * 0.8;
+            let fall = 1.0 - l as f32 / 7.0;
+            let alpha = (k.min(2.0) * 24.0 * fall * fall).min(70.0) as u8;
+            sp.rect_stroke(
+                r,
+                round,
+                egui::Stroke::new(1.4 + 2.0 * grow, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha)),
+                egui::StrokeKind::Middle,
+            );
+        }
+    };
+    if memory {
+        // channels played before: only their outline glows (filling areas was hard for a scope)
+        let mb = 0.55 * eff;
+        for i in (0..n).filter(|i| s.seen[*i]) {
+            let r = cell(i).shrink(1.5);
+            line_glow(r, mb - 0.9);
+            sp.rect_stroke(r, round, egui::Stroke::new(1.0_f32, beam_t(mb)), egui::StrokeKind::Middle);
+        }
+    }
     for i in 0..n {
         bloom(cell(i), lvl(i));
     }
@@ -2022,19 +2046,18 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
             sp.rect_filled(cell(i).shrink(1.0 + blur), round, beam_t(k));
         }
     }
-    // characters: soft edge (wider out of focus); bright ones bloom like the cells
+    // characters: they turn white first, only then the bloom follows into wash-out
     let ghost = 0.35 + blur * 2.0;
     let text = |pos: egui::Pos2, align: egui::Align2, txt: String, size: f32, b: f32| {
         if b < 0.02 {
             return;
         }
-        let col = beam_t(b);
+        let col = beam_t(b * 1.6);
         let font = egui::FontId::monospace(size);
-        if b > 0.8 {
-            // halo behind the glyphs, grows as the beam is driven harder
+        if b > 1.4 {
             let w = txt.chars().count() as f32 * size * 0.6;
             let r = align.anchor_size(pos, egui::vec2(w, size));
-            bloom(r.shrink2(egui::vec2(1.0, 2.0)), (b - 0.8) * 1.4);
+            bloom(r.shrink2(egui::vec2(1.0, 2.0)), (b - 1.4) * 0.9);
         }
         let gc = col.gamma_multiply(0.2);
         for d in [
@@ -2047,45 +2070,31 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         }
         sp.text(pos, align, txt, font, col);
     };
+    // scale numbers and the digits in the cells: same brightness, always above the cells
     for r in 0..rows {
         text(
             egui::pos2(gx - 4.0, gy + r as f32 * ch + ch / 2.0),
             egui::Align2::RIGHT_CENTER,
             (r * cols + 1).to_string(),
             10.0,
-            1.05 * intensity,
+            eff,
         );
     }
     for i in 0..n {
         let v = val(i);
         if v > 0 {
-            // what is in front is brighter: the digits sit a little above their cell
-            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, 1.45 * intensity);
+            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, eff);
         }
     }
-    // selected / hovered channel: a beam-drawn frame that blooms when driven hard
-    if intensity > 0.02 {
-        let fb = 1.2 * intensity;
-        let fc = beam(fb.min(2.2));
-        if fb > 0.8 {
-            let k = (fb - 0.8).min(2.0);
-            for l in (1..=6).rev() {
-                let grow = step * l as f32 * 0.8;
-                let fall = 1.0 - l as f32 / 7.0;
-                let alpha = (k * 26.0 * fall * fall).min(70.0) as u8;
-                sp.rect_stroke(
-                    cell(shown).expand(grow * 0.5),
-                    round + grow * 0.5,
-                    egui::Stroke::new(1.6 + grow, Color32::from_rgba_unmultiplied(fc.r(), fc.g(), fc.b(), alpha)),
-                    egui::StrokeKind::Middle,
-                );
-            }
-        }
-        sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(fb)), egui::StrokeKind::Inside);
+    // selected / hovered channel: a beam-drawn frame, its glow spreads both ways
+    if eff > 0.01 {
+        let fb = 1.2 * eff;
+        line_glow(cell(shown), fb - 0.8);
+        sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(fb * 1.3)), egui::StrokeKind::Middle);
     }
 
     // ---- glass: dust and fine scratches (no scanlines – a scope draws vectors) ----
-    weathering(&sp, screen, 0xBB67_AE85, 14, 70, true);
+    weathering(&sp, screen, 0xBB67_AE85, 14, 70, true, 0.5);
 
     // screws
     for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {

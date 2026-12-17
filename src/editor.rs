@@ -1705,20 +1705,22 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             }
             // bloom: soft halos around lit cells – wider and softer when out of focus
             if phosphor {
-                let blur = 1.5 + (1.0 - focus) * 7.0;
-                let layers = 4;
+                // many thin, faint rings → a smooth falloff instead of visible steps
+                let step = 0.45 + (1.0 - focus) * 0.9;
+                let layers = 8;
                 for i in 0..config::DMX_SIZE {
                     let k = lvl(i);
                     if k < 0.02 {
                         continue;
                     }
                     for l in (1..=layers).rev() {
-                        let grow = blur * l as f32;
-                        let alpha = (k * intensity * 70.0 / (l as f32 + 1.0)).min(90.0) as u8;
+                        let grow = step * l as f32;
+                        let fall = 1.0 - l as f32 / (layers as f32 + 1.0);
+                        let alpha = (k * 16.0 * fall * fall).min(40.0) as u8;
                         p.rect_filled(
                             cell_of(i).expand(grow),
-                            grow + 2.0,
-                            Color32::from_rgba_unmultiplied(60, 255, 110, alpha / 2),
+                            grow + 1.5,
+                            Color32::from_rgba_unmultiplied(70, 255, 120, alpha),
                         );
                     }
                 }
@@ -1733,6 +1735,18 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             // graticule
             let thin = egui::Stroke::new(1.0_f32, thin_c);
             let thick = egui::Stroke::new(2.0_f32, thick_c);
+            if phosphor {
+                // faint wide line under each graticule line = soft edge
+                let soft = egui::Stroke::new(3.5_f32, thin_c.gamma_multiply(0.35));
+                for c in 0..=cols {
+                    let x = grid_x0 + c as f32 * cw;
+                    p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid.bottom())], soft);
+                }
+                for r in 0..=rows {
+                    let y = grid_y0 + r as f32 * ch;
+                    p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid.right(), y)], soft);
+                }
+            }
             for c in 0..=cols {
                 let x = grid_x0 + c as f32 * cw;
                 p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid.bottom())], if c % 4 == 0 { thick } else { thin });
@@ -1748,15 +1762,23 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 }
             }
             // text: out of focus = ghost copies around the sharp one
-            let ghost = if phosphor { (1.0 - focus) * 2.2 } else { 0.0 };
+            // phosphor: every glyph gets a soft edge (faint copies around it), wider when out of focus
+            let ghost = if phosphor { 0.6 + (1.0 - focus) * 1.6 } else { 0.0 };
             let text = |pos: egui::Pos2, align: egui::Align2, txt: String, font: egui::FontId, col: Color32| {
-                if ghost > 0.25 {
-                    let gc = col.gamma_multiply(0.35);
-                    for d in [egui::vec2(ghost, 0.0), egui::vec2(-ghost, 0.0), egui::vec2(0.0, ghost), egui::vec2(0.0, -ghost)] {
+                if ghost > 0.0 {
+                    let gc = col.gamma_multiply(0.18);
+                    for d in [
+                        egui::vec2(ghost, 0.0),
+                        egui::vec2(-ghost, 0.0),
+                        egui::vec2(0.0, ghost),
+                        egui::vec2(0.0, -ghost),
+                        egui::vec2(ghost, ghost) * 0.7,
+                        egui::vec2(-ghost, -ghost) * 0.7,
+                    ] {
                         p.text(pos + d, align, txt.clone(), font.clone(), gc);
                     }
                 }
-                p.text(pos, align, txt, font, if ghost > 0.25 { col.gamma_multiply(0.75) } else { col });
+                p.text(pos, align, txt, font, col);
             };
             for r in 0..rows {
                 text(

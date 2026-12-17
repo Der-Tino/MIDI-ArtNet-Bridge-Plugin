@@ -122,7 +122,8 @@ QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht –
 
 ## Gruppen und Adress-Plan
 
-- **Kanäle …** (*Patch*): alle Kanäle einer Zeile mit der Note, die sie bei jedem Gerät steuert.
+- **Kanäle** (*Patch*, ▸ vor einer Gerätezeile): alle Kanäle der Zeile mit der Note, die sie bei jedem
+  Gerät steuert.
 - **Gruppen** (*Patch → Gruppen*): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
   einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
   *MIDI-Kanal für Gruppen* (Standard 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
@@ -137,7 +138,8 @@ QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht –
   bis MIDI auf dem Kanal kommt; mit dem Schloss daneben bleibt er auch gegen MIDI stehen.
   *Fader zurücksetzen* / *Fader + Sperren zurücksetzen* geben die Kontrolle an MIDI zurück.
 - **Lampentest** (*Live → Fader → Test*, der Bereich leuchtet rot): den *Test*-Taster eines Geräts
-  oder *Alle testen* halten (Klick = 1 s). Aufgeklappt legt pro Kanal ein *Test*-Häkchen fest, was auf
+  oder *Alle testen* halten – an, solange gedrückt; mit *Test halten* rasten sie ein (Klick an, Klick aus),
+  damit du zur Lampe laufen und prüfen kannst. Aufgeklappt legt pro Kanal ein *Test*-Häkchen fest, was auf
   255 geht (Standard: Dimmer und Farben – kein Strobe, kein Nebel; gespeichert in `test.txt`); alles
   andere geht auf den Ruhewert. Der Test überschreibt MIDI, Master und Blackout.
 - **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen

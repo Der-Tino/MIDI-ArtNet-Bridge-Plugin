@@ -122,7 +122,8 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
 
 ## Groups and the address plan
 
-- **Channels …** (*Patch*): every channel of a line with the note that drives it on each device.
+- **Channels** (*Patch*, ▸ in front of a device line): every channel of the line with the note that
+  drives it on each device.
 - **Groups** (*Patch → Groups*): any set of channels, from one line or several, all devices or
   only some – e.g. “Colour red” = red of 4 washers + red of the strobe. Each group has a note on
   the *MIDI channel for groups* (default 16, *Settings*): note 0 = first group. In the file:
@@ -137,7 +138,8 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
   MIDI arrives on that channel; the lock next to it keeps it even against MIDI. *Reset faders* /
   *Reset faders + locks* hand control back to MIDI.
 - **Fixture test** (*Live → Fader → Test*, the area glows red): hold the *Test* button of a device
-  or *Test all* (a click = 1 s). Expanded, a *Test* tick per channel sets what goes to 255 (default:
+  or *Test all* – on while held; with *Test hold* they latch (click on, click off) so you can walk
+  over and check. Expanded, a *Test* tick per channel sets what goes to 255 (default:
   dimmer and colours – no strobe, no fog; saved in `test.txt`); everything else goes to its rest
   value. The test overrides MIDI, master and blackout.
 - **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per

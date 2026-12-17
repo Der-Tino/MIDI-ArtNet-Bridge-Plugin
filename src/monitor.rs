@@ -63,13 +63,9 @@ fn global() -> &'static Arc<Monitor> {
 pub fn touch() -> Arc<Monitor> {
     let m = global().clone();
     m.last_view_ms.store(now_ms(), Relaxed);
-    if !m.running.swap(true, Relaxed) {
+    if !crate::bg::stopping() && !m.running.swap(true, Relaxed) {
         let m2 = m.clone();
-        if thread::Builder::new()
-            .name("dmx-bridge-monitor".into())
-            .spawn(move || listen(m2))
-            .is_err()
-        {
+        if !crate::bg::spawn("dmx-bridge-monitor", move || listen(m2)) {
             m.running.store(false, Relaxed);
         }
     }
@@ -121,7 +117,7 @@ fn listen(m: Arc<Monitor>) {
                 *g = Some(e);
             }
             // try again on the next touch after a pause
-            thread::sleep(Duration::from_secs(2));
+            crate::bg::sleep(Duration::from_secs(2));
             m.running.store(false, Relaxed);
             return;
         }
@@ -137,7 +133,7 @@ fn listen(m: Arc<Monitor>) {
 
     let mut buf = [0u8; 1024];
     loop {
-        if now_ms().saturating_sub(m.last_view_ms.load(Relaxed)) > 10_000 {
+        if crate::bg::stopping() || now_ms().saturating_sub(m.last_view_ms.load(Relaxed)) > 10_000 {
             break;
         }
         let (n, from) = match sock.recv_from(&mut buf) {

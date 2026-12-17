@@ -307,9 +307,9 @@ pub fn start_discovery(shared: Arc<Shared>) {
     if let Ok(mut n) = shared.nodes.lock() {
         n.clear();
     }
-    let _ = thread::Builder::new()
-        .name("dmx-bridge-artpoll".into())
-        .spawn(move || {
+    let started = crate::bg::spawn("dmx-bridge-artpoll", {
+        let shared = shared.clone();
+        move || {
             let status = match discover(&shared) {
                 Ok(0) => crate::i18n::t(
                     "Kein Node geantwortet. Ist der Node an und im selben Netz?",
@@ -323,7 +323,11 @@ pub fn start_discovery(shared: Arc<Shared>) {
                 *s = status;
             }
             shared.discovery_running.store(false, Relaxed);
-        });
+        }
+    });
+    if !started {
+        shared.discovery_running.store(false, Relaxed);
+    }
 }
 
 fn discover(shared: &Shared) -> std::io::Result<usize> {
@@ -352,7 +356,7 @@ fn discover(shared: &Shared) -> std::io::Result<usize> {
     let deadline = Instant::now() + Duration::from_millis(2500);
     let mut buf = [0u8; 1024];
     let mut found = 0;
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !crate::bg::stopping() {
         if let Ok((n, _)) = sock.recv_from(&mut buf) {
             if let Some(node) = parse_poll_reply(&buf[..n]) {
                 if own.contains(&node.ip) {

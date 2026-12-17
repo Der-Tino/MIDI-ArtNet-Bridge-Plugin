@@ -12,6 +12,7 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, RwLock};
 
 mod artnet;
+mod bg;
 mod config;
 mod editor;
 pub mod i18n;
@@ -80,11 +81,20 @@ impl Default for BridgeParams {
 
 impl Default for DmxBridge {
     fn default() -> Self {
+        bg::instance_created();
         Self {
             params: Arc::new(BridgeParams::default()),
             shared: Arc::new(Shared::default()),
             sender: None,
         }
+    }
+}
+
+impl Drop for DmxBridge {
+    fn drop(&mut self) {
+        // own sender thread first (joined by its Drop), then the shared background threads
+        self.sender = None;
+        bg::instance_dropped();
     }
 }
 

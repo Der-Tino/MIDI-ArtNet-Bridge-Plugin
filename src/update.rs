@@ -208,9 +208,7 @@ pub fn check_in_background(state: &'static UpdateState, dir: std::path::PathBuf)
     if state.running.swap(true, Relaxed) {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .name("dmx-bridge-update".into())
-        .spawn(move || {
+    let spawned = crate::bg::spawn("dmx-bridge-update", move || {
             match fetch() {
                 Ok(l) => {
                     write_cache(&dir, &l);
@@ -229,7 +227,7 @@ pub fn check_in_background(state: &'static UpdateState, dir: std::path::PathBuf)
             }
             state.running.store(false, Relaxed);
         });
-    if spawned.is_err() {
+    if !spawned {
         state.running.store(false, Relaxed);
     }
 }

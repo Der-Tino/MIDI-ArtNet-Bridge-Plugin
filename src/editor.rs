@@ -2674,10 +2674,16 @@ fn monitor_scope(
         }
         if tb > 0.02 {
             let gcol = beam(tb.min(2.0));
+            // every stroke is a capsule (rounded ends), so runs and jumps fade out softly
+            // instead of ending square
+            let capsule = |a: egui::Pos2, b: egui::Pos2, wd: f32, col: Color32| {
+                sp.rect_filled(egui::Rect::from_two_pos(a, b).expand(wd / 2.0), wd / 2.0, col);
+            };
+            // halo: tight when in focus, spreading only when FOCUS is turned away
             let halo = |a: egui::Pos2, b: egui::Pos2, k: f32| {
-                for (wd, al) in [(7.0 + 5.0 * blur, 9.0), (4.0 + 3.0 * blur, 20.0), (2.4 + 1.5 * blur, 36.0)] {
+                for (wd, al) in [(4.6 + 6.0 * blur, 8.0), (2.8 + 3.0 * blur, 18.0)] {
                     let al = (al * tb.min(1.6) * k) as u8;
-                    sp.line_segment([a, b], egui::Stroke::new(wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), al)));
+                    capsule(a, b, wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), al));
                 }
             };
             // afterglow: where a level has dropped, the old line still glows and sinks away
@@ -2687,7 +2693,7 @@ fn monitor_scope(
                 if g > v + 2.0 {
                     let k = ((g - v) / 60.0).clamp(0.15, 1.0) * 0.45;
                     let y = y_of(g);
-                    sp.line_segment([egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y)], egui::Stroke::new(1.2_f32, beam_t(tb * k)));
+                    capsule(egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y), 1.2, beam_t(tb * k));
                 }
             }
             // flat runs: neighbouring channels at the same level (and the same memory state) are
@@ -2704,13 +2710,13 @@ fn monitor_scope(
                 let (a, b) = (egui::pos2(x_of(i), y), egui::pos2(x_of(j - 1) + w, y));
                 let flat = if dim(i) { 0.55 } else { 1.0 };
                 halo(a, b, flat);
-                sp.line_segment([a, b], egui::Stroke::new(1.3_f32, beam_t(tb * flat)));
+                capsule(a, b, 1.5, beam_t(tb * flat));
                 // the jump to the next level: the beam races across it, so it stays faint
                 if j < range.end && val(j) != val(i) {
                     let y2 = y_of(val(j) as f32);
                     let k = (5.0 / (y2 - y).abs()).clamp(0.12, 1.0);
                     halo(b, egui::pos2(b.x, y2), k * 0.6);
-                    sp.line_segment([b, egui::pos2(b.x, y2)], egui::Stroke::new(1.0_f32, beam_t(tb * k)));
+                    capsule(b, egui::pos2(b.x, y2), 1.1, beam_t(tb * k));
                 }
                 i = j;
             }

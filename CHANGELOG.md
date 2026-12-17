@@ -26,8 +26,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   on one universe flagged in red, plus this bridge's own output (also unicast / USB). All 512
   channels with *Memory* (channels that were ever on). Shown as a vintage oscilloscope by
   default – INTENSITY, FOCUS, SCALE ILLUM, POWER, SOURCE and CHANNEL knobs; plain grid in
-  *Settings*. A FONT switch picks the screen lettering: Hershey (a 1967 stroke font,
-  drawn as beam lines), Share Tech Mono, Lekton or B612 Mono.
+  *Settings*. DISPLAY buttons: values as DEC, % or HEX, or TRACE – all 512 channels drawn as
+  one beam curve with afterglow and a cursor on the selected channel.
 - **Update check** (*Settings → About*), optionally including betas.
 - **REAPER:** the CLAP version switches “Prevent anticipative FX” on for its track by itself.
 

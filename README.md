@@ -352,9 +352,7 @@ it – modified or not – must do so under the same license and include the sou
 | `vendor/nih_plug_egui` | ISC | modified copy, see `VENDORED.md` |
 | `vendor/egui-baseview` | MIT | modified copy (UI zoom), see `VENDORED.md` |
 | [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold | SIL OFL 1.1 | `assets/fonts/` – wordmark font, embedded |
-| [Comic Mono](https://github.com/dtinth/comic-mono-font) | MIT | `assets/fonts/` – characters on the scope screen, embedded |
-| [Hershey Simplex](https://github.com/kamalmostafa/hershey-fonts) | Hershey font license (free use, with acknowledgement) | `assets/fonts/futural.jhf` – stroke font for the scope screen, embedded |
-| [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono), [Lekton](https://fonts.google.com/specimen/Lekton), [B612 Mono](https://github.com/polarsys/b612) | SIL OFL 1.1 | `assets/fonts/` – selectable scope screen fonts, embedded |
+| [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | SIL OFL 1.1 | `assets/fonts/` – characters on the scope screen, embedded |
 | [serialport-rs](https://github.com/serialport/serialport-rs) | MPL-2.0 | USB DMX via serial port (Enttec, FTDI) |
 | [socket2](https://github.com/rust-lang/socket2) | MIT / Apache-2.0 | Art-Net monitor (shared UDP port) |
 | [rusb](https://github.com/a1ien/rusb) / [libusb](https://libusb.info) | MIT / LGPL-2.1 | uDMX; libusb is built in |

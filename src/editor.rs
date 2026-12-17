@@ -214,27 +214,15 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 egui::FontFamily::Name(BRAND_FONT.into()),
                 vec!["SpaceGrotesk".to_owned(), "Hack".to_owned()],
             );
-            // Comic Mono (MIT): rounded monospace for what the beam writes on the scope screen
+            // Share Tech Mono (SIL OFL 1.1): what the beam writes on the scope screen
             fonts.font_data.insert(
-                "ComicMono".to_owned(),
-                Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/ComicMono.ttf"))),
+                "ShareTechMono".to_owned(),
+                Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf"))),
             );
             fonts.families.insert(
                 egui::FontFamily::Name(SCOPE_FONT.into()),
-                vec!["ComicMono".to_owned(), "Hack".to_owned()],
+                vec!["ShareTechMono".to_owned(), "Hack".to_owned()],
             );
-            // the selectable screen fonts (all SIL OFL 1.1); Comic Mono fills in missing glyphs
-            for (name, data) in [
-                ("ShareTechMono", &include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")[..]),
-                ("Lekton", &include_bytes!("../assets/fonts/Lekton-Regular.ttf")[..]),
-                ("B612Mono", &include_bytes!("../assets/fonts/B612Mono-Regular.ttf")[..]),
-            ] {
-                fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_static(data)));
-                fonts.families.insert(
-                    egui::FontFamily::Name(format!("scope_{name}").into()),
-                    vec![name.to_owned(), "ComicMono".to_owned(), "Hack".to_owned()],
-                );
-            }
             ctx.set_fonts(fonts);
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
@@ -2040,6 +2028,10 @@ fn monitor_scope(
     // mouse over the screen still works; a click sets the knob there
     let gr = ui.interact(grid, id.with("grid"), egui::Sense::click());
     let hovered = gr.hover_pos().and_then(|pos| {
+        if st.prefs.scope_display >= 3 {
+            let i = ((pos.x - gx) / (cw * cols as f32) * n as f32).floor();
+            return (i >= 0.0).then(|| (i as usize).min(n - 1));
+        }
         let c = ((pos.x - gx) / cw).floor();
         let r = ((pos.y - gy) / ch).floor();
         (c >= 0.0 && (c as usize) < cols && r >= 0.0).then(|| r as usize * cols + c as usize).filter(|i| *i < n)
@@ -2064,8 +2056,8 @@ fn monitor_scope(
     let target = if power_on { 1.0 } else { 0.0 };
     st.mon_power_lvl += (target - st.mon_power_lvl) * (1.0 - (-dtp / if power_on { 0.6 } else { 0.18 }).exp());
     let pwr = st.mon_power_lvl.clamp(0.0, 1.0);
-    // FONT: four interlocking bakelite buttons on their own pistachio plate, top right
-    // (a test bench for the screen font – the final build may give this switch another job)
+    // DISPLAY: four interlocking bakelite buttons on their own pistachio plate, top right –
+    // values as DEC / % / HEX, or TRACE: all 512 channels drawn as one beam curve
     let plate_y0 = outer.top() + alu + (top_m - 26.0 - alu) / 2.0;
     let (fbw, fgap) = (54.0, 5.0);
     let fplate = egui::Rect::from_min_size(
@@ -2079,12 +2071,18 @@ fn monitor_scope(
         )
     };
     for i in 0..4 {
-        if ui.interact(fbtn(i), id.with(("font", i)), egui::Sense::click()).clicked() && st.prefs.scope_font != i as u8 {
-            st.prefs.scope_font = i as u8;
+        if ui.interact(fbtn(i), id.with(("display", i)), egui::Sense::click()).clicked() && st.prefs.scope_display != i as u8 {
+            st.prefs.scope_display = i as u8;
             st.prefs_dirty = true;
         }
     }
-    let font_sel = st.prefs.scope_font.min(3) as usize;
+    let mode = st.prefs.scope_display.min(3) as usize;
+    let trace = mode == 3;
+    let fmt = move |v: u8| match mode {
+        1 => ((v as u32 * 100 + 127) / 255).to_string(),
+        2 => format!("{v:02X}"),
+        _ => v.to_string(),
+    };
     let (knob_int, knob_illum) = (intensity, illum);
     let intensity = intensity * pwr;
     let illum = illum * pwr;
@@ -2145,46 +2143,63 @@ fn monitor_scope(
         // the tube behind the disc: bulb top left, neck running to the bottom right
         let dir = egui::vec2(1.0, 0.72).normalized();
         let nrm = egui::vec2(-dir.y, dir.x);
-        let bulb = ec - dir * (er * 1.05);
-        let tail = ec + dir * (er * 1.28);
-        // one continuous outline: round bulb face, cone, then a slim neck
+        let bulb = ec - dir * (er * 1.18);
+        let tail = ec + dir * (er * 1.36);
+        let br = 5.9 * sc; // bulb face radius
+        let sw = 2.9 * sc; // neck and socket half width: the neck runs straight into the socket
+        // round bulb face with a cone, then the neck as wide as the socket
         let mut tube: Vec<egui::Pos2> = Vec::new();
-        for k in 0..=20 {
-            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 20.0;
-            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * (4.8 * sc));
+        for k in 0..=24 {
+            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 24.0;
+            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * br);
         }
-        tube.push(bulb + dir * (5.0 * sc) - nrm * (2.2 * sc));
-        tube.push(tail - nrm * (1.5 * sc));
-        tube.push(tail + nrm * (1.5 * sc));
-        tube.push(bulb + dir * (5.0 * sc) + nrm * (2.2 * sc));
+        tube.push(bulb + dir * (br * 1.05) - nrm * sw);
+        tube.push(bulb + dir * (br * 1.05) + nrm * sw);
         p.add(egui::Shape::convex_polygon(tube, ink, egui::Stroke::NONE));
+        // (two convex pieces: one polygon would not be convex where cone and neck meet)
+        let neck = vec![
+            bulb + dir * (br * 1.0) - nrm * sw,
+            tail - nrm * sw,
+            tail + nrm * sw,
+            bulb + dir * (br * 1.0) + nrm * sw,
+        ];
+        p.add(egui::Shape::convex_polygon(neck, ink, egui::Stroke::NONE));
         // shading: a soft highlight running along the upper side of bulb and neck
         let hl = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
-        let hl_pts: Vec<egui::Pos2> = (0..=12)
+        let hl_pts: Vec<egui::Pos2> = (0..=14)
             .map(|k| {
-                let t = k as f32 / 12.0;
-                let w = 3.2 * sc * (1.0 - t) + 1.0 * sc * t;
-                bulb + dir * ((-2.5 + t * (er * 2.2 / sc)) * sc) - nrm * (w * 0.55)
+                let t = k as f32 / 14.0;
+                let w = br * 0.68 * (1.0 - t) + sw * 0.6 * t;
+                bulb + dir * ((-2.5 * sc) + t * (tail - bulb).length() * 0.92) - nrm * w
             })
             .collect();
         p.add(egui::Shape::line(hl_pts, egui::Stroke::new(1.1 * sc, hl)));
-        p.circle_filled(bulb - dir * (2.2 * sc) - nrm * (2.4 * sc), 1.1 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 90));
-        // socket: a short ridged collar, its round end with the pins
-        let s0 = tail - dir * (0.5 * sc);
+        p.circle_filled(bulb - dir * (2.6 * sc) - nrm * (2.9 * sc), 1.2 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 90));
+        // socket: a ridged cylinder; both ends are ellipses seen at an angle, so the top edge
+        // curves like the bottom one
+        let s0 = tail - dir * (0.4 * sc);
         let s1 = s0 + dir * (4.6 * sc);
-        let sw = 2.9 * sc;
-        let collar = vec![s0 + nrm * sw, s0 - nrm * sw, s1 - nrm * sw, s1 + nrm * sw];
-        p.add(egui::Shape::convex_polygon(collar.clone(), light, egui::Stroke::new(1.1_f32, ink)));
-        for k in [-0.55_f32, 0.0, 0.55] {
-            p.line_segment([s0 + nrm * (sw * k) + dir * 0.6, s1 + nrm * (sw * k) - dir * 0.6], egui::Stroke::new(0.8_f32, ink));
+        let squash = 0.45;
+        let rim = |c: egui::Pos2, a: f32| c + nrm * (a.cos() * sw) + dir * (a.sin() * sw * squash);
+        let mut body: Vec<egui::Pos2> = Vec::new();
+        for k in 0..=16 {
+            body.push(rim(s0, std::f32::consts::PI + std::f32::consts::PI * k as f32 / 16.0)); // back half at the top
         }
-        // the end face seen at an angle: an ellipse with a ring of pins
-        let ell: Vec<egui::Pos2> = (0..24)
-            .map(|k| {
-                let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                s1 + nrm * (a.cos() * sw) + dir * (a.sin() * sw * 0.45)
-            })
-            .collect();
+        for k in 0..=16 {
+            body.push(rim(s1, std::f32::consts::PI * k as f32 / 16.0)); // front half at the bottom
+        }
+        p.add(egui::Shape::convex_polygon(body, light, egui::Stroke::new(1.1_f32, ink)));
+        // ridges follow the round: arcs between the two ends
+        for t in [0.3_f32, 0.55, 0.8] {
+            let c = s0 + (s1 - s0) * t;
+            let arc: Vec<egui::Pos2> = (0..=12).map(|k| rim(c, std::f32::consts::PI * k as f32 / 12.0)).collect();
+            p.add(egui::Shape::line(arc, egui::Stroke::new(0.8_f32, ink)));
+        }
+        // the top rim's front half, so the collar reads as round where it meets the tube
+        let top: Vec<egui::Pos2> = (0..=12).map(|k| rim(s0, std::f32::consts::PI * k as f32 / 12.0)).collect();
+        p.add(egui::Shape::line(top, egui::Stroke::new(1.0_f32, ink)));
+        // the end face: an ellipse with a ring of pins
+        let ell: Vec<egui::Pos2> = (0..24).map(|k| rim(s1, k as f32 / 24.0 * std::f32::consts::TAU)).collect();
         p.add(egui::Shape::convex_polygon(ell, light, egui::Stroke::new(1.1_f32, ink)));
         for k in 0..6 {
             let a = k as f32 / 6.0 * std::f32::consts::TAU;
@@ -2193,16 +2208,26 @@ fn monitor_scope(
         // the disc with its sine trace
         soft_disc(&p, ec, er, light, 0.8);
         p.circle_stroke(ec, er, egui::Stroke::new(1.5 * sc, ink));
-        let pts: Vec<egui::Pos2> = (0..=48)
-            .map(|i| {
-                let t = i as f32 / 48.0;
-                let x = -er * 0.82 + t * er * 1.64;
-                let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.78;
-                ec + egui::vec2(x, y)
-            })
-            .collect();
-        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3 * sc, ink)));
-        // slanted block letters on a gentle arc across the disc: shadow, outline, light face
+        // the sine runs right across, edge to edge; the rim cuts it off
+        let mut seg_pts: Vec<egui::Pos2> = Vec::new();
+        let steps = 160;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let x = -er + t * er * 2.0;
+            let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.78;
+            let q = ec + egui::vec2(x, y);
+            if (q - ec).length() < er - 0.6 * sc {
+                seg_pts.push(q);
+            } else if seg_pts.len() > 1 {
+                p.add(egui::Shape::line(std::mem::take(&mut seg_pts), egui::Stroke::new(0.85 * sc, ink)));
+            } else {
+                seg_pts.clear();
+            }
+        }
+        if seg_pts.len() > 1 {
+            p.add(egui::Shape::line(seg_pts, egui::Stroke::new(0.85 * sc, ink)));
+        }
+        // slanted block letters across the disc: shadow, outline, light face
         let word = "TINOTRONIX";
         let size = 7.5 * sc;
         // rising diagonally from lower left to upper right
@@ -2221,10 +2246,17 @@ fn monitor_scope(
             })
             .collect();
         let n_ch = glyphs.len() as f32;
+        // diagonal AND swung: the baseline rises to the upper right and bows up a little
+        let half_len = (n_ch - 1.0) / 2.0 * adv;
+        let bow = 0.16 * er;
+        let u = egui::vec2(slope.cos(), slope.sin());
+        let up = egui::vec2(slope.sin(), -slope.cos());
         let place = |i: usize, off: egui::Vec2| {
             let s_ = (i as f32 - (n_ch - 1.0) / 2.0) * adv;
-            let ang = slope;
-            let center = ec + egui::vec2(slope.cos(), slope.sin()) * s_ + egui::vec2(0.0, 1.5) + off;
+            let q = s_ / half_len;
+            let tangent = u + up * (-2.0 * bow * q / half_len);
+            let ang = tangent.y.atan2(tangent.x);
+            let center = ec + u * s_ + up * (bow * (1.0 - q * q) - bow * 0.5) + egui::vec2(0.0, 1.5) + off;
             // galleys are placed by their top-left corner: shift so the glyph centre sits on the arc
             let g = &glyphs[i];
             let half = g.size() / 2.0;
@@ -2281,31 +2313,43 @@ fn monitor_scope(
             Color32::from_rgba_premultiplied((255.0 * k) as u8, (140.0 * k) as u8, (50.0 * k) as u8, 0),
         );
     }
-    let thin_c = warm(illum * 0.42, [3.0, 10.0, 13.0]);
-    let thick_c = warm(illum * 0.7, [3.0, 10.0, 13.0]);
-    if illum > 0.05 {
-        let soft = egui::Stroke::new(3.5_f32, thin_c.gamma_multiply(0.3));
-        for c in 0..=cols {
-            let x = gx + c as f32 * cw;
-            sp.line_segment([egui::pos2(x, gy), egui::pos2(x, grid.bottom())], soft);
-        }
-    }
+    // the graticule is lit by a bulb, not evenly: brightest in the middle, falling off to the edges.
+    // Only the lit part fades – unlit, the lines stay as dark as before.
+    let base = [3.0, 10.0, 13.0];
+    let (g_c, g_h) = (grid.center(), grid.size() / 2.0);
+    let bulb = |q: egui::Pos2| {
+        let d = (q - g_c) / g_h;
+        1.0 - 0.45 * (d.x * d.x * 0.85 + d.y * d.y).min(1.0)
+    };
+    let thin_at = |q: egui::Pos2| warm(illum * 0.42 * bulb(q), base);
+    let thick_at = |q: egui::Pos2| warm(illum * 0.7 * bulb(q), base);
+    // lines are drawn in short pieces so each piece can take its own brightness
+    let seg = |a: egui::Pos2, b: egui::Pos2, w: f32, col: &dyn Fn(egui::Pos2) -> Color32, alpha: f32| {
+        let m = egui::pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        sp.line_segment([a, b], egui::Stroke::new(w, col(m).gamma_multiply(alpha)));
+    };
     for c in 0..=cols {
         let x = gx + c as f32 * cw;
         let major = c % 4 == 0;
-        sp.line_segment(
-            [egui::pos2(x, gy), egui::pos2(x, grid.bottom())],
-            egui::Stroke::new(1.0_f32, if major { thick_c } else { thin_c }),
-        );
+        for r in 0..rows {
+            let (a, b) = (egui::pos2(x, gy + r as f32 * ch), egui::pos2(x, gy + (r + 1) as f32 * ch));
+            if illum > 0.05 {
+                seg(a, b, 3.5, &thin_at, 0.3);
+            }
+            if major {
+                seg(a, b, 1.0, &thick_at, 1.0);
+            } else {
+                seg(a, b, 1.0, &thin_at, 1.0);
+            }
+        }
         // every 4th line carries tick marks (5 per row, the middle one longer), like a scope graticule
         if major && c > 0 && c < cols {
-            let tick = egui::Stroke::new(1.0_f32, thick_c);
             let mut k = 0;
             let mut ty = gy;
             while ty <= grid.bottom() + 0.1 {
                 let half = if k % 5 == 0 { 0.0 } else if k % 5 == 2 { 3.0 } else { 2.0 };
                 if half > 0.0 {
-                    sp.line_segment([egui::pos2(x - half, ty), egui::pos2(x + half, ty)], tick);
+                    seg(egui::pos2(x - half, ty), egui::pos2(x + half, ty), 1.0, &thick_at, 1.0);
                 }
                 ty += ch / 5.0;
                 k += 1;
@@ -2314,7 +2358,9 @@ fn monitor_scope(
     }
     for r in 0..=rows {
         let y = gy + r as f32 * ch;
-        sp.line_segment([egui::pos2(gx, y), egui::pos2(grid.right(), y)], egui::Stroke::new(1.0_f32, thin_c));
+        for c in 0..cols {
+            seg(egui::pos2(gx + c as f32 * cw, y), egui::pos2(gx + (c + 1) as f32 * cw, y), 1.0, &thin_at, 1.0);
+        }
     }
 
     // ---- phosphor ----
@@ -2380,7 +2426,7 @@ fn monitor_scope(
     };
     // the beam writes no boxes – only characters and short strokes.
     // Memory: a channel that was on before (and is at 0 now) gets a short glowing dash.
-    if memory {
+    if memory && !trace {
         let mb = 0.75 * eff;
         for i in (0..n).filter(|i| s.seen[*i] && val(*i) == 0) {
             let c = cell(i).center();
@@ -2416,28 +2462,11 @@ fn monitor_scope(
             return;
         }
         let col = beam_t(b * 1.6);
-        // each font sized so its digits stand about as tall as the others'
-        let (family, fsize) = match font_sel {
-            1 => ("scope_ShareTechMono", size * 0.89),
-            2 => ("scope_Lekton", size * 0.95),
-            3 => ("scope_B612Mono", size * 0.83),
-            _ => (SCOPE_FONT, size),
-        };
-        let font = egui::FontId::new(fsize + 0.5, egui::FontFamily::Name(family.into()));
-        let strokes = font_sel == 0;
-        // one copy of the text at an offset: glyphs for the fonts, beam lines for Hershey
-        let put = |off: egui::Vec2, c: Color32, wide: f32| {
-            if strokes {
-                for path in crate::hershey::paths(pos + off, align, &txt, size) {
-                    sp.add(egui::Shape::line(path, egui::Stroke::new(1.05 + wide, c)));
-                }
-            } else {
-                sp.text(pos + off, align, txt.clone(), font.clone(), c);
-            }
-        };
+        let font = egui::FontId::new(size * 0.89 + 0.5, egui::FontFamily::Name(SCOPE_FONT.into()));
+        let put = |off: egui::Vec2, c: Color32| sp.text(pos + off, align, txt.clone(), font.clone(), c);
         if b > 0.9 {
             // the bloom announces itself a little before the characters are fully white
-            let w = if strokes { crate::hershey::width(&txt, size) } else { txt.chars().count() as f32 * size * 0.6 };
+            let w = txt.chars().count() as f32 * size * 0.5;
             let r = align.anchor_size(pos, egui::vec2(w, size));
             bloom(r.shrink2(egui::vec2(1.0, 2.0)), (b - 0.9) * 0.75);
         }
@@ -2453,39 +2482,107 @@ fn monitor_scope(
         for k in 0..dirs {
             let a = k as f32 / dirs as f32 * std::f32::consts::TAU;
             let dir = egui::vec2(a.cos() * smear, a.sin());
-            if !strokes {
-                put(dir * halo, col.gamma_multiply(0.06), 0.0);
-            }
+            put(dir * halo, col.gamma_multiply(0.06));
             for &(f, al) in rings {
                 if al > 0.0 {
-                    put(dir * (ghost * f), col.gamma_multiply(al), 0.0);
+                    put(dir * (ghost * f), col.gamma_multiply(al));
                 }
             }
         }
-        if strokes {
-            // the beam's own halo: a wide faint line under the sharp one
-            put(egui::Vec2::ZERO, col.gamma_multiply(0.10), 1.6);
-        }
-        put(egui::Vec2::ZERO, col, 0.0);
+        put(egui::Vec2::ZERO, col);
     };
-    // scale numbers and the digits in the cells: same brightness, always above the cells
-    for r in 0..rows {
-        text(
-            egui::pos2(gx - 4.0, gy + r as f32 * ch + ch / 2.0),
-            egui::Align2::RIGHT_CENTER,
-            (r * cols + 1).to_string(),
-            10.0,
-            eff,
-        );
-    }
-    for i in 0..n {
-        let v = val(i);
-        if v > 0 {
-            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, eff);
+    if trace {
+        // ---- TRACE: one sweep across the screen, channel 1 left, 512 right, 0 at the bottom ----
+        // the grid is 256 px tall: one pixel per DMX step
+        let w = grid.width() / n as f32;
+        let y_of = |v: f32| grid.bottom() - v / 255.0 * grid.height();
+        let tb = 1.15 * eff;
+        // scale: values on every 4th line
+        for r in (0..=rows).step_by(4) {
+            let v = 255 * (rows - r) / rows;
+            text(egui::pos2(gx - 4.0, gy + r as f32 * ch), egui::Align2::RIGHT_CENTER, v.to_string(), 10.0, eff);
+        }
+        if tb > 0.02 {
+            // afterglow: where a level has dropped, the old line still glows and sinks away
+            for i in 0..n {
+                let g = glow[i] * 255.0;
+                let v = val(i) as f32;
+                if g > v + 2.0 {
+                    let k = ((g - v) / 60.0).clamp(0.15, 1.0) * 0.45;
+                    let y = y_of(g);
+                    sp.line_segment(
+                        [egui::pos2(gx + i as f32 * w, y), egui::pos2(gx + (i + 1) as f32 * w, y)],
+                        egui::Stroke::new(1.2_f32, beam_t(tb * k)),
+                    );
+                }
+            }
+            // the beam path: a step per channel
+            let mut path: Vec<egui::Pos2> = Vec::with_capacity(2 * n);
+            for i in 0..n {
+                let y = y_of(val(i) as f32);
+                path.push(egui::pos2(gx + i as f32 * w, y));
+                path.push(egui::pos2(gx + (i + 1) as f32 * w, y));
+            }
+            // halo: wide faint passes, wider out of focus
+            let gcol = beam(tb.min(2.0));
+            for (wd, al) in [(7.0 + 5.0 * blur, 10.0), (4.0 + 3.0 * blur, 22.0), (2.4 + 1.5 * blur, 40.0)] {
+                let a = (al * tb.min(1.6)) as u8;
+                sp.add(egui::Shape::line(path.clone(), egui::Stroke::new(wd, Color32::from_rgba_unmultiplied(gcol.r(), gcol.g(), gcol.b(), a))));
+            }
+            // core: flat runs are bright, jumps are dim (the beam races across them);
+            // with MEMORY, channels that were never on stay a little darker on the base line
+            for i in 0..n {
+                let v = val(i);
+                let y = y_of(v as f32);
+                let x0 = gx + i as f32 * w;
+                let flat = if memory && v == 0 && !s.seen[i] { 0.55 } else { 1.0 };
+                sp.line_segment([egui::pos2(x0, y), egui::pos2(x0 + w, y)], egui::Stroke::new(1.3_f32, beam_t(tb * flat)));
+                if i + 1 < n {
+                    let y2 = y_of(val(i + 1) as f32);
+                    let len = (y2 - y).abs();
+                    if len > 0.5 {
+                        let k = (5.0 / len).clamp(0.2, 1.0);
+                        sp.line_segment([egui::pos2(x0 + w, y), egui::pos2(x0 + w, y2)], egui::Stroke::new(1.0_f32, beam_t(tb * k)));
+                    }
+                }
+            }
+            if tb > 0.9 {
+                bloom(grid.shrink2(egui::vec2(0.0, grid.height() * 0.45)), (tb - 0.9) * 0.3);
+            }
+            // cursor on the selected channel: a dotted vertical line and a bright spot on the trace
+            let cx = gx + (shown as f32 + 0.5) * w;
+            let cc = beam_t(tb * 0.45);
+            let mut y = grid.top();
+            while y < grid.bottom() {
+                sp.line_segment([egui::pos2(cx, y), egui::pos2(cx, (y + 2.0).min(grid.bottom()))], egui::Stroke::new(1.0_f32, cc));
+                y += 5.0;
+            }
+            let dot = egui::pos2(cx, y_of(val(shown) as f32));
+            for (r, a) in [(6.0, 0.12), (3.5, 0.3)] {
+                sp.circle_filled(dot, r, beam_t(tb).gamma_multiply(a));
+            }
+            sp.circle_filled(dot, 2.0, beam_t(tb * 1.6));
+        }
+    } else {
+        // scale numbers and the digits in the cells: same brightness, always above the cells
+        for r in 0..rows {
+            text(
+                egui::pos2(gx - 4.0, gy + r as f32 * ch + ch / 2.0),
+                egui::Align2::RIGHT_CENTER,
+                (r * cols + 1).to_string(),
+                10.0,
+                eff,
+            );
+        }
+        for i in 0..n {
+            let v = val(i);
+            if v > 0 {
+                text(cell(i).center(), egui::Align2::CENTER_CENTER, fmt(v), 9.5, eff);
+            }
         }
     }
     // selected / hovered channel: a beam-drawn frame, its glow spreads both ways
-    if eff > 0.01 {
+    if eff > 0.01 && !trace {
         let fb = 1.2 * eff;
         line_glow(cell(shown), fb - 0.8);
         sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(fb * 1.3)), egui::StrokeKind::Middle);
@@ -2520,11 +2617,11 @@ fn monitor_scope(
     pistachio_plate(&p, strip);
     bakelite_button(&p, mem_r, "MEMORY", memory, 0x3C6E_F372);
     bakelite_button(&p, clr_r, "CLEAR", clr_down, 0xA54F_F53A);
-    // FONT plate, top right: one button stays in, like the band buttons of an old radio
+    // DISPLAY plate, top right: one button stays in, like the band buttons of an old radio
     pistachio_plate(&p, fplate);
-    p.text(egui::pos2(fplate.left() - 8.0, plate_y0), egui::Align2::RIGHT_CENTER, "FONT", egui::FontId::monospace(8.5), ink);
-    for (i, name) in ["HERSHEY", "SHARE", "LEKTON", "B612"].iter().enumerate() {
-        bakelite_button(&p, fbtn(i), name, i == font_sel, 0x7F4A_7C15 ^ (i as u32 * 0x9E37));
+    p.text(egui::pos2(fplate.left() - 8.0, plate_y0), egui::Align2::RIGHT_CENTER, "DISPLAY", egui::FontId::monospace(8.5), ink);
+    for (i, name) in ["DEC", "%", "HEX", "TRACE"].iter().enumerate() {
+        bakelite_button(&p, fbtn(i), name, i == mode, 0x7F4A_7C15 ^ (i as u32 * 0x9E37));
     }
 
     // SOURCE and CHANNEL knobs with red trim; windows: source on top, channel and value below
@@ -2561,7 +2658,13 @@ fn monitor_scope(
     grad_rounded(&p, swin, 2.0, Color32::from_rgb(4, 4, 4), Color32::from_rgb(24, 23, 21));
     p.text(swin.center(), egui::Align2::CENTER_CENTER, src_label, egui::FontId::monospace(13.0), Color32::from_rgb(236, 230, 214));
     win(egui::Rect::from_min_size(egui::pos2(x0, cy - 14.0), egui::vec2(68.0, 24.0)), format!("{:03}", shown + 1), "CH");
-    win(egui::Rect::from_min_size(egui::pos2(x0 + 82.0, cy - 14.0), egui::vec2(68.0, 24.0)), format!("{:03}", val(shown)), "VALUE");
+    win(egui::Rect::from_min_size(egui::pos2(x0 + 82.0, cy - 14.0), egui::vec2(68.0, 24.0)), match mode {
+            1 => format!("{}%", fmt(val(shown))),
+            2 => format!("{} h", fmt(val(shown))),
+            _ => format!("{:03}", val(shown)),
+        },
+        "VALUE",
+    );
 
     // pilot lamp: incandescent, glows with the power level (smooth falloff, no rings)
     shadow_disc(&p, lamp + egui::vec2(0.4, 1.0), 6.5, 3.0, 75);

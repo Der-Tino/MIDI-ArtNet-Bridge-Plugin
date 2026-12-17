@@ -15,7 +15,6 @@ mod artnet;
 mod bg;
 mod config;
 mod editor;
-mod hershey;
 pub mod i18n;
 mod reaper;
 mod usb;

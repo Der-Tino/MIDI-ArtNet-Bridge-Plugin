@@ -61,19 +61,12 @@
 - [x] Memory dashes look cut off at the ends: the glow strokes have square caps – draw the
       dash and its glow with rounded ends (capsules) so they fade out softly.
 
-## Emblem (Tinotronix logo) – next round
-- Tube behind the disc a bit bigger, the bulb on top too; keep the reflection
-- Socket flows straight into the tube: the black neck block as wide as the socket, no step
-- Socket top gets a half ellipse like its bottom, so it reads as round (not a child's oblique sketch)
-- Sine thinner again, smoother (less angular), running right to the edge of the disc
-- TINOTRONIX: diagonal AND a slight swing (arc) together, like the original's sweep
-
-## Scope – after the font test
-- Screen font decided: **Share Tech Mono** becomes the only one (drop Hershey / Lekton / B612
-  and their licences again, fixed font instead of the selector)
-- SCALE ILLUM: light the graticule unevenly like a real bulb – slightly brighter in the
-  middle, a soft falloff towards the edges; only on the illuminated grid, not on the dark one
-- The four FONT buttons get a new job (to be decided, see chat)
+## Scope – done in 1.2.0-beta.22
+- [x] Emblem: bigger tube and bulb, neck as wide as the socket and flowing into it, round
+      socket top, thinner smoother sine edge to edge, TINOTRONIX diagonal with a slight swing
+- [x] Share Tech Mono as the only screen font (Hershey / Lekton / B612 / Comic Mono removed)
+- [x] SCALE ILLUM lit like a bulb: brighter in the middle, softer towards the edges
+- [x] DISPLAY buttons: DEC / % / HEX / TRACE
 
 ## Ideas / to discuss
 

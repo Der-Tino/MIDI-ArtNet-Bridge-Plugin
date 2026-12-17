@@ -146,8 +146,10 @@ QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht –
   pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
   *Memory* markiert jeden Kanal, der schon einmal über 0 war – praktisch, wenn
   eine MIDI-Note auf dem falschen Kanal landet. *Einstellungen → Art-Net-Monitor → Phosphor* zeigt
-  ihn wie ein Oszilloskop: grüner Leuchtschirm mit Nachglühen, Überstrahlen, Scanlines und einem
-  Messgeräte-Front mit den Reglern *INTENSITY*, *FOCUS* und *SCALE ILLUM* (ziehen, Doppelklick = Standard).
+  ihn wie ein Oszilloskop: Röhre mit Nachglühen und Überstrahlen in einer Messgeräte-Front – *INTENSITY*
+  (schwache Spur bis überstrahlt), *FOCUS* (scharf in der Mitte), *SCALE ILLUM* (Rasterbeleuchtung),
+  Tasten *MEMORY* / *CLEAR* und ein *CHANNEL*-Drehknopf, der rastend durch die Kanäle geht und Kanal
+  und Wert im Fenster zeigt (Regler ziehen, Doppelklick = Standard; Hover oder Klick aufs Feld geht auch).
 
 ## Das Prinzip
 

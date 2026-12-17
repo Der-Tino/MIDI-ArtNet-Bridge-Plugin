@@ -2197,7 +2197,7 @@ pub struct UiPrefs {
     pub test_kinds: Vec<ChanKind>,
     /// Art-Net monitor drawn like an old oscilloscope (green phosphor, afterglow, Tek frame)
     pub phosphor: bool,
-    /// phosphor knobs: INTENSITY 0.2–1.6, FOCUS 0 (blurry) – 1 (sharp)
+    /// phosphor knobs: INTENSITY 0.15–3 (3 = blown out), FOCUS 0–1 (sharp at 0.5)
     pub phosphor_intensity: f32,
     pub phosphor_focus: f32,
     /// SCALE ILLUM: brightness of the graticule 0–1
@@ -2242,7 +2242,7 @@ impl Default for UiPrefs {
             test_kinds: default_test_kinds(),
             phosphor: false,
             phosphor_intensity: 1.0,
-            phosphor_focus: 0.7,
+            phosphor_focus: 0.5,
             phosphor_illum: 0.5,
         }
     }
@@ -2300,7 +2300,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
             "monitor" | "monitor_style" => p.phosphor = v.as_str() == "phosphor",
             "intensity" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {
-                    p.phosphor_intensity = x.clamp(0.2, 1.6);
+                    p.phosphor_intensity = x.clamp(0.15, 3.0);
                 }
             }
             "scale_illum" | "illum" => {

@@ -106,6 +106,9 @@ struct UiState {
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
     /// monitor: highlight channels that were used (memory)
     mon_memory: bool,
+    /// scope: channel selected with the big knob (0-based) and the knob's drag remainder
+    mon_ch: usize,
+    mon_knob_acc: f32,
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -1500,7 +1503,6 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
     let sel = st.mon_sel.and_then(|(ip, u)| sources.iter().find(|s| s.ip == ip && s.universe == u));
     let Some(s) = sel.or(sources.first()) else { return };
     let phosphor = st.prefs.phosphor;
-    let memory = st.mon_memory;
     // afterglow: shown value = max(now, previous · decay) – about a second to fade out
     let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
     let glow = st.mon_glow.entry((s.ip, s.universe)).or_insert_with(|| vec![0.0; config::DMX_SIZE]);
@@ -1512,10 +1514,11 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
     let glow = glow.clone();
 
     ui.add_space(6.0);
-    section(
-        ui,
-        &tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip),
-        |ui| {
+    let title = tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip);
+    section(ui, &title, |ui| {
+        if phosphor {
+            monitor_scope(ui, s, &glow, st);
+        } else {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut st.mon_memory, t("Memory", "Memory")).on_hover_text(t(
                     "Markiert jeden Kanal, der seit dem Löschen schon einmal über 0 war – zum Finden von Noten, \
@@ -1528,387 +1531,552 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 }
             });
             ui.add_space(4.0);
-
-            // ---- geometry ----
-            let pad = if phosphor { 40.0 } else { 0.0 }; // front panel + screen bezel
-            let foot = if phosphor { 62.0 } else { 0.0 }; // knob row below the screen
-            let w = ui.available_width() - 2.0 * pad;
-            let label_w = 34.0;
-            let cols: usize = if w >= 32.0 * 21.0 + label_w { 32 } else { 16 };
-            let cw = ((w - label_w) / cols as f32).clamp(19.0, 24.0);
-            let ch = 16.0;
-            let rows = config::DMX_SIZE.div_ceil(cols);
-            let top = 18.0; // line for the hovered channel
-            let inner = egui::vec2(label_w + cw * cols as f32, top + ch * rows as f32);
-            let (outer, resp) =
-                ui.allocate_exact_size(inner + egui::vec2(2.0 * pad, 2.0 * pad + foot), egui::Sense::hover());
-            let rect = egui::Rect::from_min_size(outer.min + egui::vec2(pad, pad), inner);
-            let grid_x0 = rect.min.x + label_w;
-            let grid_y0 = rect.min.y + top;
-            let grid = egui::Rect::from_min_size(
-                egui::pos2(grid_x0, grid_y0),
-                egui::vec2(cw * cols as f32, ch * rows as f32),
-            );
-            let cell_of = |i: usize| {
-                let (r, c) = (i / cols, i % cols);
-                egui::Rect::from_min_size(egui::pos2(grid_x0 + c as f32 * cw, grid_y0 + r as f32 * ch), egui::vec2(cw, ch))
-            };
-
-            // ---- knobs (phosphor): drag up/down, double-click = default ----
-            let mut intensity = st.prefs.phosphor_intensity;
-            let mut focus = st.prefs.phosphor_focus;
-            let mut illum = st.prefs.phosphor_illum;
-            let knob_r = 11.0;
-            let knob_y = outer.bottom() - foot / 2.0 - 8.0;
-            let knobs = [
-                (egui::pos2(outer.left() + 58.0, knob_y), "INTENSITY", 1usize),
-                (egui::pos2(outer.left() + 128.0, knob_y), "FOCUS", 0usize),
-                (egui::pos2(outer.left() + 198.0, knob_y), "SCALE ILLUM", 2usize),
-            ];
-            let mut knob_hover: Option<String> = None;
-            if phosphor {
-                for (c, name, which) in knobs {
-                    let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * knob_r + 14.0, 2.0 * knob_r + 14.0));
-                    let kr = ui.interact(r, ui.id().with(("knob", which)), egui::Sense::click_and_drag());
-                    let (v, lo, hi, def) = match which {
-                        0 => (&mut focus, 0.0, 1.0, 0.7),
-                        1 => (&mut intensity, 0.2, 1.6, 1.0),
-                        _ => (&mut illum, 0.0, 1.0, 0.5),
-                    };
-                    if kr.dragged() {
-                        let d = -kr.drag_delta().y + kr.drag_delta().x;
-                        *v = (*v + d * (hi - lo) / 160.0).clamp(lo, hi);
-                    }
-                    if kr.double_clicked() {
-                        *v = def;
-                    }
-                    if kr.drag_stopped() || kr.double_clicked() {
-                        st.prefs_dirty = true;
-                    }
-                    if kr.hovered() || kr.dragged() {
-                        knob_hover = Some(tf!(
-                            "{name} {:.0} % – ziehen, Doppelklick = Standard",
-                            "{name} {:.0} % – drag, double-click = default",
-                            (*v - lo) / (hi - lo) * 100.0
-                        ));
-                    }
-                }
-                st.prefs.phosphor_intensity = intensity;
-                st.prefs.phosphor_focus = focus;
-                st.prefs.phosphor_illum = illum;
-            }
-            let p = ui.painter_at(outer);
-
-            // ---- colours per style ----
-            // SCALE ILLUM = a small incandescent bulb lighting the etched graticule:
-            // off → dark lines, on → warm white
-            let mix = |a: [f32; 3], b: [f32; 3], k: f32| {
-                let k = k.clamp(0.0, 1.0);
-                Color32::from_rgb(
-                    (a[0] + (b[0] - a[0]) * k) as u8,
-                    (a[1] + (b[1] - a[1]) * k) as u8,
-                    (a[2] + (b[2] - a[2]) * k) as u8,
-                )
-            };
-            let warm = [255.0, 206.0, 140.0];
-            let (bg, thin_c, thick_c, label_c, text_hi, text_lo, info_c) = if phosphor {
-                (
-                    Color32::from_rgb(6, 20, 10),
-                    mix([2.0, 8.0, 4.0], warm, illum * 0.45),
-                    mix([2.0, 8.0, 4.0], warm, illum * 0.75),
-                    mix([55.0, 130.0, 72.0], warm, illum * 0.8),
-                    Color32::from_rgb(4, 30, 10),
-                    Color32::from_rgb(150, 255, 170),
-                    Color32::from_rgb(130, 255, 150),
-                )
-            } else {
-                (
-                    Color32::from_gray(48),
-                    Color32::from_gray(80),
-                    Color32::from_gray(150),
-                    Color32::from_gray(170),
-                    Color32::BLACK,
-                    Color32::WHITE,
-                    YELLOW,
-                )
-            };
-            // phosphor brightness of a cell, INTENSITY applied
-            let lvl = |i: usize| if phosphor { (glow[i] * intensity).min(1.0) } else { glow[i] };
-            let cell_col = |k: f32| {
-                if phosphor {
-                    Color32::from_rgb((18.0 + 120.0 * k) as u8, (60.0 + 195.0 * k) as u8, (28.0 + 122.0 * k) as u8)
-                } else {
-                    Color32::from_rgb(
-                        (70.0 + (0xF2 as f32 - 70.0) * k) as u8,
-                        (62.0 + (0xB7 as f32 - 62.0) * k) as u8,
-                        (30.0 + (0x05 as f32 - 30.0) * k) as u8,
-                    )
-                }
-            };
-            let seen_col = if phosphor { Color32::from_rgb(14, 40, 22) } else { Color32::from_rgb(0x1E, 0x4E, 0x5E) };
-            let screen = rect.expand(6.0);
-
-            // ---- instrument front (phosphor): shaded panel, recessed bezel, glass tube, knob row ----
-            if phosphor {
-                let ink = Color32::from_rgb(46, 44, 40);
-                let panel = outer.shrink(1.0);
-                // painted front panel: soft top-to-bottom shading, hairline edge
-                grad_rounded(&p, panel, 6.0, Color32::from_rgb(201, 196, 184), Color32::from_rgb(168, 163, 150));
-                p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 70)), egui::StrokeKind::Inside);
-                p.line_segment(
-                    [panel.left_top() + egui::vec2(6.0, 1.0), panel.right_top() + egui::vec2(-6.0, 1.0)],
-                    egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
-                );
-                // bezel: moulded plastic, slightly lit from above, soft drop shadow
-                let bezel = screen.expand(20.0);
-                for (g, a) in [(4.0, 14u8), (2.5, 22), (1.2, 30)] {
-                    p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
-                }
-                grad_rounded(&p, bezel, 5.0, Color32::from_rgb(232, 229, 219), Color32::from_rgb(200, 196, 184));
-                p.line_segment(
-                    [bezel.left_top() + egui::vec2(5.0, 0.8), bezel.right_top() + egui::vec2(-5.0, 0.8)],
-                    egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 120)),
-                );
-                // recess around the tube: dark at the top (shadow), lighter at the bottom
-                grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(118, 114, 104), Color32::from_rgb(186, 182, 170));
-                grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(10, 10, 9), Color32::from_rgb(34, 33, 30));
-                // the tube: brighter in the middle, darker towards the curved edges
-                radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(10, 30, 16), Color32::from_rgb(2, 9, 4));
-                // screws: brushed metal disc, thin slot
-                for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {
-                    let ctr = c + egui::vec2(
-                        if c.x < bezel.center().x { 7.0 } else { -7.0 },
-                        if c.y < bezel.center().y { 7.0 } else { -7.0 },
-                    );
-                    p.circle_filled(ctr + egui::vec2(0.4, 0.8), 4.4, Color32::from_rgba_unmultiplied(0, 0, 0, 50));
-                    shaded_disc(&p, ctr, 4.0, Color32::from_rgb(236, 234, 228), Color32::from_rgb(140, 138, 130));
-                    let d = egui::vec2(2.7, -2.7);
-                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.0_f32, Color32::from_rgb(70, 68, 62)));
-                    p.line_segment([ctr - d + egui::vec2(0.5, 0.5), ctr + d + egui::vec2(0.5, 0.5)], egui::Stroke::new(0.6_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)));
-                }
-                // knobs: satin black cap with soft highlight on a metal skirt
-                for (c, name, which) in knobs {
-                    let v = match which {
-                        0 => focus,
-                        1 => (intensity - 0.2) / 1.4,
-                        _ => illum,
-                    };
-                    for (g, a) in [(3.0, 18u8), (1.5, 34)] {
-                        p.circle_filled(c + egui::vec2(0.5, 2.0), knob_r + 4.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
-                    }
-                    shaded_disc(&p, c, knob_r + 4.0, Color32::from_rgb(214, 210, 200), Color32::from_rgb(120, 116, 106));
-                    shaded_disc(&p, c, knob_r, Color32::from_rgb(78, 78, 76), Color32::from_rgb(14, 14, 14));
-                    for n in 0..36 {
-                        let a = (n as f32 * 10.0).to_radians();
-                        let dir = egui::vec2(a.cos(), a.sin());
-                        p.line_segment(
-                            [c + dir * (knob_r - 2.2), c + dir * (knob_r - 0.4)],
-                            egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)),
-                        );
-                    }
-                    shaded_disc(&p, c, knob_r - 3.5, Color32::from_rgb(62, 62, 60), Color32::from_rgb(22, 22, 22));
-                    let a = (135.0_f32 + 270.0 * v.clamp(0.0, 1.0)).to_radians();
-                    let dir = egui::vec2(a.cos(), a.sin());
-                    p.line_segment(
-                        [c + dir * (knob_r - 7.5), c + dir * (knob_r - 1.0)],
-                        egui::Stroke::new(1.6_f32, Color32::from_rgb(226, 222, 210)),
-                    );
-                    p.text(
-                        egui::pos2(c.x, c.y + knob_r + 13.0),
-                        egui::Align2::CENTER_CENTER,
-                        name,
-                        egui::FontId::proportional(9.0),
-                        ink,
-                    );
-                }
-                // nameplate + incandescent pilot lamp
-                let plate = egui::pos2(outer.right() - 22.0, knob_y - 6.0);
-                p.text(plate, egui::Align2::RIGHT_CENTER, "DMX MONITOR", egui::FontId::proportional(15.0), ink);
-                p.text(
-                    plate + egui::vec2(0.0, 15.0),
-                    egui::Align2::RIGHT_CENTER,
-                    "ART-NET  ·  512 CH",
-                    egui::FontId::monospace(9.0),
-                    Color32::from_rgb(96, 92, 82),
-                );
-                let lamp = egui::pos2(outer.right() - 150.0, knob_y + 1.0);
-                shaded_disc(&p, lamp, 6.0, Color32::from_rgb(210, 206, 196), Color32::from_rgb(110, 106, 98));
-                for (r, a) in [(9.0, 14u8), (7.0, 26), (5.5, 44)] {
-                    p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, a));
-                }
-                shaded_disc(&p, lamp, 4.0, Color32::from_rgb(255, 246, 225), Color32::from_rgb(255, 190, 110));
-            }
-
-            // ---- screen content ----
-            if !phosphor {
-                p.rect_filled(grid, 0.0, bg);
-            }
-            for i in (0..config::DMX_SIZE).filter(|i| memory && s.seen[*i]) {
-                p.rect_filled(cell_of(i), 0.0, seen_col);
-            }
-            // bloom: soft halos around lit cells – wider and softer when out of focus
-            if phosphor {
-                // many thin, faint rings → a smooth falloff instead of visible steps
-                let step = 0.45 + (1.0 - focus) * 0.9;
-                let layers = 8;
-                for i in 0..config::DMX_SIZE {
-                    let k = lvl(i);
-                    if k < 0.02 {
-                        continue;
-                    }
-                    for l in (1..=layers).rev() {
-                        let grow = step * l as f32;
-                        let fall = 1.0 - l as f32 / (layers as f32 + 1.0);
-                        let alpha = (k * 16.0 * fall * fall).min(40.0) as u8;
-                        p.rect_filled(
-                            cell_of(i).expand(grow),
-                            grow + 1.5,
-                            Color32::from_rgba_unmultiplied(70, 255, 120, alpha),
-                        );
-                    }
-                }
-            }
-            for i in 0..config::DMX_SIZE {
-                let k = lvl(i);
-                if k > 0.004 {
-                    let r = if phosphor { cell_of(i).shrink(1.0 - focus.min(1.0)) } else { cell_of(i) };
-                    p.rect_filled(r, if phosphor { 2.0 } else { 0.0 }, cell_col(k));
-                }
-            }
-            // graticule
-            let thin = egui::Stroke::new(1.0_f32, thin_c);
-            let thick = egui::Stroke::new(2.0_f32, thick_c);
-            if phosphor {
-                // faint wide line under each graticule line = soft edge
-                let soft = egui::Stroke::new(3.5_f32, thin_c.gamma_multiply(0.35));
-                for c in 0..=cols {
-                    let x = grid_x0 + c as f32 * cw;
-                    p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid.bottom())], soft);
-                }
-                for r in 0..=rows {
-                    let y = grid_y0 + r as f32 * ch;
-                    p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid.right(), y)], soft);
-                }
-            }
-            for c in 0..=cols {
-                let x = grid_x0 + c as f32 * cw;
-                p.line_segment([egui::pos2(x, grid_y0), egui::pos2(x, grid.bottom())], if c % 4 == 0 { thick } else { thin });
-            }
-            for r in 0..=rows {
-                let y = grid_y0 + r as f32 * ch;
-                p.line_segment([egui::pos2(grid_x0, y), egui::pos2(grid.right(), y)], thin);
-            }
-            if memory {
-                let mc = if phosphor { Color32::from_rgb(90, 200, 110) } else { Color32::from_rgb(0x6E, 0xC8, 0xE6) };
-                for i in (0..config::DMX_SIZE).filter(|i| s.seen[*i]) {
-                    p.rect_stroke(cell_of(i).shrink(1.0), 1.0, egui::Stroke::new(1.0_f32, mc), egui::StrokeKind::Inside);
-                }
-            }
-            // text: out of focus = ghost copies around the sharp one
-            // phosphor: every glyph gets a soft edge (faint copies around it), wider when out of focus
-            let ghost = if phosphor { 0.6 + (1.0 - focus) * 1.6 } else { 0.0 };
-            let text = |pos: egui::Pos2, align: egui::Align2, txt: String, font: egui::FontId, col: Color32| {
-                if ghost > 0.0 {
-                    let gc = col.gamma_multiply(0.18);
-                    for d in [
-                        egui::vec2(ghost, 0.0),
-                        egui::vec2(-ghost, 0.0),
-                        egui::vec2(0.0, ghost),
-                        egui::vec2(0.0, -ghost),
-                        egui::vec2(ghost, ghost) * 0.7,
-                        egui::vec2(-ghost, -ghost) * 0.7,
-                    ] {
-                        p.text(pos + d, align, txt.clone(), font.clone(), gc);
-                    }
-                }
-                p.text(pos, align, txt, font, col);
-            };
-            for r in 0..rows {
-                text(
-                    egui::pos2(grid_x0 - 4.0, grid_y0 + r as f32 * ch + ch / 2.0),
-                    egui::Align2::RIGHT_CENTER,
-                    (r * cols + 1).to_string(),
-                    egui::FontId::monospace(10.0),
-                    label_c,
-                );
-            }
-            for i in 0..config::DMX_SIZE {
-                let v = if i < s.len { s.data[i] } else { 0 };
-                if v > 0 {
-                    text(
-                        cell_of(i).center(),
-                        egui::Align2::CENTER_CENTER,
-                        v.to_string(),
-                        egui::FontId::monospace(9.5),
-                        if lvl(i) > 0.5 { text_hi } else { text_lo },
-                    );
-                }
-            }
-
-            // ---- hovered channel ----
-            let hover = resp.hover_pos().and_then(|pos| {
-                let c = ((pos.x - grid_x0) / cw).floor();
-                let r = ((pos.y - grid_y0) / ch).floor();
-                (c >= 0.0 && (c as usize) < cols && r >= 0.0)
-                    .then(|| r as usize * cols + c as usize)
-                    .filter(|i| *i < config::DMX_SIZE)
-            });
-            let info = match (&knob_hover, hover) {
-                (Some(k), _) => k.clone(),
-                (None, Some(i)) => {
-                    let v = if i < s.len { s.data[i] } else { 0 };
-                    p.rect_stroke(
-                        cell_of(i),
-                        0.0,
-                        egui::Stroke::new(2.0_f32, if phosphor { text_lo } else { Color32::WHITE }),
-                        egui::StrokeKind::Inside,
-                    );
-                    let mut txt = tf!("DMX-Kanal {}  =  {v}  ({:.0} %)", "DMX channel {}  =  {v}  ({:.0} %)", i + 1, v as f32 / 2.55);
-                    if memory && s.seen[i] && v == 0 {
-                        txt.push_str(t("  · war schon an", "  · was on before"));
-                    }
-                    txt
-                }
-                (None, None) => t("Maus über ein Feld: Kanal und Wert", "Hover a cell: channel and value").into(),
-            };
-            let lit = hover.is_some() || knob_hover.is_some();
-            text(
-                egui::pos2(grid_x0, rect.min.y + top / 2.0 - 1.0),
-                egui::Align2::LEFT_CENTER,
-                info,
-                if phosphor { egui::FontId::monospace(12.0) } else { egui::FontId::proportional(13.0) },
-                if lit { info_c } else { label_c },
-            );
-
-            // ---- tube look: faint scanlines, curved-glass edge falloff, reflection ----
-            if phosphor {
-                let sp = ui.painter_at(screen);
-                let mut y = screen.top();
-                while y < screen.bottom() {
-                    sp.line_segment(
-                        [egui::pos2(screen.left(), y), egui::pos2(screen.right(), y)],
-                        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 16)),
-                    );
-                    y += 2.0;
-                }
-                // edges fall off smoothly (no rings): clear inner area → dark rim
-                rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 130));
-                // soft reflection on the glass, upper left
-                let refl = egui::Rect::from_min_size(
-                    screen.min + egui::vec2(10.0, 6.0),
-                    egui::vec2(screen.width() * 0.45, screen.height() * 0.22),
-                );
-                grad_rounded(
-                    &sp,
-                    refl,
-                    refl.height() / 2.0,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 0),
-                );
-            }
-        },
-    );
+            monitor_flat(ui, s, st.mon_memory);
+        }
+    });
     let _ = shared;
+}
+
+/// Plain 512-channel grid with hover readout
+fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
+    let n = config::DMX_SIZE;
+    let w = ui.available_width();
+    let label_w = 34.0;
+    let cols: usize = if w >= 32.0 * 21.0 + label_w { 32 } else { 16 };
+    let cw = ((w - label_w) / cols as f32).clamp(19.0, 24.0);
+    let ch = 16.0;
+    let rows = n.div_ceil(cols);
+    let top = 18.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(label_w + cw * cols as f32, top + ch * rows as f32), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    let gx = rect.min.x + label_w;
+    let gy = rect.min.y + top;
+    let cell = |i: usize| {
+        egui::Rect::from_min_size(egui::pos2(gx + (i % cols) as f32 * cw, gy + (i / cols) as f32 * ch), egui::vec2(cw, ch))
+    };
+    let val = |i: usize| if i < s.len { s.data[i] } else { 0 };
+    p.rect_filled(
+        egui::Rect::from_min_size(egui::pos2(gx, gy), egui::vec2(cw * cols as f32, ch * rows as f32)),
+        0.0,
+        Color32::from_gray(48),
+    );
+    for i in 0..n {
+        let v = val(i);
+        if v > 0 {
+            let k = v as f32 / 255.0;
+            p.rect_filled(
+                cell(i),
+                0.0,
+                Color32::from_rgb((70.0 + 172.0 * k) as u8, (62.0 + 121.0 * k) as u8, (30.0 - 25.0 * k) as u8),
+            );
+        } else if memory && s.seen[i] {
+            p.rect_filled(cell(i), 0.0, Color32::from_rgb(0x1E, 0x4E, 0x5E));
+        }
+    }
+    let thin = egui::Stroke::new(1.0_f32, Color32::from_gray(80));
+    let thick = egui::Stroke::new(2.0_f32, Color32::from_gray(150));
+    for c in 0..=cols {
+        let x = gx + c as f32 * cw;
+        p.line_segment([egui::pos2(x, gy), egui::pos2(x, gy + ch * rows as f32)], if c % 4 == 0 { thick } else { thin });
+    }
+    for r in 0..=rows {
+        let y = gy + r as f32 * ch;
+        p.line_segment([egui::pos2(gx, y), egui::pos2(gx + cw * cols as f32, y)], thin);
+    }
+    if memory {
+        for i in (0..n).filter(|i| s.seen[*i]) {
+            p.rect_stroke(cell(i).shrink(1.0), 1.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(0x6E, 0xC8, 0xE6)), egui::StrokeKind::Inside);
+        }
+    }
+    for r in 0..rows {
+        p.text(
+            egui::pos2(gx - 4.0, gy + r as f32 * ch + ch / 2.0),
+            egui::Align2::RIGHT_CENTER,
+            (r * cols + 1).to_string(),
+            egui::FontId::monospace(10.0),
+            Color32::from_gray(170),
+        );
+    }
+    for i in 0..n {
+        let v = val(i);
+        if v > 0 {
+            p.text(
+                cell(i).center(),
+                egui::Align2::CENTER_CENTER,
+                v.to_string(),
+                egui::FontId::monospace(9.5),
+                if v > 127 { Color32::BLACK } else { Color32::WHITE },
+            );
+        }
+    }
+    let hover = resp.hover_pos().and_then(|pos| {
+        let c = ((pos.x - gx) / cw).floor();
+        let r = ((pos.y - gy) / ch).floor();
+        (c >= 0.0 && (c as usize) < cols && r >= 0.0).then(|| r as usize * cols + c as usize).filter(|i| *i < n)
+    });
+    let info = match hover {
+        Some(i) => {
+            p.rect_stroke(cell(i), 0.0, egui::Stroke::new(2.0_f32, Color32::WHITE), egui::StrokeKind::Inside);
+            let v = val(i);
+            let mut txt = tf!("DMX-Kanal {}  =  {v}  ({:.0} %)", "DMX channel {}  =  {v}  ({:.0} %)", i + 1, v as f32 / 2.55);
+            if memory && s.seen[i] && v == 0 {
+                txt.push_str(t("  · war schon an", "  · was on before"));
+            }
+            txt
+        }
+        None => t("Maus über ein Feld: Kanal und Wert", "Hover a cell: channel and value").into(),
+    };
+    p.text(
+        egui::pos2(gx, rect.min.y + top / 2.0 - 1.0),
+        egui::Align2::LEFT_CENTER,
+        info,
+        egui::FontId::proportional(13.0),
+        if hover.is_some() { YELLOW } else { Color32::from_gray(150) },
+    );
+}
+
+/// Tiny deterministic random numbers for dirt and scratches (same every frame)
+struct Grain(u32);
+impl Grain {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 % 10_000) as f32 / 10_000.0
+    }
+}
+
+/// Wear on a surface: fine scratches and specks of dirt, denser towards the bottom
+fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, specks: usize, light: bool) {
+    let mut g = Grain(seed | 1);
+    for _ in 0..scratches {
+        let a = egui::pos2(r.left() + g.next() * r.width(), r.top() + g.next() * r.height());
+        let ang = (g.next() * 50.0 - 25.0 + if g.next() > 0.7 { 90.0 } else { 0.0 }).to_radians();
+        let len = 4.0 + g.next() * g.next() * 46.0;
+        let b = a + egui::vec2(ang.cos(), ang.sin()) * len;
+        let col = if light {
+            Color32::from_rgba_unmultiplied(255, 255, 255, (10.0 + g.next() * 22.0) as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 0, 0, (8.0 + g.next() * 18.0) as u8)
+        };
+        p.line_segment([a, b], egui::Stroke::new(0.5 + g.next() * 0.5, col));
+    }
+    for _ in 0..specks {
+        let y = g.next().sqrt(); // more towards the bottom
+        let c = egui::pos2(r.left() + g.next() * r.width(), r.top() + y * r.height());
+        let rr = 0.4 + g.next() * g.next() * 1.6;
+        let col = if light {
+            Color32::from_rgba_unmultiplied(200, 200, 190, (14.0 + g.next() * 30.0) as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(40, 32, 20, (18.0 + g.next() * 40.0) as u8)
+        };
+        p.circle_filled(c, rr, col);
+    }
+}
+
+/// Black knurled knob as on the scope, white index line; `cap` = red centre cap (big knobs)
+fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: bool, seed: u32) {
+    for (g, a) in [(3.0, 20u8), (1.6, 45), (0.6, 70)] {
+        p.circle_filled(c + egui::vec2(0.8, 2.2), r + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+    }
+    p.circle_filled(c, r, Color32::from_gray(16));
+    // knurling: fine ridges around the rim, lit from the top left
+    let ridges = (r * 3.2) as usize;
+    for n in 0..ridges {
+        let a = n as f32 / ridges as f32 * std::f32::consts::TAU;
+        let dir = egui::vec2(a.cos(), a.sin());
+        let lit = (0.5 - 0.5 * (a + 2.2).cos()).clamp(0.0, 1.0); // brighter towards the top left
+        let col = Color32::from_rgba_unmultiplied(170, 170, 165, (20.0 + 70.0 * lit) as u8);
+        p.line_segment([c + dir * (r - 3.2), c + dir * (r - 0.4)], egui::Stroke::new(0.9_f32, col));
+    }
+    // flat top face, matte
+    shaded_disc(p, c, r - 3.4, Color32::from_gray(44), Color32::from_gray(22));
+    p.circle_stroke(c, r - 3.4, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 120)));
+    let a = angle_deg.to_radians();
+    let dir = egui::vec2(a.cos(), a.sin());
+    if cap {
+        let cr = r * 0.45;
+        p.line_segment([c + dir * (cr + 2.0), c + dir * (r - 3.8)], egui::Stroke::new(2.0_f32, Color32::from_rgb(232, 228, 216)));
+        // red trim cap
+        p.circle_filled(c + egui::vec2(0.4, 1.0), cr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+        shaded_disc(p, c, cr, Color32::from_rgb(214, 62, 52), Color32::from_rgb(128, 20, 16));
+        p.circle_stroke(c, cr, egui::Stroke::new(0.8_f32, Color32::from_rgb(90, 12, 10)));
+        p.text(c, egui::Align2::CENTER_CENTER, "CH", egui::FontId::monospace(cr * 0.75), Color32::from_rgb(245, 236, 226));
+    } else {
+        p.line_segment([c + dir * (r * 0.15), c + dir * (r - 3.8)], egui::Stroke::new(1.8_f32, Color32::from_rgb(232, 228, 216)));
+    }
+    weathering(p, egui::Rect::from_center_size(c, egui::vec2(r, r) * 1.2), seed, 3, 2, true);
+}
+
+/// Yellowed bakelite push button; `down` = pressed / latched
+fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, seed: u32) {
+    let r = if down { r.translate(egui::vec2(0.0, 1.2)) } else { r };
+    if !down {
+        p.rect_filled(r.translate(egui::vec2(0.0, 1.8)), 2.5, Color32::from_rgba_unmultiplied(0, 0, 0, 70));
+    }
+    let (top, bot) = if down {
+        (Color32::from_rgb(206, 192, 142), Color32::from_rgb(222, 210, 164))
+    } else {
+        (Color32::from_rgb(240, 230, 186), Color32::from_rgb(208, 194, 144))
+    };
+    grad_rounded(p, r, 2.5, top, bot);
+    p.rect_stroke(r, 2.5, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(70, 56, 24, 110)), egui::StrokeKind::Inside);
+    if !down {
+        p.line_segment(
+            [r.left_top() + egui::vec2(3.0, 1.0), r.right_top() + egui::vec2(-3.0, 1.0)],
+            egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 240, 110)),
+        );
+    }
+    weathering(p, r, seed, 2, 4, false);
+    p.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(8.5), Color32::from_rgb(52, 46, 34));
+}
+
+/// The phosphor view: an instrument front with a CRT, knobs, a button strip and a channel knob
+fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st: &mut UiState) {
+    let n = config::DMX_SIZE;
+    let cols = 32usize;
+    let rows = n / cols;
+    let label_w = 32.0;
+    let side = 40.0;
+    let top_m = 46.0;
+    let foot = 88.0;
+    let avail = ui.available_width();
+    let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
+    let ch = 16.0;
+    let inner = egui::vec2(label_w + cw * cols as f32 + 6.0, ch * rows as f32 + 8.0);
+    let total = egui::vec2(inner.x + 2.0 * side, top_m + inner.y + 26.0 + foot);
+    let (outer, _) = ui.allocate_exact_size(total, egui::Sense::hover());
+    let rect = egui::Rect::from_min_size(outer.min + egui::vec2(side, top_m), inner);
+    let screen = rect.expand(6.0);
+    let bezel = screen.expand(20.0);
+    let gx = rect.min.x + label_w;
+    let gy = rect.min.y + 4.0;
+    let grid = egui::Rect::from_min_size(egui::pos2(gx, gy), egui::vec2(cw * cols as f32, ch * rows as f32));
+    let cell = |i: usize| {
+        egui::Rect::from_min_size(egui::pos2(gx + (i % cols) as f32 * cw, gy + (i / cols) as f32 * ch), egui::vec2(cw, ch))
+    };
+    let val = |i: usize| if i < s.len { s.data[i] } else { 0 };
+
+    // ---- controls (interaction first, painted below) ----
+    let id = ui.id().with("scope");
+    let cy = bezel.bottom() + (outer.bottom() - bezel.bottom()) / 2.0 - 6.0;
+    let mut intensity = st.prefs.phosphor_intensity;
+    let mut focus = st.prefs.phosphor_focus;
+    let mut illum = st.prefs.phosphor_illum;
+    let small_r = 12.0;
+    let knobs = [
+        (egui::pos2(outer.left() + 60.0, cy), "INTENSITY", 1usize),
+        (egui::pos2(outer.left() + 130.0, cy), "FOCUS", 0usize),
+        (egui::pos2(outer.left() + 200.0, cy), "SCALE ILLUM", 2usize),
+    ];
+    for (c, _, which) in knobs {
+        let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * small_r + 14.0, 2.0 * small_r + 14.0));
+        let kr = ui.interact(r, id.with(("knob", which)), egui::Sense::click_and_drag());
+        let (v, lo, hi, def) = match which {
+            0 => (&mut focus, 0.0, 1.0, 0.5),
+            1 => (&mut intensity, 0.15, 3.0, 1.0),
+            _ => (&mut illum, 0.0, 1.0, 0.5),
+        };
+        if kr.dragged() {
+            let d = -kr.drag_delta().y + kr.drag_delta().x;
+            *v = (*v + d * (hi - lo) / 180.0).clamp(lo, hi);
+        }
+        if kr.double_clicked() {
+            *v = def;
+        }
+        if kr.drag_stopped() || kr.double_clicked() {
+            st.prefs_dirty = true;
+        }
+    }
+    st.prefs.phosphor_intensity = intensity;
+    st.prefs.phosphor_focus = focus;
+    st.prefs.phosphor_illum = illum;
+
+    // pistachio button strip with MEMORY (latching) and CLEAR
+    let strip = egui::Rect::from_center_size(egui::pos2(outer.left() + 318.0, cy + 2.0), egui::vec2(132.0, 40.0));
+    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
+    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
+    let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
+    if mem_resp.clicked() {
+        st.mon_memory = !st.mon_memory;
+    }
+    let clr_resp = ui.interact(clr_r, id.with("clr"), egui::Sense::click());
+    if clr_resp.clicked() {
+        crate::monitor::clear_memory();
+    }
+    let clr_down = clr_resp.is_pointer_button_down_on();
+    let memory = st.mon_memory;
+
+    // big channel knob: detents, one channel per step
+    let big_r = 24.0;
+    let kc = egui::pos2(outer.right() - 196.0, cy);
+    let kr = ui.interact(
+        egui::Rect::from_center_size(kc, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
+        id.with("chknob"),
+        egui::Sense::click_and_drag(),
+    );
+    if kr.dragged() {
+        st.mon_knob_acc += kr.drag_delta().x - kr.drag_delta().y;
+    }
+    const DETENT: f32 = 9.0;
+    while st.mon_knob_acc >= DETENT {
+        st.mon_knob_acc -= DETENT;
+        st.mon_ch = (st.mon_ch + 1).min(n - 1);
+    }
+    while st.mon_knob_acc <= -DETENT {
+        st.mon_knob_acc += DETENT;
+        st.mon_ch = st.mon_ch.saturating_sub(1);
+    }
+    // mouse over the screen still works; a click sets the knob there
+    let gr = ui.interact(grid, id.with("grid"), egui::Sense::click());
+    let hovered = gr.hover_pos().and_then(|pos| {
+        let c = ((pos.x - gx) / cw).floor();
+        let r = ((pos.y - gy) / ch).floor();
+        (c >= 0.0 && (c as usize) < cols && r >= 0.0).then(|| r as usize * cols + c as usize).filter(|i| *i < n)
+    });
+    if gr.clicked() {
+        if let Some(i) = hovered {
+            st.mon_ch = i;
+        }
+    }
+    let shown = hovered.unwrap_or(st.mon_ch);
+
+    let p = ui.painter_at(outer);
+
+    // ---- colours ----
+    // focus has its sweet spot in the middle; either way off makes it soft
+    let blur = ((focus - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+    // beam: dim blue-green → cyan → (overdriven) white
+    let beam = |b: f32| {
+        let b = b.max(0.0);
+        let lo = [8.0, 30.0, 40.0];
+        let mid = [92.0, 214.0, 238.0];
+        let hi = [246.0, 255.0, 255.0];
+        let (a, z, k) = if b <= 1.0 { (lo, mid, b) } else { (mid, hi, ((b - 1.0) / 1.2).min(1.0)) };
+        Color32::from_rgb(
+            (a[0] + (z[0] - a[0]) * k) as u8,
+            (a[1] + (z[1] - a[1]) * k) as u8,
+            (a[2] + (z[2] - a[2]) * k) as u8,
+        )
+    };
+    let warm = |k: f32, dark: [f32; 3]| {
+        let k = k.clamp(0.0, 1.0);
+        let w = [255.0, 206.0, 140.0];
+        Color32::from_rgb(
+            (dark[0] + (w[0] - dark[0]) * k) as u8,
+            (dark[1] + (w[1] - dark[1]) * k) as u8,
+            (dark[2] + (w[2] - dark[2]) * k) as u8,
+        )
+    };
+    let ink = Color32::from_rgb(44, 42, 38);
+
+    // ---- front panel ----
+    let panel = outer.shrink(1.0);
+    grad_rounded(&p, panel, 6.0, Color32::from_rgb(199, 194, 182), Color32::from_rgb(166, 161, 148));
+    p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 80)), egui::StrokeKind::Inside);
+    p.line_segment(
+        [panel.left_top() + egui::vec2(6.0, 1.0), panel.right_top() + egui::vec2(-6.0, 1.0)],
+        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+    );
+    weathering(&p, panel.shrink(4.0), 0x5EED_0001, 70, 140, false);
+    weathering(&p, panel.shrink(4.0), 0x5EED_0002, 25, 0, true);
+    // nameplate + incandescent pilot lamp, top right
+    let plate_y = outer.top() + (bezel.top() - outer.top()) / 2.0;
+    p.text(
+        egui::pos2(outer.right() - 22.0, plate_y),
+        egui::Align2::RIGHT_CENTER,
+        "DMX-512 MONITOR  ·  ART-NET",
+        egui::FontId::monospace(10.0),
+        ink,
+    );
+    let lamp = egui::pos2(outer.left() + 24.0, plate_y);
+    shaded_disc(&p, lamp, 5.5, Color32::from_rgb(196, 192, 182), Color32::from_rgb(110, 106, 98));
+    for (r, a) in [(9.0, 12u8), (7.0, 24), (5.0, 40)] {
+        p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, a));
+    }
+    shaded_disc(&p, lamp, 3.6, Color32::from_rgb(255, 244, 222), Color32::from_rgb(255, 188, 108));
+    p.text(egui::pos2(lamp.x + 12.0, plate_y), egui::Align2::LEFT_CENTER, "POWER", egui::FontId::monospace(8.5), ink);
+
+    // ---- bezel and tube ----
+    for (g, a) in [(4.0, 14u8), (2.5, 22), (1.2, 30)] {
+        p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+    }
+    grad_rounded(&p, bezel, 5.0, Color32::from_rgb(230, 227, 217), Color32::from_rgb(198, 194, 182));
+    weathering(&p, bezel, 0x5EED_0003, 18, 60, false);
+    grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(112, 108, 98), Color32::from_rgb(184, 180, 168));
+    grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(8, 8, 8), Color32::from_rgb(32, 31, 28));
+    radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(8, 30, 38), Color32::from_rgb(2, 9, 12));
+    let sp = ui.painter_at(screen);
+
+    // graticule (lit only by SCALE ILLUM; the phosphor is drawn over it)
+    let thin_c = warm(illum * 0.42, [3.0, 10.0, 13.0]);
+    let thick_c = warm(illum * 0.7, [3.0, 10.0, 13.0]);
+    if illum > 0.05 {
+        let soft = egui::Stroke::new(3.5_f32, thin_c.gamma_multiply(0.3));
+        for c in 0..=cols {
+            let x = gx + c as f32 * cw;
+            sp.line_segment([egui::pos2(x, gy), egui::pos2(x, grid.bottom())], soft);
+        }
+    }
+    for c in 0..=cols {
+        let x = gx + c as f32 * cw;
+        sp.line_segment(
+            [egui::pos2(x, gy), egui::pos2(x, grid.bottom())],
+            egui::Stroke::new(if c % 4 == 0 { 1.8_f32 } else { 1.0 }, if c % 4 == 0 { thick_c } else { thin_c }),
+        );
+    }
+    for r in 0..=rows {
+        let y = gy + r as f32 * ch;
+        sp.line_segment([egui::pos2(gx, y), egui::pos2(grid.right(), y)], egui::Stroke::new(1.0_f32, thin_c));
+    }
+
+    // ---- phosphor ----
+    let lvl = |i: usize| glow[i] * intensity;
+    if memory {
+        for i in (0..n).filter(|i| s.seen[*i]) {
+            sp.rect_filled(cell(i).shrink(1.0), 1.0, beam(0.16 * intensity));
+        }
+    }
+    // bloom: thin faint rings, wider when out of focus or overdriven
+    let step = 0.45 + blur * 1.3 + (intensity - 1.0).max(0.0) * 0.5;
+    for i in 0..n {
+        let k = lvl(i);
+        if k < 0.02 {
+            continue;
+        }
+        let bc = beam(k.min(2.2));
+        for l in (1..=8).rev() {
+            let grow = step * l as f32;
+            let fall = 1.0 - l as f32 / 9.0;
+            let alpha = (k.min(2.5) * 15.0 * fall * fall).min(60.0) as u8;
+            sp.rect_filled(cell(i).expand(grow), grow + 1.5, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
+        }
+    }
+    for i in 0..n {
+        let k = lvl(i);
+        if k > 0.01 {
+            sp.rect_filled(cell(i).shrink(1.0 + blur), 2.0, beam(k));
+        }
+    }
+    // characters are written by the beam too: soft edge, wider out of focus
+    let ghost = 0.35 + blur * 2.0;
+    let text = |pos: egui::Pos2, align: egui::Align2, txt: String, size: f32, col: Color32| {
+        let font = egui::FontId::monospace(size);
+        let gc = col.gamma_multiply(0.2);
+        for d in [
+            egui::vec2(ghost, 0.0),
+            egui::vec2(-ghost, 0.0),
+            egui::vec2(0.0, ghost),
+            egui::vec2(0.0, -ghost),
+        ] {
+            sp.text(pos + d, align, txt.clone(), font.clone(), gc);
+        }
+        sp.text(pos, align, txt, font, col);
+    };
+    for r in 0..rows {
+        text(
+            egui::pos2(gx - 4.0, gy + r as f32 * ch + ch / 2.0),
+            egui::Align2::RIGHT_CENTER,
+            (r * cols + 1).to_string(),
+            10.0,
+            beam(0.62 * intensity),
+        );
+    }
+    for i in 0..n {
+        let v = val(i);
+        if v > 0 {
+            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, beam(0.95 * intensity + 0.3));
+        }
+    }
+    // selected / hovered channel: a beam-drawn frame
+    sp.rect_stroke(cell(shown), 1.0, egui::Stroke::new(1.6_f32, beam(0.9 * intensity + 0.4)), egui::StrokeKind::Inside);
+
+    // ---- glass: faint scanlines, curved edge falloff, dust, scratches, smudge ----
+    let mut y = screen.top();
+    while y < screen.bottom() {
+        sp.line_segment(
+            [egui::pos2(screen.left(), y), egui::pos2(screen.right(), y)],
+            egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 14)),
+        );
+        y += 2.0;
+    }
+    rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+    weathering(&sp, screen, 0x5EED_0004, 14, 70, true);
+    let mut g = Grain(0x5EED_0005);
+    for _ in 0..3 {
+        let c = egui::pos2(screen.left() + g.next() * screen.width(), screen.top() + g.next() * screen.height());
+        sp.circle_filled(c, 18.0 + g.next() * 30.0, Color32::from_rgba_unmultiplied(255, 255, 255, 3));
+    }
+
+    // screws
+    for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {
+        let ctr = c + egui::vec2(
+            if c.x < bezel.center().x { 7.0 } else { -7.0 },
+            if c.y < bezel.center().y { 7.0 } else { -7.0 },
+        );
+        p.circle_filled(ctr + egui::vec2(0.4, 0.8), 4.4, Color32::from_rgba_unmultiplied(0, 0, 0, 50));
+        shaded_disc(&p, ctr, 4.0, Color32::from_rgb(214, 212, 204), Color32::from_rgb(128, 126, 118));
+        let d = egui::vec2(2.7, -2.4);
+        p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.0_f32, Color32::from_rgb(64, 62, 56)));
+    }
+
+    // ---- knob row ----
+    for (c, name, which) in knobs {
+        let v = match which {
+            0 => focus,
+            1 => (intensity - 0.15) / 2.85,
+            _ => illum,
+        };
+        scope_knob(&p, c, small_r, 135.0 + 270.0 * v.clamp(0.0, 1.0), false, 0x5EED_0100 + which as u32);
+        p.text(egui::pos2(c.x, c.y + small_r + 13.0), egui::Align2::CENTER_CENTER, name, egui::FontId::monospace(8.5), ink);
+    }
+    // pistachio anodised strip (shiny, brushed) with bakelite buttons
+    for (g, a) in [(2.0, 18u8), (1.0, 34)] {
+        p.rect_filled(strip.translate(egui::vec2(0.0, 1.2)).expand(g), 3.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+    }
+    grad_rounded(&p, strip, 3.0, Color32::from_rgb(196, 214, 176), Color32::from_rgb(140, 162, 124));
+    {
+        let mut g = Grain(0x5EED_0200);
+        let mut yy = strip.top() + 1.0;
+        while yy < strip.bottom() - 1.0 {
+            let col = if g.next() > 0.5 {
+                Color32::from_rgba_unmultiplied(255, 255, 255, (8.0 + g.next() * 14.0) as u8)
+            } else {
+                Color32::from_rgba_unmultiplied(0, 0, 0, (6.0 + g.next() * 10.0) as u8)
+            };
+            p.line_segment([egui::pos2(strip.left() + 2.0, yy), egui::pos2(strip.right() - 2.0, yy)], egui::Stroke::new(0.6_f32, col));
+            yy += 1.3;
+        }
+        // anodised sheen: a soft band of light across the upper third
+        let band = egui::Rect::from_min_max(strip.min + egui::vec2(2.0, 2.0), egui::pos2(strip.right() - 2.0, strip.top() + strip.height() * 0.4));
+        grad_rounded(&p, band, 2.0, Color32::from_rgba_premultiplied(40, 40, 40, 40), Color32::TRANSPARENT);
+    }
+    p.rect_stroke(strip, 3.0, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)), egui::StrokeKind::Inside);
+    bakelite_button(&p, mem_r, "MEMORY", memory, 0x5EED_0300);
+    bakelite_button(&p, clr_r, "CLEAR", clr_down, 0x5EED_0301);
+
+    // channel knob with red trim + window showing channel and value
+    scope_knob(&p, kc, big_r, -90.0 + (st.mon_ch % 24) as f32 * 15.0, true, 0x5EED_0400);
+    p.text(egui::pos2(kc.x, kc.y + big_r + 12.0), egui::Align2::CENTER_CENTER, "CHANNEL", egui::FontId::monospace(8.5), ink);
+    let win = |r: egui::Rect, txt: String, caption: &str| {
+        p.rect_filled(r.expand(1.5), 3.0, Color32::from_rgb(120, 116, 106));
+        grad_rounded(&p, r, 2.0, Color32::from_rgb(4, 4, 4), Color32::from_rgb(24, 23, 21));
+        p.line_segment([r.left_top() + egui::vec2(2.0, 1.0), r.right_top() + egui::vec2(-2.0, 1.0)], egui::Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 160)));
+        p.text(r.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::monospace(15.0), Color32::from_rgb(236, 230, 214));
+        p.text(egui::pos2(r.center().x, r.bottom() + 11.0), egui::Align2::CENTER_CENTER, caption, egui::FontId::monospace(8.5), ink);
+    };
+    let wy = kc.y - 4.0;
+    win(
+        egui::Rect::from_center_size(egui::pos2(kc.x + big_r + 46.0, wy), egui::vec2(46.0, 24.0)),
+        format!("{:03}", shown + 1),
+        "CH",
+    );
+    win(
+        egui::Rect::from_center_size(egui::pos2(kc.x + big_r + 104.0, wy), egui::vec2(46.0, 24.0)),
+        format!("{:03}", val(shown)),
+        "VALUE",
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1972,20 +2140,26 @@ fn radial_rounded(p: &egui::Painter, r: egui::Rect, rad: f32, centre: egui::Pos2
 
 /// Dark falloff from an inner rounded rect (clear) out to the edge (colour) – curved glass
 fn rim_fade(p: &egui::Painter, r: egui::Rect, rad: f32, edge: Color32) {
-    let inner = rounded_poly(r.shrink2(egui::vec2(r.width() * 0.16, r.height() * 0.2)), rad * 3.0);
-    let outer = rounded_poly(r, rad);
+    let big = r.width().min(r.height()) * 0.4;
+    let rings = [
+        (rounded_poly(r.shrink2(egui::vec2(r.width() * 0.2, r.height() * 0.24)), big), Color32::TRANSPARENT),
+        (rounded_poly(r.shrink2(egui::vec2(r.width() * 0.08, r.height() * 0.1)), big * 0.6), edge.gamma_multiply(0.3)),
+        (rounded_poly(r, rad), edge),
+    ];
     let mut m = egui::Mesh::default();
-    for q in &inner {
-        m.colored_vertex(*q, Color32::TRANSPARENT);
+    for (pts, col) in &rings {
+        for q in pts {
+            m.colored_vertex(*q, *col);
+        }
     }
-    for q in &outer {
-        m.colored_vertex(*q, edge);
-    }
-    let n = inner.len() as u32;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        m.add_triangle(i, j, n + i);
-        m.add_triangle(j, n + j, n + i);
+    let n = rings[0].0.len() as u32;
+    for ring in 0..2u32 {
+        let (a0, b0) = (ring * n, (ring + 1) * n);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            m.add_triangle(a0 + i, a0 + j, b0 + i);
+            m.add_triangle(a0 + j, b0 + j, b0 + i);
+        }
     }
     p.add(egui::Shape::mesh(m));
 }

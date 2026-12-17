@@ -25,6 +25,16 @@
       VST3, installs to `%COMMONPROGRAMFILES%\CLAP` / `\VST3` (admin) or the user folder,
       adds an uninstaller, leaves the config folder (`Documents\DMX-Bridge`) alone. The ZIP
       stays. Unsigned at first → SmartScreen warning; code signing costs money per year.
+      **Upgrades must carry old installs over cleanly:**
+      - remove plugin files from older versions / older names (e.g. a previous
+        `DMX Bridge.clap` / `.vst3` in the other folder, or in the user folder when the new one
+        goes system-wide) so Reaper does not list two copies;
+      - migrate the config folder once, with a backup (`DMX-Bridge/backup-<version>/`) first:
+        `oberflaeche.txt` → `ui.txt`, German keys → English keys, drop leftovers that no longer
+        do anything (`address_view`, `gemeinsam=` / `shared=` in patch files), refresh the
+        generic templates; a `version.txt` in the config folder says what was migrated;
+      - the same migration also runs inside the plugin on first start (for ZIP users), the
+        installer only triggers it early – one code path, no surprises.
 - [ ] **macOS installer** (`.pkg`) together with the next full release – without an Apple
       developer account ($99/year, notarization) Gatekeeper still warns.
 

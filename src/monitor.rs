@@ -83,6 +83,9 @@ pub struct Monitor {
     pub local_ips: Mutex<Vec<Ipv4Addr>>,
     running: AtomicBool,
     last_view_ms: AtomicU64,
+    /// diagnostics: all UDP packets on 6454 / of them ArtDmx
+    pub rx_packets: AtomicU64,
+    pub rx_dmx: AtomicU64,
 }
 
 fn now_ms() -> u64 {
@@ -187,7 +190,9 @@ fn listen(m: Arc<Monitor>) {
             }
         };
         let SocketAddr::V4(from) = from else { continue };
+        m.rx_packets.fetch_add(1, Relaxed);
         if let Some((universe, data)) = parse_dmx(&buf[..n]) {
+            m.rx_dmx.fetch_add(1, Relaxed);
             record(&m, *from.ip(), universe, data);
         }
         tick_rates(&m);
@@ -276,6 +281,11 @@ pub fn universe_label(u: u16) -> String {
 pub fn listening_text(m: &Monitor) -> String {
     match m.error.lock().ok().and_then(|g| g.clone()) {
         Some(e) => e,
-        None => t("lauscht auf UDP-Port 6454", "listening on UDP port 6454").into(),
+        None => tf!(
+            "lauscht auf UDP-Port 6454 · {} Pakete empfangen, davon {} DMX",
+            "listening on UDP port 6454 · {} packets received, {} of them DMX",
+            m.rx_packets.load(Relaxed),
+            m.rx_dmx.load(Relaxed)
+        ),
     }
 }

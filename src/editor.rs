@@ -1407,6 +1407,7 @@ fn stage_tile(
 #[allow(clippy::too_many_arguments)]
 /// Art-Net monitor: who sends what on the network
 fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st: &mut UiState) {
+    let out_rate = st.rate;
     let m = crate::monitor::touch();
     let sources: Vec<crate::monitor::Source> = m.sources.lock().map(|g| g.clone()).unwrap_or_default();
     // this bridge's own output, per universe – visible even when it goes out by unicast or USB
@@ -1562,7 +1563,17 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st:
     };
     section(ui, &title, |ui| {
         if phosphor {
-            monitor_scope(ui, s, &glow, st);
+            // the scope's SOURCE button steps through these; LINK lights when the source is alive
+            let keys: Vec<(std::net::Ipv4Addr, u16)> =
+                internal.iter().chain(sources.iter()).map(|x| (x.ip, x.universe)).collect();
+            let internal_src = s.ip == crate::monitor::INTERNAL_IP;
+            let linked = if internal_src { out_rate > 0.5 } else { s.active() };
+            let label = if internal_src {
+                format!("BRIDGE OUT · U{}", s.universe)
+            } else {
+                format!("{} · U{}", s.ip, s.universe)
+            };
+            monitor_scope(ui, s, &glow, st, &keys, linked, &label);
         } else {
             ui.horizontal_wrapped(|ui| {
                 let mut mem_on = !st.mon_memory_off;
@@ -1800,7 +1811,15 @@ fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, se
 }
 
 /// The phosphor view: an instrument front with a CRT, knobs, a button strip and a channel knob
-fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st: &mut UiState) {
+fn monitor_scope(
+    ui: &mut egui::Ui,
+    s: &crate::monitor::Source,
+    glow: &[f32],
+    st: &mut UiState,
+    keys: &[(std::net::Ipv4Addr, u16)],
+    linked: bool,
+    src_label: &str,
+) {
     let n = config::DMX_SIZE;
     let cols = 32usize;
     let rows = n / cols;
@@ -1862,9 +1881,16 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     st.prefs.phosphor_illum = illum;
 
     // pistachio button strip with MEMORY (latching) and CLEAR
-    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 340.0, cy + 2.0), egui::vec2(196.0, 62.0));
-    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(42.0, 0.0), egui::vec2(62.0, 26.0));
-    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(42.0, 0.0), egui::vec2(62.0, 26.0));
+    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 366.0, cy + 2.0), egui::vec2(252.0, 62.0));
+    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(78.0, 0.0), egui::vec2(62.0, 26.0));
+    let clr_r = egui::Rect::from_center_size(strip.center(), egui::vec2(62.0, 26.0));
+    let src_r = egui::Rect::from_center_size(strip.center() + egui::vec2(78.0, 0.0), egui::vec2(62.0, 26.0));
+    let src_resp = ui.interact(src_r, id.with("src"), egui::Sense::click());
+    if src_resp.clicked() && !keys.is_empty() {
+        let cur = keys.iter().position(|k| *k == (s.ip, s.universe)).unwrap_or(0);
+        st.mon_sel = Some(keys[(cur + 1) % keys.len()]);
+    }
+    let src_down = src_resp.is_pointer_button_down_on();
     let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
     if mem_resp.clicked() {
         st.mon_memory_off = !st.mon_memory_off;
@@ -1878,7 +1904,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
 
     // big channel knob: detents, one channel per step
     let big_r = 24.0;
-    let kc = egui::pos2(bezel.right() - 250.0, cy);
+    let kc = egui::pos2(bezel.right() - 232.0, cy);
     let kr = ui.interact(
         egui::Rect::from_center_size(kc, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
         id.with("chknob"),
@@ -1972,6 +1998,23 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true, 1.0);
     // nameplate + incandescent pilot lamp, top right
     let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
+    // LINK lamp (like the scope's TRIG'D lamp) + small window with what is being watched
+    let link = egui::pos2(bezel.left() + 6.0, plate_y);
+    soft_disc(&p, link + egui::vec2(0.3, 0.8), 5.6, Color32::from_rgba_unmultiplied(0, 0, 0, 60), 1.2);
+    soft_disc(&p, link, 4.8, Color32::from_rgb(166, 162, 152), 0.7);
+    let on = if linked { pwr } else { 0.0 };
+    let mixc = |a: [f32; 3], b: [f32; 3]| {
+        Color32::from_rgb((a[0] + (b[0] - a[0]) * on) as u8, (a[1] + (b[1] - a[1]) * on) as u8, (a[2] + (b[2] - a[2]) * on) as u8)
+    };
+    radial_disc(&p, link, 3.3, mixc([132.0, 124.0, 110.0], [255.0, 246.0, 222.0]), mixc([88.0, 82.0, 72.0], [255.0, 172.0, 86.0]));
+    if on > 0.02 {
+        glow_disc(&p, link, 10.0, Color32::from_rgba_unmultiplied(255, 196, 120, (60.0 * on) as u8));
+    }
+    p.text(egui::pos2(link.x + 10.0, plate_y), egui::Align2::LEFT_CENTER, "LINK", egui::FontId::monospace(8.5), ink);
+    let swin = egui::Rect::from_min_size(egui::pos2(link.x + 40.0, plate_y - 8.0), egui::vec2(168.0, 16.0));
+    p.rect_filled(swin.expand(1.2), 2.5, Color32::from_rgb(120, 116, 106));
+    grad_rounded(&p, swin, 2.0, Color32::from_rgb(4, 4, 4), Color32::from_rgb(24, 23, 21));
+    p.text(swin.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, src_label, egui::FontId::monospace(10.0), Color32::from_rgb(232, 226, 210));
     p.text(
         egui::pos2(bezel.right(), plate_y),
         egui::Align2::RIGHT_CENTER,
@@ -2171,6 +2214,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     p.rect_stroke(strip, 3.0, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)), egui::StrokeKind::Inside);
     bakelite_button(&p, mem_r, "MEMORY", memory, 0x3C6E_F372);
     bakelite_button(&p, clr_r, "CLEAR", clr_down, 0xA54F_F53A);
+    bakelite_button(&p, src_r, "SOURCE", src_down, 0x510E_527F);
 
     // channel knob with red trim + window showing channel and value
     scope_knob(&p, kc, big_r, -90.0 + (st.mon_ch % 24) as f32 * 15.0, true, 0x5EED_0400);

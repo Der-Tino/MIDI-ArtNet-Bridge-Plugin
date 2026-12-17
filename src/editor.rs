@@ -2298,11 +2298,16 @@ fn monitor_scope(
             return;
         }
         let bc = beam(k.min(2.2));
-        for l in (1..=8).rev() {
-            let grow = step * l as f32;
-            let fall = 1.0 - l as f32 / 9.0;
-            let alpha = (k.min(2.5) * 15.0 * fall * fall).min(60.0) as u8;
-            sp.rect_filled(r.expand(grow), grow + round, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
+        // 14 thin rings, gaussian-like falloff: reads as a blur, not as steps
+        let rings = 14;
+        let reach = step * 8.0;
+        for l in (1..=rings).rev() {
+            let t = l as f32 / rings as f32;
+            let grow = reach * t;
+            let fall = (-t * t * 3.2).exp();
+            let alpha = (k.min(2.5) * 9.0 * fall).min(36.0) as u8;
+            let rad = (r.height().min(r.width()) / 2.0).min(round + grow) + grow * 0.6;
+            sp.rect_filled(r.expand(grow), rad, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
         }
     };
     // glow centred on a drawn line: spreads inwards and outwards alike
@@ -2313,12 +2318,15 @@ fn monitor_scope(
         let bc = beam(k.min(2.2));
         // rings at growing distance on both sides of the line, each with a matching corner radius
         let half_in = (r.width().min(r.height()) / 2.0 - 0.5).max(0.0);
-        for l in (1..=7).rev() {
-            let d = step * l as f32 * 0.7;
-            let fall = 1.0 - l as f32 / 8.0;
-            let alpha = (k.min(2.0) * 22.0 * fall * fall).min(64.0) as u8;
+        let rings = 12;
+        let reach = step * 5.0;
+        for l in (1..=rings).rev() {
+            let t = l as f32 / rings as f32;
+            let d = reach * t;
+            let fall = (-t * t * 3.0).exp();
+            let alpha = (k.min(2.0) * 14.0 * fall).min(44.0) as u8;
             let col = Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha);
-            let w = step * 0.9 + 0.6;
+            let w = reach / rings as f32 + 0.8;
             sp.rect_stroke(r.expand(d), round + d, egui::Stroke::new(w, col), egui::StrokeKind::Middle);
             if d < half_in {
                 sp.rect_stroke(r.shrink(d), (round - d).max(1.0), egui::Stroke::new(w, col), egui::StrokeKind::Middle);
@@ -2336,14 +2344,19 @@ fn monitor_scope(
             let b = c + egui::vec2(half, 0.0);
             let soft = blur + (0.12 + 0.5 * blur) * edge(c);
             if mb > 0.02 {
+                // a capsule (rounded ends) with a soft halo of thin capsules around it
                 let gc = beam(mb.min(2.0));
-                for (w, al) in [(5.0 + 3.0 * soft, 18.0), (3.0 + 2.0 * soft, 34.0)] {
-                    sp.line_segment(
-                        [a, b],
-                        egui::Stroke::new(w, Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (al * mb.min(1.5)) as u8)),
-                    );
+                let core = egui::Rect::from_two_pos(a, b).expand2(egui::vec2(0.7, 0.7));
+                let rings = 10;
+                let reach = 3.0 + 3.0 * soft;
+                for l in (1..=rings).rev() {
+                    let t = l as f32 / rings as f32;
+                    let g = reach * t;
+                    let fall = (-t * t * 3.0).exp();
+                    let al = (mb.min(1.5) * 16.0 * fall) as u8;
+                    sp.rect_filled(core.expand(g), 0.7 + g, Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), al));
                 }
-                sp.line_segment([a, b], egui::Stroke::new(1.4_f32, beam_t(mb * 1.3)));
+                sp.rect_filled(core, 0.7, beam_t(mb * 1.3));
                 // driven hard, the dash blooms like the characters
                 if mb > 0.9 {
                     bloom(egui::Rect::from_two_pos(a, b).expand2(egui::vec2(0.0, 0.7)), (mb - 0.9) * 0.75);
@@ -2368,16 +2381,20 @@ fn monitor_scope(
         // a real tube focuses worse towards its edge; the beam smears a little sideways
         // sweet spot: crisp; away from it: ghosting, a sideways smear and more blur at the edge
         let ghost = blur * 2.0 + (0.15 + blur) * edge(pos) * 0.8;
-        if ghost > 0.15 {
-            let gc = col.gamma_multiply(0.2);
-            let smear = 1.0 + 0.3 * blur.min(1.0);
-            for d in [
-                egui::vec2(ghost * smear, 0.0),
-                egui::vec2(-ghost * smear, 0.0),
-                egui::vec2(0.0, ghost),
-                egui::vec2(0.0, -ghost),
-            ] {
-                sp.text(pos + d, align, txt.clone(), font.clone(), gc);
+        let smear = 1.0 + 0.3 * blur.min(1.0);
+        // a faint halo is always there (phosphor spreads a little), stronger out of focus
+        let rings: &[(f32, f32)] = if ghost > 0.15 { &[(1.0, 0.13), (0.55, 0.16)] } else { &[(1.0, 0.0), (0.0, 0.0)] };
+        let halo = 0.7;
+        // in focus 4 directions are enough; out of focus 8 for a smooth blur
+        let dirs = if ghost > 0.15 { 8 } else { 4 };
+        for k in 0..dirs {
+            let a = k as f32 / dirs as f32 * std::f32::consts::TAU;
+            let dir = egui::vec2(a.cos() * smear, a.sin());
+            sp.text(pos + dir * halo, align, txt.clone(), font.clone(), col.gamma_multiply(0.06));
+            for &(f, al) in rings {
+                if al > 0.0 {
+                    sp.text(pos + dir * (ghost * f), align, txt.clone(), font.clone(), col.gamma_multiply(al));
+                }
             }
         }
         sp.text(pos, align, txt, font, col);

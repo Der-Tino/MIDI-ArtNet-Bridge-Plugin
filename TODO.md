@@ -58,7 +58,7 @@
       a hint of edge defocus; the softness only comes when turning away from it.
 
 ## Scope – next
-- [ ] Memory dashes look cut off at the ends: the glow strokes have square caps – draw the
+- [x] Memory dashes look cut off at the ends: the glow strokes have square caps – draw the
       dash and its glow with rounded ends (capsules) so they fade out softly.
 
 ## Ideas / to discuss

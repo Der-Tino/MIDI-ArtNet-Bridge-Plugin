@@ -1921,10 +1921,25 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     }
     for c in 0..=cols {
         let x = gx + c as f32 * cw;
+        let major = c % 4 == 0;
         sp.line_segment(
             [egui::pos2(x, gy), egui::pos2(x, grid.bottom())],
-            egui::Stroke::new(if c % 4 == 0 { 1.8_f32 } else { 1.0 }, if c % 4 == 0 { thick_c } else { thin_c }),
+            egui::Stroke::new(1.0_f32, if major { thick_c } else { thin_c }),
         );
+        // every 4th line carries tick marks (5 per row, the middle one longer), like a scope graticule
+        if major && c > 0 && c < cols {
+            let tick = egui::Stroke::new(1.0_f32, thick_c);
+            let mut k = 0;
+            let mut ty = gy;
+            while ty <= grid.bottom() + 0.1 {
+                let half = if k % 5 == 0 { 0.0 } else if k % 5 == 2 { 3.0 } else { 2.0 };
+                if half > 0.0 {
+                    sp.line_segment([egui::pos2(x - half, ty), egui::pos2(x + half, ty)], tick);
+                }
+                ty += ch / 5.0;
+                k += 1;
+            }
+        }
     }
     for r in 0..=rows {
         let y = gy + r as f32 * ch;
@@ -2094,8 +2109,8 @@ fn rounded_poly(r: egui::Rect, rad: f32) -> Vec<egui::Pos2> {
         (egui::pos2(r.left() + rad, r.top() + rad), 180.0),
     ];
     for (c, start) in corners {
-        for k in 0..=8 {
-            let a = (start + 90.0 * k as f32 / 8.0).to_radians();
+        for k in 0..=14 {
+            let a = (start + 90.0 * k as f32 / 14.0).to_radians();
             v.push(c + egui::vec2(a.cos(), a.sin()) * rad);
         }
     }
@@ -2121,6 +2136,22 @@ fn grad_rounded(p: &egui::Painter, r: egui::Rect, rad: f32, top: Color32, bottom
         m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
     p.add(egui::Shape::mesh(m));
+    // meshes are not anti-aliased – a hairline in the edge colour smooths the outline
+    aa_edge(p, &pts, top, bottom, r);
+}
+
+/// Anti-aliased outline along a gradient edge (segment colours follow the gradient)
+fn aa_edge(p: &egui::Painter, pts: &[egui::Pos2], top: Color32, bottom: Color32, r: egui::Rect) {
+    let lerp = |y: f32| {
+        let k = ((y - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
+        Color32::from_rgba_premultiplied(m(top.r(), bottom.r()), m(top.g(), bottom.g()), m(top.b(), bottom.b()), m(top.a(), bottom.a()))
+    };
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        p.line_segment([a, b], egui::Stroke::new(1.0_f32, lerp((a.y + b.y) / 2.0)));
+    }
 }
 
 /// Radial gradient (centre → edge) in a rounded rectangle, centre can be offset
@@ -2136,6 +2167,7 @@ fn radial_rounded(p: &egui::Painter, r: egui::Rect, rad: f32, centre: egui::Pos2
         m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
     p.add(egui::Shape::mesh(m));
+    p.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.0_f32, outer)));
 }
 
 /// Dark falloff from an inner rounded rect (clear) out to the edge (colour) – curved glass
@@ -2168,7 +2200,7 @@ fn rim_fade(p: &egui::Painter, r: egui::Rect, rad: f32, edge: Color32) {
 fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: Color32) {
     let mut m = egui::Mesh::default();
     m.colored_vertex(c + egui::vec2(-r * 0.35, -r * 0.4), light);
-    let n = 36u32;
+    let n = 64u32;
     for i in 0..n {
         let a = (i as f32 / n as f32) * std::f32::consts::TAU;
         m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, dark);
@@ -2177,6 +2209,7 @@ fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: C
         m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
     p.add(egui::Shape::mesh(m));
+    p.circle_stroke(c, r - 0.3, egui::Stroke::new(0.9_f32, dark));
 }
 
 fn fader_block(

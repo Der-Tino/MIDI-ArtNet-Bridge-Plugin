@@ -145,7 +145,7 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
 - **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per
   second and a view of all 512 channels. Two senders on one universe are flagged in red.
   *Memory* marks every channel that was ever above 0 – handy when a MIDI note
-  lands on the wrong channel. *Settings → Art-Net monitor → Phosphor* draws it as an oscilloscope:
+  lands on the wrong channel. *Settings → Art-Net monitor* switches between the plain grid and *Phosphor* (default), drawn as an oscilloscope:
   a CRT with afterglow and bloom in an instrument front – *INTENSITY* (faint trace up to blown out),
   *FOCUS* (sharp in the middle), *SCALE ILLUM* (graticule bulb), *MEMORY* / *CLEAR* buttons and a
   *CHANNEL* knob that steps through the channels and shows channel and value in its windows

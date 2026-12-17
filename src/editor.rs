@@ -1526,18 +1526,6 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 if ui.small_button(t("Memory löschen", "Clear memory")).clicked() {
                     crate::monitor::clear_memory();
                 }
-                if memory {
-                    let used = crate::monitor::ranges(&s.seen);
-                    ui.label(
-                        RichText::new(if used.is_empty() {
-                            t("noch nichts angespielt", "nothing played yet").to_string()
-                        } else {
-                            tf!("angespielt: {used}", "played: {used}")
-                        })
-                        .monospace()
-                        .color(Color32::from_rgb(0x6E, 0xC8, 0xE6)),
-                    );
-                }
             });
             ui.add_space(4.0);
 

@@ -85,23 +85,6 @@ pub fn clear_memory() {
     }
 }
 
-/// "1–8, 40, 97–99"
-pub fn ranges(flags: &[bool]) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < flags.len() {
-        if flags[i] {
-            let start = i;
-            while i + 1 < flags.len() && flags[i + 1] {
-                i += 1;
-            }
-            out.push(if start == i { format!("{}", start + 1) } else { format!("{}–{}", start + 1, i + 1) });
-        }
-        i += 1;
-    }
-    out.join(", ")
-}
-
 pub fn clear() {
     if let Ok(mut s) = global().sources.lock() {
         s.clear();

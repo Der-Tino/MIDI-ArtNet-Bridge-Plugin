@@ -21,6 +21,12 @@
       install anything by itself. Option to switch the check off (no network calls).
 - [x] **Beta channel** (*Settings → About*: “Also offer beta versions”): off = only normal
       releases count, on = pre-releases too. Stored in `ui.txt` (`updates = off|stable|beta`). Done in 1.2.0-beta.2.
+- [ ] **Windows installer** (Inno Setup, built in CI next to the ZIP): choose CLAP and/or
+      VST3, installs to `%COMMONPROGRAMFILES%\CLAP` / `\VST3` (admin) or the user folder,
+      adds an uninstaller, leaves the config folder (`Documents\DMX-Bridge`) alone. The ZIP
+      stays. Unsigned at first → SmartScreen warning; code signing costs money per year.
+- [ ] **macOS installer** (`.pkg`) together with the next full release – without an Apple
+      developer account ($99/year, notarization) Gatekeeper still warns.
 
 ## Ideas / to discuss
 

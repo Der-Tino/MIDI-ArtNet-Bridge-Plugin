@@ -61,6 +61,13 @@
 - [x] Memory dashes look cut off at the ends: the glow strokes have square caps – draw the
       dash and its glow with rounded ends (capsules) so they fade out softly.
 
+## Emblem (Tinotronix logo) – next round
+- Tube behind the disc a bit bigger, the bulb on top too; keep the reflection
+- Socket flows straight into the tube: the black neck block as wide as the socket, no step
+- Socket top gets a half ellipse like its bottom, so it reads as round (not a child's oblique sketch)
+- Sine thinner again, smoother (less angular), running right to the edge of the disc
+- TINOTRONIX: diagonal AND a slight swing (arc) together, like the original's sweep
+
 ## Ideas / to discuss
 
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes

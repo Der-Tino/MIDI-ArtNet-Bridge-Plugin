@@ -109,6 +109,8 @@ struct UiState {
     /// scope: channel selected with the big knob (0-based) and the knob's drag remainder
     mon_ch: usize,
     mon_knob_acc: f32,
+    /// scope power fade 0..1 (tube warms up / goes dark)
+    mon_power_lvl: f32,
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -1649,7 +1651,15 @@ impl Grain {
 
 /// Wear on a surface: fine scratches and specks of dirt, denser towards the bottom
 fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, specks: usize, light: bool) {
-    let mut g = Grain(seed | 1);
+    // splitmix-style scramble: nearby seeds must not give similar (copied-looking) patterns
+    let mut h = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 13;
+    let mut g = Grain(h | 1);
+    for _ in 0..4 {
+        g.next();
+    }
     for _ in 0..scratches {
         let a = egui::pos2(r.left() + g.next() * r.width(), r.top() + g.next() * r.height());
         let ang = (g.next() * 50.0 - 25.0 + if g.next() > 0.7 { 90.0 } else { 0.0 }).to_radians();
@@ -1706,7 +1716,7 @@ fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: boo
     } else {
         p.line_segment([c + dir * (r * 0.15), c + dir * (r - 3.8)], egui::Stroke::new(1.8_f32, Color32::from_rgb(232, 228, 216)));
     }
-    weathering(p, egui::Rect::from_center_size(c, egui::vec2(r, r) * 1.2), seed, 3, 2, true);
+    let _ = seed;
 }
 
 /// Yellowed bakelite push button; `down` = pressed / latched
@@ -1728,7 +1738,7 @@ fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, se
             egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 240, 110)),
         );
     }
-    weathering(p, r, seed, 2, 4, false);
+    weathering(p, r, seed, 0, 4, false);
     p.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(8.5), Color32::from_rgb(52, 46, 34));
 }
 
@@ -1738,9 +1748,10 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     let cols = 32usize;
     let rows = n / cols;
     let label_w = 32.0;
-    let side = 40.0;
-    let top_m = 46.0;
-    let foot = 88.0;
+    let alu = 10.0; // the aluminium frame around the front panel
+    let side = alu + 22.0 + 26.0; // frame + panel margin + bezel
+    let top_m = alu + 26.0 + 26.0;
+    let foot = 118.0;
     let avail = ui.available_width();
     let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
     let ch = 16.0;
@@ -1760,15 +1771,15 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
 
     // ---- controls (interaction first, painted below) ----
     let id = ui.id().with("scope");
-    let cy = bezel.bottom() + (outer.bottom() - bezel.bottom()) / 2.0 - 6.0;
+    let cy = bezel.bottom() + 24.0 + 30.0;
     let mut intensity = st.prefs.phosphor_intensity;
     let mut focus = st.prefs.phosphor_focus;
     let mut illum = st.prefs.phosphor_illum;
     let small_r = 12.0;
     let knobs = [
-        (egui::pos2(outer.left() + 60.0, cy), "INTENSITY", 1usize),
-        (egui::pos2(outer.left() + 130.0, cy), "FOCUS", 0usize),
-        (egui::pos2(outer.left() + 200.0, cy), "SCALE ILLUM", 2usize),
+        (egui::pos2(bezel.left() + 36.0, cy), "INTENSITY", 1usize),
+        (egui::pos2(bezel.left() + 112.0, cy), "FOCUS", 0usize),
+        (egui::pos2(bezel.left() + 188.0, cy), "SCALE ILLUM", 2usize),
     ];
     for (c, _, which) in knobs {
         let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * small_r + 14.0, 2.0 * small_r + 14.0));
@@ -1794,7 +1805,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     st.prefs.phosphor_illum = illum;
 
     // pistachio button strip with MEMORY (latching) and CLEAR
-    let strip = egui::Rect::from_center_size(egui::pos2(outer.left() + 318.0, cy + 2.0), egui::vec2(132.0, 40.0));
+    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 316.0, cy + 2.0), egui::vec2(132.0, 40.0));
     let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
     let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
     let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
@@ -1810,7 +1821,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
 
     // big channel knob: detents, one channel per step
     let big_r = 24.0;
-    let kc = egui::pos2(outer.right() - 196.0, cy);
+    let kc = egui::pos2(bezel.right() - 250.0, cy);
     let kr = ui.interact(
         egui::Rect::from_center_size(kc, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
         id.with("chknob"),
@@ -1842,6 +1853,23 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     }
     let shown = hovered.unwrap_or(st.mon_ch);
 
+    // POWER: pull knob (out = on), lamp above it; switching fades like a real tube
+    let pw_c = egui::pos2(bezel.right() - 26.0, cy + 10.0);
+    let lamp = egui::pos2(pw_c.x, cy - 22.0);
+    let pr = ui.interact(egui::Rect::from_center_size(pw_c, egui::vec2(30.0, 30.0)), id.with("power"), egui::Sense::click());
+    if pr.clicked() {
+        st.prefs.phosphor_power = !st.prefs.phosphor_power;
+        st.prefs_dirty = true;
+    }
+    let power_on = st.prefs.phosphor_power;
+    let dtp = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+    let target = if power_on { 1.0 } else { 0.0 };
+    st.mon_power_lvl += (target - st.mon_power_lvl) * (1.0 - (-dtp / if power_on { 0.6 } else { 0.18 }).exp());
+    let pwr = st.mon_power_lvl.clamp(0.0, 1.0);
+    let (knob_int, knob_illum) = (intensity, illum);
+    let intensity = intensity * pwr;
+    let illum = illum * pwr;
+
     let p = ui.painter_at(outer);
 
     // ---- colours ----
@@ -1872,38 +1900,35 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     let ink = Color32::from_rgb(44, 42, 38);
 
     // ---- front panel ----
-    let panel = outer.shrink(1.0);
-    grad_rounded(&p, panel, 6.0, Color32::from_rgb(199, 194, 182), Color32::from_rgb(166, 161, 148));
-    p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 80)), egui::StrokeKind::Inside);
+    // sturdy aluminium frame: lit from above, dark at the bottom, bevelled inner edge
+    let frame = outer.shrink(0.5);
+    grad_rounded(&p, frame, 8.0, Color32::from_rgb(222, 222, 218), Color32::from_rgb(132, 132, 128));
+    p.rect_stroke(frame, 8.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)), egui::StrokeKind::Inside);
+    let panel = outer.shrink(alu);
+    p.rect_filled(panel.expand(1.5), 4.5, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+    grad_rounded(&p, panel, 3.0, Color32::from_rgb(199, 194, 182), Color32::from_rgb(166, 161, 148));
     p.line_segment(
-        [panel.left_top() + egui::vec2(6.0, 1.0), panel.right_top() + egui::vec2(-6.0, 1.0)],
-        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+        [panel.left_bottom() + egui::vec2(3.0, 0.5), panel.right_bottom() + egui::vec2(-3.0, 0.5)],
+        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
     );
-    weathering(&p, panel.shrink(4.0), 0x5EED_0001, 70, 140, false);
-    weathering(&p, panel.shrink(4.0), 0x5EED_0002, 25, 0, true);
+    weathering(&p, panel.shrink(4.0), 0x1D2F_A531, 60, 140, false);
+    weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true);
     // nameplate + incandescent pilot lamp, top right
-    let plate_y = outer.top() + (bezel.top() - outer.top()) / 2.0;
+    let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
     p.text(
-        egui::pos2(outer.right() - 22.0, plate_y),
+        egui::pos2(bezel.right(), plate_y),
         egui::Align2::RIGHT_CENTER,
         "DMX-512 MONITOR  ·  ART-NET",
         egui::FontId::monospace(10.0),
         ink,
     );
-    let lamp = egui::pos2(outer.left() + 24.0, plate_y);
-    shaded_disc(&p, lamp, 5.5, Color32::from_rgb(196, 192, 182), Color32::from_rgb(110, 106, 98));
-    for (r, a) in [(9.0, 12u8), (7.0, 24), (5.0, 40)] {
-        p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, a));
-    }
-    shaded_disc(&p, lamp, 3.6, Color32::from_rgb(255, 244, 222), Color32::from_rgb(255, 188, 108));
-    p.text(egui::pos2(lamp.x + 12.0, plate_y), egui::Align2::LEFT_CENTER, "POWER", egui::FontId::monospace(8.5), ink);
 
     // ---- bezel and tube ----
     for (g, a) in [(4.0, 14u8), (2.5, 22), (1.2, 30)] {
         p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
     }
     grad_rounded(&p, bezel, 5.0, Color32::from_rgb(230, 227, 217), Color32::from_rgb(198, 194, 182));
-    weathering(&p, bezel, 0x5EED_0003, 18, 60, false);
+    weathering(&p, bezel, 0x6A09_E667, 18, 60, false);
     grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(112, 108, 98), Color32::from_rgb(184, 180, 168));
     grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(8, 8, 8), Color32::from_rgb(32, 31, 28));
     radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(8, 30, 38), Color32::from_rgb(2, 9, 12));
@@ -2017,12 +2042,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         y += 2.0;
     }
     rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
-    weathering(&sp, screen, 0x5EED_0004, 14, 70, true);
-    let mut g = Grain(0x5EED_0005);
-    for _ in 0..3 {
-        let c = egui::pos2(screen.left() + g.next() * screen.width(), screen.top() + g.next() * screen.height());
-        sp.circle_filled(c, 18.0 + g.next() * 30.0, Color32::from_rgba_unmultiplied(255, 255, 255, 3));
-    }
+    weathering(&sp, screen, 0xBB67_AE85, 14, 70, true);
 
     // screws
     for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {
@@ -2040,8 +2060,8 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     for (c, name, which) in knobs {
         let v = match which {
             0 => focus,
-            1 => (intensity - 0.15) / 2.85,
-            _ => illum,
+            1 => (knob_int - 0.15) / 2.85,
+            _ => knob_illum,
         };
         scope_knob(&p, c, small_r, 135.0 + 270.0 * v.clamp(0.0, 1.0), false, 0x5EED_0100 + which as u32);
         p.text(egui::pos2(c.x, c.y + small_r + 13.0), egui::Align2::CENTER_CENTER, name, egui::FontId::monospace(8.5), ink);
@@ -2051,25 +2071,12 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         p.rect_filled(strip.translate(egui::vec2(0.0, 1.2)).expand(g), 3.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
     }
     grad_rounded(&p, strip, 3.0, Color32::from_rgb(196, 214, 176), Color32::from_rgb(140, 162, 124));
-    {
-        let mut g = Grain(0x5EED_0200);
-        let mut yy = strip.top() + 1.0;
-        while yy < strip.bottom() - 1.0 {
-            let col = if g.next() > 0.5 {
-                Color32::from_rgba_unmultiplied(255, 255, 255, (8.0 + g.next() * 14.0) as u8)
-            } else {
-                Color32::from_rgba_unmultiplied(0, 0, 0, (6.0 + g.next() * 10.0) as u8)
-            };
-            p.line_segment([egui::pos2(strip.left() + 2.0, yy), egui::pos2(strip.right() - 2.0, yy)], egui::Stroke::new(0.6_f32, col));
-            yy += 1.3;
-        }
-        // anodised sheen: a soft band of light across the upper third
-        let band = egui::Rect::from_min_max(strip.min + egui::vec2(2.0, 2.0), egui::pos2(strip.right() - 2.0, strip.top() + strip.height() * 0.4));
-        grad_rounded(&p, band, 2.0, Color32::from_rgba_premultiplied(40, 40, 40, 40), Color32::TRANSPARENT);
-    }
+    // anodised sheen: a soft lighter band over the upper half, a hint of metal
+    let band = egui::Rect::from_min_max(strip.min + egui::vec2(2.0, 2.0), egui::pos2(strip.right() - 2.0, strip.center().y));
+    grad_rounded(&p, band, 2.0, Color32::from_rgba_premultiplied(34, 36, 30, 34), Color32::TRANSPARENT);
     p.rect_stroke(strip, 3.0, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)), egui::StrokeKind::Inside);
-    bakelite_button(&p, mem_r, "MEMORY", memory, 0x5EED_0300);
-    bakelite_button(&p, clr_r, "CLEAR", clr_down, 0x5EED_0301);
+    bakelite_button(&p, mem_r, "MEMORY", memory, 0x3C6E_F372);
+    bakelite_button(&p, clr_r, "CLEAR", clr_down, 0xA54F_F53A);
 
     // channel knob with red trim + window showing channel and value
     scope_knob(&p, kc, big_r, -90.0 + (st.mon_ch % 24) as f32 * 15.0, true, 0x5EED_0400);
@@ -2092,6 +2099,40 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         format!("{:03}", val(shown)),
         "VALUE",
     );
+
+    // pilot lamp: incandescent, glows with the power level
+    shaded_disc(&p, lamp, 6.5, Color32::from_rgb(196, 192, 182), Color32::from_rgb(108, 104, 96));
+    if pwr > 0.02 {
+        for (r, a) in [(10.0, 12.0), (8.0, 24.0), (6.0, 40.0)] {
+            p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, (a * pwr) as u8));
+        }
+    }
+    let lit = |a: [f32; 3], b: [f32; 3]| {
+        Color32::from_rgb(
+            (a[0] + (b[0] - a[0]) * pwr) as u8,
+            (a[1] + (b[1] - a[1]) * pwr) as u8,
+            (a[2] + (b[2] - a[2]) * pwr) as u8,
+        )
+    };
+    shaded_disc(&p, lamp, 4.2, lit([150.0, 142.0, 126.0], [255.0, 246.0, 225.0]), lit([96.0, 90.0, 80.0], [255.0, 186.0, 104.0]));
+    // pull switch: olive mushroom cap; pulled out = bigger, stem and longer shadow visible
+    let out = if power_on { 1.0 } else { 0.0 };
+    let cap_r = 10.0 + 1.5 * out;
+    for (g, a) in [(3.0 + 2.0 * out, 16u8), (1.5 + out, 34), (0.6, 60)] {
+        p.circle_filled(pw_c + egui::vec2(1.0 + 2.0 * out, 2.0 + 3.0 * out), cap_r + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+    }
+    p.circle_filled(pw_c, 6.5, Color32::from_gray(150)); // collar
+    if power_on {
+        p.rect_filled(
+            egui::Rect::from_center_size(pw_c + egui::vec2(0.0, 3.0), egui::vec2(6.0, 6.0)),
+            1.0,
+            Color32::from_gray(170),
+        ); // chrome stem
+    }
+    shaded_disc(&p, pw_c, cap_r, Color32::from_rgb(132, 136, 96), Color32::from_rgb(62, 66, 40));
+    shaded_disc(&p, pw_c, cap_r - 3.0, Color32::from_rgb(118, 122, 84), Color32::from_rgb(80, 84, 54));
+    p.text(egui::pos2(pw_c.x, pw_c.y + 24.0), egui::Align2::CENTER_CENTER, "POWER", egui::FontId::monospace(8.5), ink);
+    p.text(egui::pos2(pw_c.x, pw_c.y + 34.0), egui::Align2::CENTER_CENTER, "PULL ON", egui::FontId::monospace(7.0), Color32::from_rgb(96, 92, 82));
 }
 
 // ---------------------------------------------------------------------------

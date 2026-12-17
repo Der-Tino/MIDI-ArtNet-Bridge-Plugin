@@ -41,7 +41,7 @@
 ## Art-Net Monitor (Tinotronics scope) – finishing touches (done in 1.2.0-beta.15)
 
 - [x] **Logo:** own vintage emblem in the spirit of 1950s instrument logos – circle, a little
-      CRT tube, slanted block letters “TINOTRONICS” with a 3D shadow (our own drawing, not a
+      CRT tube, slanted block letters “TINOTRONIX” with a 3D shadow (our own drawing, not a
       copy of any real logo). Top left, together with the model line **“DMX512”** and below it
       **“ART-NET MONITOR”** – plain words, no “·” separators. The nameplate on the right goes.
 - [x] **SOURCE section:** the black window sits directly above the SOURCE knob and only shows the

@@ -2045,56 +2045,76 @@ fn monitor_scope(
     weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true, 1.0);
     // nameplate + incandescent pilot lamp, top right
     let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
-    // maker's emblem, top left: circle, a little tube, slanted block letters with a shadow –
-    // our own drawing in the style of 1950s instrument logos; model lines next to it
+    // maker's emblem, top left – in the spirit of old instrument logos (our own drawing):
+    // a disc with a sine trace, a cathode-ray tube lying across it, slanted block letters
     {
-        let ec = egui::pos2(bezel.left() + 20.0, plate_y);
+        let mono = |sz: f32| egui::FontId::monospace(sz);
+        let light = Color32::from_rgb(236, 232, 220);
+        let ec = egui::pos2(bezel.left() + 22.0, plate_y);
         let er = 15.0;
-        soft_disc(&p, ec, er, Color32::from_rgb(214, 210, 198), 0.8);
-        p.circle_stroke(ec, er, egui::Stroke::new(1.6_f32, ink));
-        // the tube: a slanted bulb with a neck, behind the lettering
-        let ang = (-35.0_f32).to_radians();
-        let dir = egui::vec2(ang.cos(), ang.sin());
+        // the tube behind the disc: bulb top left, neck running to the bottom right
+        let dir = egui::vec2(1.0, 0.72).normalized();
         let nrm = egui::vec2(-dir.y, dir.x);
-        let bulb = ec - dir * 6.0;
-        let pts = vec![
-            bulb + nrm * 7.5 - dir * 5.0,
-            bulb - nrm * 7.5 - dir * 5.0,
-            bulb - nrm * 2.0 + dir * 9.0,
-            bulb - nrm * 1.6 + dir * 17.0,
-            bulb + nrm * 1.6 + dir * 17.0,
-            bulb + nrm * 2.0 + dir * 9.0,
-        ];
-        p.add(egui::Shape::convex_polygon(pts, ink, egui::Stroke::NONE));
-        p.circle_filled(bulb - dir * 5.0, 7.5, ink);
-        // lettering: shadow, outline, light face – slanted
+        let bulb = ec - dir * (er * 0.95);
+        let tail = ec + dir * (er * 1.25);
+        p.add(egui::Shape::convex_polygon(
+            vec![bulb + nrm * 6.5, bulb - nrm * 6.5, tail - nrm * 2.2, tail + nrm * 2.2],
+            ink,
+            egui::Stroke::NONE,
+        ));
+        p.circle_filled(bulb, 6.5, ink);
+        // tube base with pins
+        let base = tail + dir * 2.5;
+        p.add(egui::Shape::convex_polygon(
+            vec![base + nrm * 3.2, base - nrm * 3.2, base - nrm * 3.2 + dir * 4.0, base + nrm * 3.2 + dir * 4.0],
+            ink,
+            egui::Stroke::NONE,
+        ));
+        for k in [-2.0_f32, 0.0, 2.0] {
+            let pin = base + dir * 4.0 + nrm * k;
+            p.line_segment([pin, pin + dir * 2.2], egui::Stroke::new(0.9_f32, ink));
+        }
+        // the disc with its sine trace
+        soft_disc(&p, ec, er, light, 0.8);
+        p.circle_stroke(ec, er, egui::Stroke::new(1.5_f32, ink));
+        let pts: Vec<egui::Pos2> = (0..=48)
+            .map(|i| {
+                let t = i as f32 / 48.0;
+                let x = -er * 0.82 + t * er * 1.64;
+                let y = -(t * std::f32::consts::TAU * 1.5).sin() * er * 0.55;
+                ec + egui::vec2(x, y)
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3_f32, ink)));
+        // slanted block letters across the disc: shadow, outline, light face
         let mut job = egui::text::LayoutJob::default();
         job.append(
-            "TINOTRONICS",
+            "TINOTRONIX",
             0.0,
-            egui::TextFormat {
-                font_id: egui::FontId::proportional(13.0),
-                color: ink,
-                italics: true,
-                extra_letter_spacing: 0.4,
-                ..Default::default()
-            },
+            egui::TextFormat { font_id: mono(12.5), color: ink, italics: true, ..Default::default() },
         );
         let galley = ui.fonts(|f| f.layout_job(job));
-        let tp = egui::pos2(ec.x - 14.0, ec.y - galley.size().y / 2.0 + 1.0);
-        for d in [egui::vec2(1.6, 1.6), egui::vec2(1.2, 1.2), egui::vec2(0.8, 0.8)] {
+        let tp = egui::pos2(ec.x - 18.0, ec.y - galley.size().y / 2.0 + 2.0);
+        for d in [egui::vec2(1.8, 1.6), egui::vec2(1.3, 1.2), egui::vec2(0.8, 0.8)] {
             p.galley(tp + d, galley.clone(), ink);
         }
-        for d in [egui::vec2(-0.7, 0.0), egui::vec2(0.7, 0.0), egui::vec2(0.0, -0.7), egui::vec2(0.0, 0.7)] {
+        for d in [
+            egui::vec2(-0.8, 0.0),
+            egui::vec2(0.8, 0.0),
+            egui::vec2(0.0, -0.8),
+            egui::vec2(0.0, 0.8),
+            egui::vec2(-0.6, -0.6),
+            egui::vec2(0.6, 0.6),
+        ] {
             p.galley(tp + d, galley.clone(), ink);
         }
-        p.galley_with_override_text_color(tp, galley, Color32::from_rgb(238, 234, 222));
-        // model lines, like “475 / OSCILLOSCOPE”
-        let mx = tp.x + 118.0;
-        p.text(egui::pos2(mx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", egui::FontId::proportional(17.0), ink);
-        p.text(egui::pos2(mx + 0.4, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", egui::FontId::proportional(17.0), ink);
-        p.text(egui::pos2(mx, plate_y + 9.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", egui::FontId::proportional(10.0), ink);
-        p.text(egui::pos2(mx + 0.3, plate_y + 9.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", egui::FontId::proportional(10.0), ink);
+        p.galley_with_override_text_color(tp, galley.clone(), light);
+        // model lines, like “475A / OSCILLOSCOPE”
+        let mx = tp.x + galley.size().x + 16.0;
+        for dx in [0.0, 0.5] {
+            p.text(egui::pos2(mx + dx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", mono(17.0), ink);
+            p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", mono(10.0), ink);
+        }
     }
 
     // ---- bezel and tube ----

@@ -2204,6 +2204,8 @@ pub struct UiPrefs {
     pub phosphor_illum: f32,
     /// scope POWER switch
     pub phosphor_power: bool,
+    /// font the beam writes with: 0 Hershey (strokes), 1 Share Tech Mono, 2 Lekton, 3 B612 Mono
+    pub scope_font: u8,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2247,6 +2249,7 @@ impl Default for UiPrefs {
             phosphor_focus: 0.5,
             phosphor_illum: 0.5,
             phosphor_power: true,
+            scope_font: 0,
         }
     }
 }
@@ -2306,6 +2309,14 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.phosphor_intensity = x.clamp(0.15, 3.0);
                 }
             }
+            "font" | "scope_font" => {
+                p.scope_font = match v.as_str() {
+                    "share" | "sharetech" | "share tech mono" => 1,
+                    "lekton" => 2,
+                    "b612" | "b612 mono" => 3,
+                    _ => 0,
+                }
+            }
             "power" => p.phosphor_power = !matches!(v.as_str(), "off" | "aus" | "0" | "false"),
             "scale_illum" | "illum" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {
@@ -2362,7 +2373,9 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          intensity = {:.2}\n\
          focus = {:.2}\n\
          scale_illum = {:.2}\n\
-         power = {}\n",
+         power = {}\n\
+         # font on the scope screen: hershey, sharetech, lekton or b612\n\
+         font = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2401,6 +2414,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         p.phosphor_focus,
         p.phosphor_illum,
         if p.phosphor_power { "on" } else { "off" },
+        ["hershey", "sharetech", "lekton", "b612"][p.scope_font.min(3) as usize],
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

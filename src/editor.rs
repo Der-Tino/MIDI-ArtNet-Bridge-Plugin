@@ -223,6 +223,18 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 egui::FontFamily::Name(SCOPE_FONT.into()),
                 vec!["ComicMono".to_owned(), "Hack".to_owned()],
             );
+            // the selectable screen fonts (all SIL OFL 1.1); Comic Mono fills in missing glyphs
+            for (name, data) in [
+                ("ShareTechMono", &include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")[..]),
+                ("Lekton", &include_bytes!("../assets/fonts/Lekton-Regular.ttf")[..]),
+                ("B612Mono", &include_bytes!("../assets/fonts/B612Mono-Regular.ttf")[..]),
+            ] {
+                fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_static(data)));
+                fonts.families.insert(
+                    egui::FontFamily::Name(format!("scope_{name}").into()),
+                    vec![name.to_owned(), "ComicMono".to_owned(), "Hack".to_owned()],
+                );
+            }
             ctx.set_fonts(fonts);
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
@@ -1830,6 +1842,18 @@ fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, cap: boo
     let _ = seed;
 }
 
+/// Pistachio anodised plate (shiny, brushed) that carries bakelite buttons
+fn pistachio_plate(p: &egui::Painter, r: egui::Rect) {
+    for (g, a) in [(2.0, 18u8), (1.0, 34)] {
+        p.rect_filled(r.translate(egui::vec2(0.0, 1.2)).expand(g), 3.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
+    }
+    grad_rounded(p, r, 3.0, Color32::from_rgb(196, 214, 176), Color32::from_rgb(140, 162, 124));
+    // anodised sheen: a soft lighter band over the upper half, a hint of metal
+    let band = egui::Rect::from_min_max(r.min + egui::vec2(2.0, 2.0), egui::pos2(r.right() - 2.0, r.center().y));
+    grad_rounded(p, band, 2.0, Color32::from_rgba_premultiplied(34, 36, 30, 34), Color32::TRANSPARENT);
+    p.rect_stroke(r, 3.0, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)), egui::StrokeKind::Inside);
+}
+
 /// Yellowed bakelite push button; `down` = pressed / latched
 fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, seed: u32) {
     let r = if down { r.translate(egui::vec2(0.0, 1.2)) } else { r };
@@ -2040,6 +2064,27 @@ fn monitor_scope(
     let target = if power_on { 1.0 } else { 0.0 };
     st.mon_power_lvl += (target - st.mon_power_lvl) * (1.0 - (-dtp / if power_on { 0.6 } else { 0.18 }).exp());
     let pwr = st.mon_power_lvl.clamp(0.0, 1.0);
+    // FONT: four interlocking bakelite buttons on their own pistachio plate, top right
+    // (a test bench for the screen font – the final build may give this switch another job)
+    let plate_y0 = outer.top() + alu + (top_m - 26.0 - alu) / 2.0;
+    let (fbw, fgap) = (54.0, 5.0);
+    let fplate = egui::Rect::from_min_size(
+        egui::pos2(bezel.right() - (4.0 * fbw + 3.0 * fgap + 20.0), plate_y0 - 18.0),
+        egui::vec2(4.0 * fbw + 3.0 * fgap + 20.0, 36.0),
+    );
+    let fbtn = |i: usize| {
+        egui::Rect::from_min_size(
+            egui::pos2(fplate.left() + 10.0 + i as f32 * (fbw + fgap), plate_y0 - 11.0),
+            egui::vec2(fbw, 22.0),
+        )
+    };
+    for i in 0..4 {
+        if ui.interact(fbtn(i), id.with(("font", i)), egui::Sense::click()).clicked() && st.prefs.scope_font != i as u8 {
+            st.prefs.scope_font = i as u8;
+            st.prefs_dirty = true;
+        }
+    }
+    let font_sel = st.prefs.scope_font.min(3) as usize;
     let (knob_int, knob_illum) = (intensity, illum);
     let intensity = intensity * pwr;
     let illum = illum * pwr;
@@ -2371,10 +2416,28 @@ fn monitor_scope(
             return;
         }
         let col = beam_t(b * 1.6);
-        let font = egui::FontId::new(size + 0.5, egui::FontFamily::Name(SCOPE_FONT.into()));
+        // each font sized so its digits stand about as tall as the others'
+        let (family, fsize) = match font_sel {
+            1 => ("scope_ShareTechMono", size * 0.89),
+            2 => ("scope_Lekton", size * 0.95),
+            3 => ("scope_B612Mono", size * 0.83),
+            _ => (SCOPE_FONT, size),
+        };
+        let font = egui::FontId::new(fsize + 0.5, egui::FontFamily::Name(family.into()));
+        let strokes = font_sel == 0;
+        // one copy of the text at an offset: glyphs for the fonts, beam lines for Hershey
+        let put = |off: egui::Vec2, c: Color32, wide: f32| {
+            if strokes {
+                for path in crate::hershey::paths(pos + off, align, &txt, size) {
+                    sp.add(egui::Shape::line(path, egui::Stroke::new(1.05 + wide, c)));
+                }
+            } else {
+                sp.text(pos + off, align, txt.clone(), font.clone(), c);
+            }
+        };
         if b > 0.9 {
             // the bloom announces itself a little before the characters are fully white
-            let w = txt.chars().count() as f32 * size * 0.6;
+            let w = if strokes { crate::hershey::width(&txt, size) } else { txt.chars().count() as f32 * size * 0.6 };
             let r = align.anchor_size(pos, egui::vec2(w, size));
             bloom(r.shrink2(egui::vec2(1.0, 2.0)), (b - 0.9) * 0.75);
         }
@@ -2390,14 +2453,20 @@ fn monitor_scope(
         for k in 0..dirs {
             let a = k as f32 / dirs as f32 * std::f32::consts::TAU;
             let dir = egui::vec2(a.cos() * smear, a.sin());
-            sp.text(pos + dir * halo, align, txt.clone(), font.clone(), col.gamma_multiply(0.06));
+            if !strokes {
+                put(dir * halo, col.gamma_multiply(0.06), 0.0);
+            }
             for &(f, al) in rings {
                 if al > 0.0 {
-                    sp.text(pos + dir * (ghost * f), align, txt.clone(), font.clone(), col.gamma_multiply(al));
+                    put(dir * (ghost * f), col.gamma_multiply(al), 0.0);
                 }
             }
         }
-        sp.text(pos, align, txt, font, col);
+        if strokes {
+            // the beam's own halo: a wide faint line under the sharp one
+            put(egui::Vec2::ZERO, col.gamma_multiply(0.10), 1.6);
+        }
+        put(egui::Vec2::ZERO, col, 0.0);
     };
     // scale numbers and the digits in the cells: same brightness, always above the cells
     for r in 0..rows {
@@ -2448,16 +2517,15 @@ fn monitor_scope(
         p.text(egui::pos2(c.x, c.y + small_r + 13.0), egui::Align2::CENTER_CENTER, name, egui::FontId::monospace(8.5), ink);
     }
     // pistachio anodised strip (shiny, brushed) with bakelite buttons
-    for (g, a) in [(2.0, 18u8), (1.0, 34)] {
-        p.rect_filled(strip.translate(egui::vec2(0.0, 1.2)).expand(g), 3.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
-    }
-    grad_rounded(&p, strip, 3.0, Color32::from_rgb(196, 214, 176), Color32::from_rgb(140, 162, 124));
-    // anodised sheen: a soft lighter band over the upper half, a hint of metal
-    let band = egui::Rect::from_min_max(strip.min + egui::vec2(2.0, 2.0), egui::pos2(strip.right() - 2.0, strip.center().y));
-    grad_rounded(&p, band, 2.0, Color32::from_rgba_premultiplied(34, 36, 30, 34), Color32::TRANSPARENT);
-    p.rect_stroke(strip, 3.0, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)), egui::StrokeKind::Inside);
+    pistachio_plate(&p, strip);
     bakelite_button(&p, mem_r, "MEMORY", memory, 0x3C6E_F372);
     bakelite_button(&p, clr_r, "CLEAR", clr_down, 0xA54F_F53A);
+    // FONT plate, top right: one button stays in, like the band buttons of an old radio
+    pistachio_plate(&p, fplate);
+    p.text(egui::pos2(fplate.left() - 8.0, plate_y0), egui::Align2::RIGHT_CENTER, "FONT", egui::FontId::monospace(8.5), ink);
+    for (i, name) in ["HERSHEY", "SHARE", "LEKTON", "B612"].iter().enumerate() {
+        bakelite_button(&p, fbtn(i), name, i == font_sel, 0x7F4A_7C15 ^ (i as u32 * 0x9E37));
+    }
 
     // SOURCE and CHANNEL knobs with red trim; windows: source on top, channel and value below
     scope_knob(&p, ks, big_r, -90.0 + (src_idx % 12) as f32 * 30.0, true, 0x5EED_0401);

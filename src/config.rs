@@ -2200,6 +2200,8 @@ pub struct UiPrefs {
     /// phosphor knobs: INTENSITY 0.2–1.6, FOCUS 0 (blurry) – 1 (sharp)
     pub phosphor_intensity: f32,
     pub phosphor_focus: f32,
+    /// SCALE ILLUM: brightness of the graticule 0–1
+    pub phosphor_illum: f32,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2241,6 +2243,7 @@ impl Default for UiPrefs {
             phosphor: false,
             phosphor_intensity: 1.0,
             phosphor_focus: 0.7,
+            phosphor_illum: 0.5,
         }
     }
 }
@@ -2300,6 +2303,11 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.phosphor_intensity = x.clamp(0.2, 1.6);
                 }
             }
+            "scale_illum" | "illum" => {
+                if let Ok(x) = v.replace(',', ".").parse::<f32>() {
+                    p.phosphor_illum = x.clamp(0.0, 1.0);
+                }
+            }
             "focus" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {
                     p.phosphor_focus = x.clamp(0.0, 1.0);
@@ -2348,7 +2356,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          test = {}\n\
          monitor = {}\n\
          intensity = {:.2}\n\
-         focus = {:.2}\n",
+         focus = {:.2}\n\
+         scale_illum = {:.2}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2385,6 +2394,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         if p.phosphor { "phosphor" } else { "normal" },
         p.phosphor_intensity,
         p.phosphor_focus,
+        p.phosphor_illum,
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

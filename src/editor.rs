@@ -1530,8 +1530,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             ui.add_space(4.0);
 
             // ---- geometry ----
-            let pad = if phosphor { 24.0 } else { 0.0 }; // alu frame + beige panel
-            let foot = if phosphor { 50.0 } else { 0.0 }; // knobs below the screen
+            let pad = if phosphor { 40.0 } else { 0.0 }; // front panel + screen bezel
+            let foot = if phosphor { 62.0 } else { 0.0 }; // knob row below the screen
             let w = ui.available_width() - 2.0 * pad;
             let label_w = 34.0;
             let cols: usize = if w >= 32.0 * 21.0 + label_w { 32 } else { 16 };
@@ -1557,19 +1557,24 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             // ---- knobs (phosphor): drag up/down, double-click = default ----
             let mut intensity = st.prefs.phosphor_intensity;
             let mut focus = st.prefs.phosphor_focus;
-            let knob_r = 14.0;
-            let knob_y = outer.bottom() - 6.0 - foot / 2.0;
+            let mut illum = st.prefs.phosphor_illum;
+            let knob_r = 11.0;
+            let knob_y = outer.bottom() - foot / 2.0 - 8.0;
             let knobs = [
-                (egui::pos2(outer.right() - 6.0 - 36.0, knob_y), "FOCUS", 0usize),
-                (egui::pos2(outer.right() - 6.0 - 104.0, knob_y), "INTENSITY", 1usize),
+                (egui::pos2(outer.left() + 58.0, knob_y), "INTENSITY", 1usize),
+                (egui::pos2(outer.left() + 128.0, knob_y), "FOCUS", 0usize),
+                (egui::pos2(outer.left() + 198.0, knob_y), "SCALE ILLUM", 2usize),
             ];
             let mut knob_hover: Option<String> = None;
             if phosphor {
-                for (c, _, which) in knobs {
-                    let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * knob_r + 6.0, 2.0 * knob_r + 6.0));
+                for (c, name, which) in knobs {
+                    let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * knob_r + 14.0, 2.0 * knob_r + 14.0));
                     let kr = ui.interact(r, ui.id().with(("knob", which)), egui::Sense::click_and_drag());
-                    let v = if which == 0 { &mut focus } else { &mut intensity };
-                    let (lo, hi, def) = if which == 0 { (0.0, 1.0, 0.7) } else { (0.2, 1.6, 1.0) };
+                    let (v, lo, hi, def) = match which {
+                        0 => (&mut focus, 0.0, 1.0, 0.7),
+                        1 => (&mut intensity, 0.2, 1.6, 1.0),
+                        _ => (&mut illum, 0.0, 1.0, 0.5),
+                    };
                     if kr.dragged() {
                         let d = -kr.drag_delta().y + kr.drag_delta().x;
                         *v = (*v + d * (hi - lo) / 160.0).clamp(lo, hi);
@@ -1581,24 +1586,26 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                         st.prefs_dirty = true;
                     }
                     if kr.hovered() || kr.dragged() {
-                        knob_hover = Some(if which == 0 {
-                            tf!("FOCUS {:.0} % – ziehen, Doppelklick = Standard", "FOCUS {:.0} % – drag, double-click = default", *v * 100.0)
-                        } else {
-                            tf!("INTENSITY {:.0} % – ziehen, Doppelklick = Standard", "INTENSITY {:.0} % – drag, double-click = default", *v * 100.0)
-                        });
+                        knob_hover = Some(tf!(
+                            "{name} {:.0} % – ziehen, Doppelklick = Standard",
+                            "{name} {:.0} % – drag, double-click = default",
+                            (*v - lo) / (hi - lo) * 100.0
+                        ));
                     }
                 }
                 st.prefs.phosphor_intensity = intensity;
                 st.prefs.phosphor_focus = focus;
+                st.prefs.phosphor_illum = illum;
             }
             let p = ui.painter_at(outer);
 
             // ---- colours per style ----
+            let gi = 0.25 + 1.1 * illum; // SCALE ILLUM
             let (bg, thin_c, thick_c, label_c, text_hi, text_lo, info_c) = if phosphor {
                 (
                     Color32::from_rgb(6, 20, 10),
-                    Color32::from_rgb(20, 56, 28),
-                    Color32::from_rgb(38, 98, 50),
+                    Color32::from_rgb((22.0 * gi) as u8, (62.0 * gi) as u8, (32.0 * gi) as u8),
+                    Color32::from_rgb((40.0 * gi) as u8, (108.0 * gi) as u8, (56.0 * gi) as u8),
                     Color32::from_rgb(60, 150, 80),
                     Color32::from_rgb(4, 30, 10),
                     Color32::from_rgb(150, 255, 170),
@@ -1631,71 +1638,79 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             let seen_col = if phosphor { Color32::from_rgb(14, 40, 22) } else { Color32::from_rgb(0x1E, 0x4E, 0x5E) };
             let screen = rect.expand(6.0);
 
-            // ---- instrument frame (phosphor) ----
+            // ---- instrument front (phosphor): grey panel, light bezel with screws, knob row ----
             if phosphor {
-                let alu = outer.shrink(1.0);
-                p.rect_filled(alu, 7.0, Color32::from_gray(168));
-                // bevel: light top/left, dark bottom/right
-                let bevel = |a: egui::Pos2, b: egui::Pos2, g: u8| {
-                    p.line_segment([a, b], egui::Stroke::new(2.0_f32, Color32::from_gray(g)));
-                };
-                bevel(alu.left_top() + egui::vec2(4.0, 1.0), alu.right_top() + egui::vec2(-4.0, 1.0), 222);
-                bevel(alu.left_top() + egui::vec2(1.0, 4.0), alu.left_bottom() + egui::vec2(1.0, -4.0), 210);
-                bevel(alu.left_bottom() + egui::vec2(4.0, -1.0), alu.right_bottom() + egui::vec2(-4.0, -1.0), 105);
-                bevel(alu.right_top() + egui::vec2(-1.0, 4.0), alu.right_bottom() + egui::vec2(-1.0, -4.0), 115);
-                let panel = alu.shrink(6.0);
-                p.rect_filled(panel, 4.0, Color32::from_rgb(222, 213, 188));
-                for c in [panel.left_top(), panel.right_top(), panel.left_bottom(), panel.right_bottom()] {
-                    let ctr = c + egui::vec2(
-                        if c.x < panel.center().x { 9.0 } else { -9.0 },
-                        if c.y < panel.center().y { 9.0 } else { -9.0 },
-                    );
-                    p.circle_filled(ctr, 5.0, Color32::from_gray(190));
-                    p.circle_stroke(ctr, 5.0, egui::Stroke::new(1.0_f32, Color32::from_gray(95)));
-                    let d = egui::vec2(3.2, -3.2);
-                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.4_f32, Color32::from_gray(80)));
-                }
-                // bezel + screen
-                p.rect_filled(screen.expand(3.0), 10.0, Color32::from_rgb(38, 34, 28));
-                p.rect_filled(screen, 8.0, bg);
-                // nameplate and power lamp
-                let plate_y = knob_y;
-                p.circle_filled(egui::pos2(panel.left() + 26.0, plate_y), 4.0, Color32::from_rgb(120, 255, 140));
-                p.circle_filled(egui::pos2(panel.left() + 26.0, plate_y), 8.0, Color32::from_rgba_unmultiplied(120, 255, 140, 30));
-                p.text(
-                    egui::pos2(panel.left() + 40.0, plate_y),
-                    egui::Align2::LEFT_CENTER,
-                    "ART-NET  MONITOR",
-                    egui::FontId::monospace(11.0),
-                    Color32::from_rgb(80, 70, 54),
+                let ink = Color32::from_rgb(40, 38, 34);
+                let panel = outer.shrink(1.0);
+                p.rect_filled(panel, 6.0, Color32::from_rgb(186, 181, 168));
+                p.rect_stroke(panel, 6.0, egui::Stroke::new(1.0_f32, Color32::from_gray(95)), egui::StrokeKind::Inside);
+                p.line_segment(
+                    [panel.left_top() + egui::vec2(6.0, 1.5), panel.right_top() + egui::vec2(-6.0, 1.5)],
+                    egui::Stroke::new(1.0_f32, Color32::from_gray(225)),
                 );
-                // knobs
+                // CRT bezel: light plastic, a darker lip, then the tube
+                let bezel = screen.expand(20.0);
+                p.rect_filled(bezel.translate(egui::vec2(0.0, 2.0)), 5.0, Color32::from_rgba_unmultiplied(0, 0, 0, 45));
+                p.rect_filled(bezel, 5.0, Color32::from_rgb(222, 219, 207));
+                p.rect_stroke(bezel, 5.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(140, 136, 126)), egui::StrokeKind::Inside);
+                p.rect_filled(screen.expand(7.0), 4.0, Color32::from_rgb(178, 174, 162));
+                p.rect_filled(screen.expand(3.0), 6.0, Color32::from_rgb(28, 28, 26));
+                p.rect_filled(screen, 6.0, bg);
+                // four screws in the bezel corners, clear of the rounded edges
+                for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {
+                    let ctr = c + egui::vec2(
+                        if c.x < bezel.center().x { 7.0 } else { -7.0 },
+                        if c.y < bezel.center().y { 7.0 } else { -7.0 },
+                    );
+                    p.circle_filled(ctr, 4.0, Color32::from_rgb(196, 194, 186));
+                    p.circle_stroke(ctr, 4.0, egui::Stroke::new(1.0_f32, Color32::from_gray(110)));
+                    let d = egui::vec2(2.6, -2.6);
+                    p.line_segment([ctr - d, ctr + d], egui::Stroke::new(1.2_f32, Color32::from_gray(85)));
+                }
+                // knobs: black knurled caps on a grey skirt, label below
                 for (c, name, which) in knobs {
-                    let v = if which == 0 { (focus - 0.0) / 1.0 } else { (intensity - 0.2) / 1.4 };
-                    // scale: 270° arc with ticks
-                    for tk in 0..=10 {
-                        let a = (135.0_f32 + 270.0 * tk as f32 / 10.0).to_radians();
+                    let v = match which {
+                        0 => focus,
+                        1 => (intensity - 0.2) / 1.4,
+                        _ => illum,
+                    };
+                    p.circle_filled(c + egui::vec2(1.0, 2.0), knob_r + 4.0, Color32::from_rgba_unmultiplied(0, 0, 0, 55));
+                    p.circle_filled(c, knob_r + 4.0, Color32::from_rgb(150, 146, 136));
+                    p.circle_filled(c, knob_r, Color32::from_gray(26));
+                    for n in 0..24 {
+                        let a = (n as f32 * 15.0).to_radians();
                         let dir = egui::vec2(a.cos(), a.sin());
                         p.line_segment(
-                            [c + dir * (knob_r + 3.0), c + dir * (knob_r + if tk % 5 == 0 { 7.0 } else { 5.0 })],
-                            egui::Stroke::new(1.0_f32, Color32::from_rgb(90, 80, 62)),
+                            [c + dir * (knob_r - 3.0), c + dir * (knob_r - 0.5)],
+                            egui::Stroke::new(1.0_f32, Color32::from_gray(70)),
                         );
                     }
-                    p.circle_filled(c + egui::vec2(1.0, 2.0), knob_r, Color32::from_rgba_unmultiplied(0, 0, 0, 60));
-                    p.circle_filled(c, knob_r, Color32::from_gray(38));
-                    p.circle_filled(c, knob_r - 4.0, Color32::from_gray(58));
-                    p.circle_stroke(c, knob_r, egui::Stroke::new(1.0_f32, Color32::from_gray(20)));
+                    p.circle_filled(c, knob_r - 4.0, Color32::from_gray(34));
                     let a = (135.0_f32 + 270.0 * v.clamp(0.0, 1.0)).to_radians();
                     let dir = egui::vec2(a.cos(), a.sin());
-                    p.line_segment([c + dir * 3.0, c + dir * (knob_r - 2.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(230)));
+                    p.line_segment([c + dir * (knob_r - 7.0), c + dir * (knob_r + 3.0)], egui::Stroke::new(2.0_f32, Color32::from_gray(235)));
                     p.text(
-                        egui::pos2(c.x, c.y - knob_r - 10.0),
+                        egui::pos2(c.x, c.y + knob_r + 13.0),
                         egui::Align2::CENTER_CENTER,
                         name,
-                        egui::FontId::monospace(8.0),
-                        Color32::from_rgb(80, 70, 54),
+                        egui::FontId::proportional(9.0),
+                        ink,
                     );
                 }
+                // nameplate + power lamp on the right of the knob row
+                let plate = egui::pos2(outer.right() - 22.0, knob_y - 6.0);
+                p.text(plate, egui::Align2::RIGHT_CENTER, "DMX MONITOR", egui::FontId::proportional(15.0), ink);
+                p.text(
+                    plate + egui::vec2(0.0, 15.0),
+                    egui::Align2::RIGHT_CENTER,
+                    "ART-NET  ·  512 CH",
+                    egui::FontId::monospace(9.0),
+                    Color32::from_rgb(90, 86, 76),
+                );
+                let lamp = egui::pos2(outer.right() - 150.0, knob_y + 1.0);
+                p.circle_filled(lamp, 7.0, Color32::from_rgba_unmultiplied(255, 140, 40, 45));
+                p.circle_filled(lamp, 4.0, Color32::from_rgb(255, 150, 50));
+                p.circle_stroke(lamp, 4.5, egui::Stroke::new(1.0_f32, Color32::from_gray(90)));
             }
 
             // ---- screen content ----

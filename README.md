@@ -146,8 +146,8 @@ into *Custom Fixtures*. Scenes and chasers have no counterpart – the show live
   second and a view of all 512 channels. Two senders on one universe are flagged in red.
   *Memory* marks every channel that was ever above 0 – handy when a MIDI note
   lands on the wrong channel. *Settings → Art-Net monitor → Phosphor* draws it as an oscilloscope:
-  green phosphor with afterglow, bloom, scanlines and an instrument frame with *INTENSITY* and
-  *FOCUS* knobs (drag, double-click = default).
+  green phosphor with afterglow, bloom, scanlines and an instrument front with *INTENSITY*, *FOCUS* and *SCALE ILLUM*
+  knobs (drag, double-click = default).
 
 ## How it works
 

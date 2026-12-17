@@ -105,7 +105,8 @@ struct UiState {
     /// Art-Net monitor: selected (sender, universe)
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
     /// monitor: highlight channels that were used (memory)
-    mon_memory: bool,
+    /// memory is on unless switched off (MEMORY button latched by default)
+    mon_memory_off: bool,
     /// scope: channel selected with the big knob (0-based) and the knob's drag remainder
     mon_ch: usize,
     mon_knob_acc: f32,
@@ -1522,7 +1523,10 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
             monitor_scope(ui, s, &glow, st);
         } else {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut st.mon_memory, t("Memory", "Memory")).on_hover_text(t(
+                let mut mem_on = !st.mon_memory_off;
+                let r = ui.checkbox(&mut mem_on, t("Memory", "Memory"));
+                st.mon_memory_off = !mem_on;
+                r.on_hover_text(t(
                     "Markiert jeden Kanal, der seit dem Löschen schon einmal über 0 war – zum Finden von Noten, \
                      die auf dem falschen Kanal landen.",
                     "Marks every channel that was above 0 since the last clear – to find notes that land on the \
@@ -1533,7 +1537,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 }
             });
             ui.add_space(4.0);
-            monitor_flat(ui, s, st.mon_memory);
+            monitor_flat(ui, s, !st.mon_memory_off);
         }
     });
     let _ = shared;
@@ -1664,24 +1668,35 @@ fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, spe
         let a = egui::pos2(r.left() + g.next() * r.width(), r.top() + g.next() * r.height());
         let ang = (g.next() * 50.0 - 25.0 + if g.next() > 0.7 { 90.0 } else { 0.0 }).to_radians();
         let len = 4.0 + g.next() * g.next() * 46.0;
-        let b = a + egui::vec2(ang.cos(), ang.sin()) * len;
-        let col = if light {
-            Color32::from_rgba_unmultiplied(255, 255, 255, (10.0 + g.next() * 22.0) as u8)
-        } else {
-            Color32::from_rgba_unmultiplied(0, 0, 0, (8.0 + g.next() * 18.0) as u8)
-        };
-        p.line_segment([a, b], egui::Stroke::new(0.5 + g.next() * 0.5, col));
+        let dir = egui::vec2(ang.cos(), ang.sin());
+        let peak = if light { 5.0 + g.next() * 11.0 } else { 4.0 + g.next() * 9.0 };
+        let w = 0.4 + g.next() * 0.4;
+        // tapered: strongest in the middle, fading out at both ends; soft halo + thin core
+        let segs = 8;
+        for k in 0..segs {
+            let t0 = k as f32 / segs as f32;
+            let t1 = (k + 1) as f32 / segs as f32;
+            let fade = (std::f32::consts::PI * (t0 + t1) / 2.0).sin();
+            let al = peak * fade;
+            let (rgb, halo) = if light { ([255u8, 255, 255], 0.35) } else { ([0u8, 0, 0], 0.3) };
+            let p0 = a + dir * (len * t0);
+            let p1 = a + dir * (len * t1);
+            p.line_segment([p0, p1], egui::Stroke::new(w + 1.6, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * halo) as u8)));
+            p.line_segment([p0, p1], egui::Stroke::new(w, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.7) as u8)));
+        }
     }
     for _ in 0..specks {
         let y = g.next().sqrt(); // more towards the bottom
         let c = egui::pos2(r.left() + g.next() * r.width(), r.top() + y * r.height());
-        let rr = 0.4 + g.next() * g.next() * 1.6;
-        let col = if light {
-            Color32::from_rgba_unmultiplied(200, 200, 190, (14.0 + g.next() * 30.0) as u8)
+        let rr = 0.4 + g.next() * g.next() * 1.4;
+        let (rgb, al) = if light {
+            ([200u8, 200, 190], 8.0 + g.next() * 18.0)
         } else {
-            Color32::from_rgba_unmultiplied(40, 32, 20, (18.0 + g.next() * 40.0) as u8)
+            ([40u8, 32, 20], 10.0 + g.next() * 24.0)
         };
-        p.circle_filled(c, rr, col);
+        // feathered speck: soft halo around a small core
+        p.circle_filled(c, rr * 2.0, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.3) as u8));
+        p.circle_filled(c, rr, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.7) as u8));
     }
 }
 
@@ -1786,7 +1801,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         let kr = ui.interact(r, id.with(("knob", which)), egui::Sense::click_and_drag());
         let (v, lo, hi, def) = match which {
             0 => (&mut focus, 0.0, 1.0, 0.5),
-            1 => (&mut intensity, 0.15, 3.0, 1.0),
+            1 => (&mut intensity, 0.0, 3.0, 1.0),
             _ => (&mut illum, 0.0, 1.0, 0.5),
         };
         if kr.dragged() {
@@ -1805,19 +1820,19 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     st.prefs.phosphor_illum = illum;
 
     // pistachio button strip with MEMORY (latching) and CLEAR
-    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 316.0, cy + 2.0), egui::vec2(132.0, 40.0));
-    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
-    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(31.0, 0.0), egui::vec2(54.0, 24.0));
+    let strip = egui::Rect::from_center_size(egui::pos2(bezel.left() + 340.0, cy + 2.0), egui::vec2(196.0, 62.0));
+    let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(42.0, 0.0), egui::vec2(62.0, 26.0));
+    let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(42.0, 0.0), egui::vec2(62.0, 26.0));
     let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
     if mem_resp.clicked() {
-        st.mon_memory = !st.mon_memory;
+        st.mon_memory_off = !st.mon_memory_off;
     }
     let clr_resp = ui.interact(clr_r, id.with("clr"), egui::Sense::click());
     if clr_resp.clicked() {
         crate::monitor::clear_memory();
     }
     let clr_down = clr_resp.is_pointer_button_down_on();
-    let memory = st.mon_memory;
+    let memory = !st.mon_memory_off;
 
     // big channel knob: detents, one channel per step
     let big_r = 24.0;
@@ -1972,37 +1987,53 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     }
 
     // ---- phosphor ----
+    // everything here is drawn by the beam: it fades to nothing with INTENSITY 0 or POWER off
     let lvl = |i: usize| glow[i] * intensity;
+    let beam_t = |b: f32| beam(b).gamma_multiply((b / 0.35).clamp(0.0, 1.0));
+    let round = 4.5; // analogue hardware draws no razor-sharp corners
     if memory {
+        // channels played before: only their outline glows (filling areas was hard for a scope)
         for i in (0..n).filter(|i| s.seen[*i]) {
-            sp.rect_filled(cell(i).shrink(1.0), 1.0, beam(0.16 * intensity));
+            sp.rect_stroke(cell(i).shrink(1.5), round, egui::Stroke::new(1.0_f32, beam_t(0.42 * intensity)), egui::StrokeKind::Inside);
         }
     }
     // bloom: thin faint rings, wider when out of focus or overdriven
     let step = 0.45 + blur * 1.3 + (intensity - 1.0).max(0.0) * 0.5;
-    for i in 0..n {
-        let k = lvl(i);
+    let bloom = |r: egui::Rect, k: f32| {
         if k < 0.02 {
-            continue;
+            return;
         }
         let bc = beam(k.min(2.2));
         for l in (1..=8).rev() {
             let grow = step * l as f32;
             let fall = 1.0 - l as f32 / 9.0;
             let alpha = (k.min(2.5) * 15.0 * fall * fall).min(60.0) as u8;
-            sp.rect_filled(cell(i).expand(grow), grow + 1.5, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
+            sp.rect_filled(r.expand(grow), grow + round, Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), alpha));
         }
+    };
+    for i in 0..n {
+        bloom(cell(i), lvl(i));
     }
     for i in 0..n {
         let k = lvl(i);
         if k > 0.01 {
-            sp.rect_filled(cell(i).shrink(1.0 + blur), 2.0, beam(k));
+            sp.rect_filled(cell(i).shrink(1.0 + blur), round, beam_t(k));
         }
     }
-    // characters are written by the beam too: soft edge, wider out of focus
+    // characters: soft edge (wider out of focus); bright ones bloom like the cells
     let ghost = 0.35 + blur * 2.0;
-    let text = |pos: egui::Pos2, align: egui::Align2, txt: String, size: f32, col: Color32| {
+    let text = |pos: egui::Pos2, align: egui::Align2, txt: String, size: f32, b: f32| {
+        if b < 0.02 {
+            return;
+        }
+        let col = beam_t(b);
         let font = egui::FontId::monospace(size);
+        if b > 0.8 {
+            // halo behind the glyphs, grows as the beam is driven harder
+            let w = txt.chars().count() as f32 * size * 0.6;
+            let r = align.anchor_size(pos, egui::vec2(w, size));
+            bloom(r.shrink2(egui::vec2(1.0, 2.0)), (b - 0.8) * 1.4);
+        }
         let gc = col.gamma_multiply(0.2);
         for d in [
             egui::vec2(ghost, 0.0),
@@ -2020,17 +2051,20 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
             egui::Align2::RIGHT_CENTER,
             (r * cols + 1).to_string(),
             10.0,
-            beam(0.62 * intensity),
+            0.7 * intensity,
         );
     }
     for i in 0..n {
         let v = val(i);
         if v > 0 {
-            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, beam(0.95 * intensity + 0.3));
+            // what is in front is brighter: the digits sit a little above their cell
+            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, 1.15 * intensity);
         }
     }
     // selected / hovered channel: a beam-drawn frame
-    sp.rect_stroke(cell(shown), 1.0, egui::Stroke::new(1.6_f32, beam(0.9 * intensity + 0.4)), egui::StrokeKind::Inside);
+    if intensity > 0.02 {
+        sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(1.1 * intensity)), egui::StrokeKind::Inside);
+    }
 
     // ---- glass: faint scanlines, curved edge falloff, dust, scratches, smudge ----
     let mut y = screen.top();
@@ -2060,7 +2094,7 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     for (c, name, which) in knobs {
         let v = match which {
             0 => focus,
-            1 => (knob_int - 0.15) / 2.85,
+            1 => knob_int / 3.0,
             _ => knob_illum,
         };
         scope_knob(&p, c, small_r, 135.0 + 270.0 * v.clamp(0.0, 1.0), false, 0x5EED_0100 + which as u32);
@@ -2100,13 +2134,9 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
         "VALUE",
     );
 
-    // pilot lamp: incandescent, glows with the power level
-    shaded_disc(&p, lamp, 6.5, Color32::from_rgb(196, 192, 182), Color32::from_rgb(108, 104, 96));
-    if pwr > 0.02 {
-        for (r, a) in [(10.0, 12.0), (8.0, 24.0), (6.0, 40.0)] {
-            p.circle_filled(lamp, r, Color32::from_rgba_unmultiplied(255, 196, 120, (a * pwr) as u8));
-        }
-    }
+    // pilot lamp: incandescent, glows with the power level (smooth falloff, no rings)
+    soft_disc(&p, lamp + egui::vec2(0.4, 1.0), 7.6, Color32::from_rgba_unmultiplied(0, 0, 0, 70), 1.5);
+    soft_disc(&p, lamp, 6.5, Color32::from_rgb(168, 164, 154), 0.8); // chrome bezel ring
     let lit = |a: [f32; 3], b: [f32; 3]| {
         Color32::from_rgb(
             (a[0] + (b[0] - a[0]) * pwr) as u8,
@@ -2114,7 +2144,10 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
             (a[2] + (b[2] - a[2]) * pwr) as u8,
         )
     };
-    shaded_disc(&p, lamp, 4.2, lit([150.0, 142.0, 126.0], [255.0, 246.0, 225.0]), lit([96.0, 90.0, 80.0], [255.0, 186.0, 104.0]));
+    radial_disc(&p, lamp, 4.4, lit([140.0, 132.0, 118.0], [255.0, 248.0, 230.0]), lit([92.0, 86.0, 76.0], [255.0, 178.0, 92.0]));
+    if pwr > 0.02 {
+        glow_disc(&p, lamp, 13.0, Color32::from_rgba_unmultiplied(255, 200, 130, (70.0 * pwr) as u8));
+    }
     // pull switch: olive mushroom cap; pulled out = bigger, stem and longer shadow visible
     let out = if power_on { 1.0 } else { 0.0 };
     let cap_r = 10.0 + 1.5 * out;
@@ -2233,6 +2266,73 @@ fn rim_fade(p: &egui::Painter, r: egui::Rect, rad: f32, edge: Color32) {
             m.add_triangle(a0 + i, a0 + j, b0 + i);
             m.add_triangle(a0 + j, b0 + j, b0 + i);
         }
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Filled disc with a feathered (anti-aliased, soft) edge
+fn soft_disc(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32, feather: f32) {
+    let n = 64u32;
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, col);
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, col);
+    }
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r + feather), Color32::TRANSPARENT);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + j, 1 + n + i);
+        m.add_triangle(1 + j, 1 + n + j, 1 + n + i);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Centre-lit disc (light in the middle, darker rim) with a soft edge – a bulb behind glass
+fn radial_disc(p: &egui::Painter, c: egui::Pos2, r: f32, centre: Color32, rim: Color32) {
+    let n = 64u32;
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, centre);
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, rim);
+    }
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r + 0.8), Color32::TRANSPARENT);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + j, 1 + n + i);
+        m.add_triangle(1 + j, 1 + n + j, 1 + n + i);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Light glow: colour in the middle fading smoothly to nothing at `r`
+fn glow_disc(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32) {
+    let n = 64u32;
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(c, col);
+    // two rings for a softer (roughly quadratic) falloff
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * (r * 0.45), col.gamma_multiply(0.45));
+    }
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        m.colored_vertex(c + egui::vec2(a.cos(), a.sin()) * r, Color32::TRANSPARENT);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + j, 1 + n + i);
+        m.add_triangle(1 + j, 1 + n + j, 1 + n + i);
     }
     p.add(egui::Shape::mesh(m));
 }

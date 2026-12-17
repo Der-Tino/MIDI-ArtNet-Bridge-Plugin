@@ -38,6 +38,25 @@
 - [ ] **macOS installer** (`.pkg`) together with the next full release – without an Apple
       developer account ($99/year, notarization) Gatekeeper still warns.
 
+## Art-Net Monitor (Tinotronics scope) – finishing touches
+
+- [ ] **Logo:** own vintage emblem in the spirit of 1950s instrument logos – circle, a little
+      CRT tube, slanted block letters “TINOTRONICS” with a 3D shadow (our own drawing, not a
+      copy of any real logo). Top left, together with the model line **“DMX512”** and below it
+      **“ART-NET MONITOR”** – plain words, no “·” separators. The nameplate on the right goes.
+- [ ] **SOURCE section:** the black window sits directly above the SOURCE knob and only shows the
+      universe (“U0”), no “BRIDGE OUT”. The LINK lamp moves into this section (left of the knob).
+      A black line separates SOURCE from the CHANNEL / CH / VALUE section, like the printed
+      section borders on the 475 front.
+- [ ] **Sources:** the sender list above (“Art-Net on the network”, incl. this bridge) is where
+      you pick the sender; the SOURCE knob only steps through that sender's universes.
+- [ ] **SCALE ILLUM glow:** besides lighting the graticule, a warm yellow-orange glow creeping in
+      from the edge of the screen (edge-lit faceplate, as on the real 475) – drawn *under* the
+      phosphor.
+- [ ] **Mouse wheel on the knobs** (all six), one detent per notch; must not scroll the page.
+- [ ] **FOCUS sweet spot really sharp:** in the middle no ghosting, no sideways smear and only
+      a hint of edge defocus; the softness only comes when turning away from it.
+
 ## Ideas / to discuss
 
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes

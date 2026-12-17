@@ -176,8 +176,15 @@ jobs:
           done
           # the Mac ZIP is added by the build-mac job when a Mac runner was available
 
-      - name: Repo-Adresse in die Release-Notizen einsetzen
-        run: sed -i "s#REPO_URL#${{ github.server_url }}/${{ github.repository }}#g" .github/release-notes.md
+      - name: Release-Notizen zusammenbauen (oberster Abschnitt aus CHANGELOG.md)
+        run: |
+          awk '/^## /{n++} n==1' CHANGELOG.md | sed 's/^### /#### /; 1s/^## /### What'"'"'s new in /' > /tmp/changes.md
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('.github/release-notes.md')
+          p.write_text(p.read_text().replace('CHANGES_HERE', pathlib.Path('/tmp/changes.md').read_text().strip()))
+          PY
+          sed -i "s#REPO_URL#${{ github.server_url }}/${{ github.repository }}#g" .github/release-notes.md
 
       - name: Release anlegen
         uses: softprops/action-gh-release@v2
@@ -186,7 +193,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: DMX Bridge ${{ env.TAG }}
           body_path: .github/release-notes.md
-          generate_release_notes: true
+          generate_release_notes: false
           # alpha/beta/rc im Tag-Namen → als Vorabversion markieren
           prerelease: ${{ contains(env.TAG, 'alpha') || contains(env.TAG, 'beta') || contains(env.TAG, 'rc') }}
           files: dist/*.zip

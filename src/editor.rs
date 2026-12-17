@@ -1839,17 +1839,18 @@ fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, kind: u8
     shadow_disc(p, c + egui::vec2(0.8, 2.4), r, 4.0, 90);
     match kind {
         0 => {
-            knurl(p, c, r * 0.58, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
-            let cr = r * 0.56;
+            knurl(p, c, r * 0.66, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
+            let cr = r * 0.64;
             shaded_disc(p, c, cr, Color32::from_gray(40), Color32::from_gray(10));
             p.circle_stroke(c, cr, egui::Stroke::new(0.8_f32, Color32::from_gray(4)));
             p.line_segment([c + dir * (cr - 2.5), c + dir * (cr + 2.5)], egui::Stroke::new(1.5_f32, white));
         }
         1 => {
-            knurl(p, c, r * 0.6, r, Color32::from_rgb(126, 126, 122), [226, 226, 220], a);
-            p.line_segment([c + dir * (r * 0.66), c + dir * (r - 1.5)], egui::Stroke::new(1.6_f32, white));
+            knurl(p, c, r * 0.78, r, Color32::from_rgb(126, 126, 122), [226, 226, 220], a);
+            p.line_segment([c + dir * (r * 0.8), c + dir * (r - 1.2)], egui::Stroke::new(1.6_f32, white));
             // black spacer ring, then the red knob
-            p.circle_filled(c, r * 0.58, Color32::from_gray(14));
+            p.circle_filled(c, r * 0.76, Color32::from_gray(14));
+            p.circle_stroke(c, r * 0.76, egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)));
             let cr = r * 0.48;
             p.circle_filled(c + egui::vec2(0.4, 1.2), cr + 0.6, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
             knurl(p, c, cr * 0.82, cr, Color32::from_rgb(168, 34, 26), [255, 150, 136], a);
@@ -1876,19 +1877,20 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
     const LABELS: [&str; 6] = ["64", "32", "16", "8", "4", "2"];
     let ang = |i: f32| (-160.0 + i * 28.0_f32).to_radians(); // the scale runs over the top
     let dir = |a: f32| egui::vec2(a.cos(), a.sin());
-    let kr = r * 0.56; // grey knurled knob
-    let num_r = r - 10.5;
-    let ring_r = r - 4.0;
-    // under the skirt: the black scale ring, broken between the values, with marks and end stops
+    let kr = r * 0.54; // grey knurled knob
+    let num_r = r - 9.0;
+    let line_r = kr + 4.0; // the printed scale line runs between the knob and the values
+    // under the skirt: one continuous black line, a mark from it towards every value,
+    // bent end stops at both ends (like the bracket lines on the 475)
+    let (s0, s1) = (ang(-0.45), ang(5.45));
+    let arc: Vec<egui::Pos2> = (0..=40).map(|k| c + dir(s0 + (s1 - s0) * k as f32 / 40.0) * line_r).collect();
+    p.add(egui::Shape::line(arc, egui::Stroke::new(1.5_f32, ink)));
     for i in 0..LABELS.len() {
-        let (a0, a1) = (ang(i as f32 - 0.32), ang(i as f32 + 0.32));
-        let arc: Vec<egui::Pos2> = (0..=6).map(|k| c + dir(a0 + (a1 - a0) * k as f32 / 6.0) * ring_r).collect();
-        p.add(egui::Shape::line(arc, egui::Stroke::new(1.6_f32, ink)));
         let d = dir(ang(i as f32));
-        p.line_segment([c + d * (ring_r - 3.0), c + d * (ring_r + 1.5)], egui::Stroke::new(1.0_f32, ink));
+        p.line_segment([c + d * line_r, c + d * (line_r + 3.0)], egui::Stroke::new(1.0_f32, ink));
     }
-    for e in [-0.32_f32, 5.32] {
-        p.line_segment([c + dir(ang(e)) * (ring_r - 3.5), c + dir(ang(e)) * ring_r], egui::Stroke::new(1.2_f32, ink));
+    for e in [s0, s1] {
+        p.line_segment([c + dir(e) * line_r, c + dir(e) * (r - 2.0)], egui::Stroke::new(1.3_f32, ink));
     }
     // the chosen value is lit from behind (a small liberty: the real one is not lit)
     let sel = c + dir(ang(step as f32)) * num_r;
@@ -1896,7 +1898,7 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
         glow_disc(p, sel, 9.0, Color32::from_rgba_unmultiplied(255, 214, 150, (170.0 * lit) as u8));
     }
     for (i, l) in LABELS.iter().enumerate() {
-        p.text(c + dir(ang(i as f32)) * num_r, egui::Align2::CENTER_CENTER, *l, egui::FontId::monospace(8.0), ink);
+        p.text(c + dir(ang(i as f32)) * num_r, egui::Align2::CENTER_CENTER, *l, egui::FontId::monospace(8.5), ink);
     }
     // clear skirt over all of it: a faint shadow, a darker edge where the plastic is thick,
     // an inner bevel and a bright highlight along the top left
@@ -1914,8 +1916,8 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
     }
     // the knob, turning with the skirt
     shadow_disc(p, c + egui::vec2(0.8, 2.0), kr, 3.0, 90);
-    knurl(p, c, kr * 0.74, kr, Color32::from_rgb(126, 126, 122), [226, 226, 220], a0);
-    let br = kr * 0.74; // black disc
+    knurl(p, c, kr * 0.84, kr, Color32::from_rgb(126, 126, 122), [226, 226, 220], a0);
+    let br = kr * 0.84; // black disc – the knurled band around it stays narrow
     p.circle_filled(c, br, Color32::from_gray(16));
     shaded_disc(p, c, br - 0.8, Color32::from_gray(40), Color32::from_gray(14));
     // white ring lettering on the black disc: "CH/DIV" over the top, "ZOOM" below
@@ -1939,7 +1941,7 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
     letters("CH/DIV", -90.0, false);
     letters("ZOOM", 90.0, true);
     // red knurled trim (VAR), blank, a short white bar
-    let tr = br * 0.5;
+    let tr = br * 0.48;
     p.circle_filled(c + egui::vec2(0.4, 1.0), tr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
     knurl(p, c, tr * 0.78, tr, Color32::from_rgb(168, 34, 26), [255, 150, 136], 0.0);
     shaded_disc(p, c, tr * 0.78, Color32::from_rgb(222, 68, 56), Color32::from_rgb(130, 20, 14));
@@ -1999,7 +2001,7 @@ fn monitor_scope(
     let alu = 10.0; // the aluminium frame around the front panel
     let side = alu + 22.0 + 26.0; // frame + panel margin + bezel
     let top_m = alu + 56.0 + 26.0;
-    let foot = 142.0;
+    let foot = 148.0;
     let avail = ui.available_width();
     let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
     let ch = 16.0;
@@ -2150,7 +2152,11 @@ fn monitor_scope(
     }
     // mouse over the screen still works; a click sets the knob there
     let gr = ui.interact(grid, id.with("grid"), egui::Sense::click());
-    let hovered = gr.hover_pos().and_then(|pos| {
+    // the pointer position straight from the input: a widget's hover state drops out while the
+    // button is held (the page treats the press as a possible drag), which made the selection
+    // jump back to the old channel for a moment
+    let ptr = ui.input(|i| i.pointer.hover_pos()).filter(|p| grid.contains(*p) && ui.is_rect_visible(grid));
+    let hovered = ptr.and_then(|pos| {
         if st.prefs.scope_display >= 3 {
             let vis = n >> st.mon_zoom;
             let i = ((pos.x - gx) / (cw * cols as f32) * vis as f32).floor();
@@ -2160,7 +2166,8 @@ fn monitor_scope(
         let r = ((pos.y - gy) / ch).floor();
         (c >= 0.0 && (c as usize) < cols && r >= 0.0).then(|| r as usize * cols + c as usize).filter(|i| *i < n)
     });
-    if gr.clicked() {
+    // select on press, not on release – the knob and the windows follow at once
+    if gr.clicked() || (ptr.is_some() && ui.input(|i| i.pointer.primary_pressed())) {
         if let Some(i) = hovered {
             st.mon_ch = i;
         }
@@ -2202,8 +2209,8 @@ fn monitor_scope(
     // CH/DIV (big knob with a clear dial skirt, like the 475's TIME/DIV) zooms the TRACE;
     // POSITION picks which block of channels is on screen. Only TRACE uses them.
     const ZOOMS: usize = 6; // 512, 256, 128, 64, 32, 16 channels across the screen
-    let td_c = egui::pos2(bezel.left() + 272.0, bezel.bottom() + 70.0);
-    let td_r = 42.0;
+    let td_c = egui::pos2(bezel.left() + 274.0, bezel.bottom() + 72.0);
+    let td_r = 46.0;
     let pos_c = egui::pos2(bezel.left() + 376.0, cy + 8.0);
     let tdr = ui.interact(egui::Rect::from_center_size(td_c, egui::vec2(2.0 * td_r + 20.0, 2.0 * td_r + 20.0)), id.with("timediv"), egui::Sense::click_and_drag());
     if tdr.dragged() {
@@ -2233,6 +2240,7 @@ fn monitor_scope(
     if pr_.dragged() {
         st.mon_pos_acc += pr_.drag_delta().x - pr_.drag_delta().y;
     }
+    let block_before = st.mon_block;
     st.mon_pos_acc += wheel(ui, &pr_) as f32 * 16.0;
     st.wheel_lock |= pr_.hovered();
     while st.mon_pos_acc >= 16.0 {
@@ -2244,6 +2252,10 @@ fn monitor_scope(
         st.mon_block = st.mon_block.saturating_sub(1);
     }
     st.mon_block = st.mon_block.min(blocks - 1);
+    if st.mon_block != block_before {
+        // turning POSITION takes the channel along to the start of the new block
+        st.mon_ch = st.mon_block * vis;
+    }
     let first = st.mon_block * vis; // first channel on screen (0-based)
     let mode = st.prefs.scope_display.min(3) as usize;
     let trace = mode == 3;

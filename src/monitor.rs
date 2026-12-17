@@ -40,6 +40,42 @@ impl Source {
     }
 }
 
+/// The bridge's own output appears as a source with this address
+pub const INTERNAL_IP: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
+
+/// memory for the internal source (per universe)
+fn internal_seen() -> &'static Mutex<std::collections::HashMap<u16, [bool; DMX_SIZE]>> {
+    static S: OnceLock<Mutex<std::collections::HashMap<u16, [bool; DMX_SIZE]>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// What this bridge sends on a universe, as a monitor source (works for unicast and USB too)
+pub fn internal_source(universe: u16, data: [u8; DMX_SIZE]) -> Source {
+    let now = Instant::now();
+    let mut seen = [false; DMX_SIZE];
+    if let Ok(mut m) = internal_seen().lock() {
+        let e = m.entry(universe).or_insert([false; DMX_SIZE]);
+        for (i, v) in data.iter().enumerate() {
+            if *v > 0 {
+                e[i] = true;
+            }
+        }
+        seen = *e;
+    }
+    Source {
+        ip: INTERNAL_IP,
+        universe,
+        data,
+        len: DMX_SIZE,
+        seen,
+        packets: 0,
+        last: now,
+        rate: 0.0,
+        win_start: now,
+        win_count: 0,
+    }
+}
+
 #[derive(Default)]
 pub struct Monitor {
     pub sources: Mutex<Vec<Source>>,
@@ -74,6 +110,9 @@ pub fn touch() -> Arc<Monitor> {
 
 /// Forget which channels were used (memory)
 pub fn clear_memory() {
+    if let Ok(mut m) = internal_seen().lock() {
+        m.clear();
+    }
     if let Ok(mut s) = global().sources.lock() {
         for x in s.iter_mut() {
             x.seen = [false; DMX_SIZE];

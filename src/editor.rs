@@ -260,7 +260,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     .auto_shrink([false, false])
                     .show(ui, |ui| match st.tab {
                         Tab::Live => live_tab(ui, show, &shared, master, params.output_enabled.value(), st),
-                        Tab::Monitor => monitor_tab(ui, show, &shared, st),
+                        Tab::Monitor => monitor_tab(ui, show, &shared, master, st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
@@ -1406,9 +1406,28 @@ fn stage_tile(
 
 #[allow(clippy::too_many_arguments)]
 /// Art-Net monitor: who sends what on the network
-fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
+fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st: &mut UiState) {
     let m = crate::monitor::touch();
     let sources: Vec<crate::monitor::Source> = m.sources.lock().map(|g| g.clone()).unwrap_or_default();
+    // this bridge's own output, per universe – visible even when it goes out by unicast or USB
+    let mut own_unis: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
+    own_unis.sort_unstable();
+    own_unis.dedup();
+    if own_unis.is_empty() {
+        own_unis.push(0);
+    }
+    let internal: Vec<crate::monitor::Source> = own_unis
+        .iter()
+        .map(|&u| {
+            let mut d = [0u8; config::DMX_SIZE];
+            if let Some(b) = shared.buffer_for_universe(u) {
+                for (a, x) in d.iter_mut().enumerate() {
+                    *x = shared.output_value(b, a, master);
+                }
+            }
+            crate::monitor::internal_source(u, d)
+        })
+        .collect();
     let err = m.error.lock().ok().and_then(|g| g.clone());
 
     section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
@@ -1459,8 +1478,13 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
 
         ui.add_space(4.0);
         if sources.is_empty() {
-            ui.label(RichText::new(t("Noch keine Art-Net-Pakete empfangen.", "No Art-Net packets received yet.")).weak());
-            return;
+            ui.label(
+                RichText::new(t(
+                    "Noch keine Art-Net-Pakete aus dem Netz empfangen – unten die eigene Ausgabe dieser Bridge.",
+                    "No Art-Net packets from the network yet – below is this bridge's own output.",
+                ))
+                .weak(),
+            );
         }
         egui::Grid::new("mongrid").striped(true).num_columns(6).show(ui, |ui| {
             for h in [
@@ -1474,6 +1498,18 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();
+            for s in &internal {
+                let sel = st.mon_sel == Some((s.ip, s.universe));
+                if ui.selectable_label(sel, crate::monitor::universe_label(s.universe)).clicked() {
+                    st.mon_sel = Some((s.ip, s.universe));
+                }
+                ui.label(t("diese Bridge (Ausgabe)", "this bridge (output)"));
+                ui.label("–");
+                ui.label(t("live", "live"));
+                ui.label(s.data.iter().filter(|v| **v > 0).count().to_string());
+                ui.label("");
+                ui.end_row();
+            }
             for s in &sources {
                 let sel = st.mon_sel == Some((s.ip, s.universe));
                 let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
@@ -1503,8 +1539,10 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
     });
 
     // channel view of the selected sender
-    let sel = st.mon_sel.and_then(|(ip, u)| sources.iter().find(|s| s.ip == ip && s.universe == u));
-    let Some(s) = sel.or(sources.first()) else { return };
+    let sel = st
+        .mon_sel
+        .and_then(|(ip, u)| internal.iter().chain(sources.iter()).find(|s| s.ip == ip && s.universe == u));
+    let Some(s) = sel.or(internal.first()) else { return };
     let phosphor = st.prefs.phosphor;
     // afterglow: shown value = max(now, previous · decay) – about a second to fade out
     let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
@@ -1517,7 +1555,11 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
     let glow = glow.clone();
 
     ui.add_space(6.0);
-    let title = tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip);
+    let title = if s.ip == crate::monitor::INTERNAL_IP {
+        tf!("Kanäle – Uni. {} · Ausgabe dieser Bridge", "Channels – Uni. {} · this bridge's output", s.universe)
+    } else {
+        tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip)
+    };
     section(ui, &title, |ui| {
         if phosphor {
             monitor_scope(ui, s, &glow, st);

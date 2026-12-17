@@ -946,15 +946,7 @@ fn output_status_line(
                         ui.label(k.label());
                         ui.colored_label(usb_color(x.level), short)
                             .on_hover_text(x.text.as_str());
-                        if x.level != crate::usb::UsbLevel::Ok {
-                            ui.label(
-                                RichText::new(x.text.as_str())
-                                    .small()
-                                    .color(usb_color(x.level)),
-                            );
-                        } else {
-                            ui.label(RichText::new(x.text.as_str()).small().weak());
-                        }
+                        // the details (port, firmware, error) only on hover: the header keeps its height
                     }
                     None => {
                         ui.label(format!("{pre} {}", k.label()));

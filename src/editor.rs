@@ -268,7 +268,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     .enable_scrolling(!wheel_lock)
                     .show(ui, |ui| match st.tab {
                         Tab::Live => live_tab(ui, show, &shared, master, params.output_enabled.value(), st),
-                        Tab::Monitor => monitor_tab(ui, show, &shared, master, st),
+                        Tab::Monitor => monitor_tab(ui, show, &shared, master, params.output_enabled.value(), st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
@@ -1415,7 +1415,7 @@ fn stage_tile(
 
 #[allow(clippy::too_many_arguments)]
 /// Art-Net monitor: who sends what on the network
-fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st: &mut UiState) {
+fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output_on: bool, st: &mut UiState) {
     let out_rate = st.rate;
     let m = crate::monitor::touch();
     let sources: Vec<crate::monitor::Source> = m.sources.lock().map(|g| g.clone()).unwrap_or_default();
@@ -1429,15 +1429,29 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st:
     let internal: Vec<crate::monitor::Source> = own_unis
         .iter()
         .map(|&u| {
+            // what really leaves the plugin: nothing while the output is switched off
             let mut d = [0u8; config::DMX_SIZE];
-            if let Some(b) = shared.buffer_for_universe(u) {
-                for (a, x) in d.iter_mut().enumerate() {
-                    *x = shared.output_value(b, a, master);
+            if output_on {
+                if let Some(b) = shared.buffer_for_universe(u) {
+                    for (a, x) in d.iter_mut().enumerate() {
+                        *x = shared.output_value(b, a, master);
+                    }
                 }
             }
             crate::monitor::internal_source(u, d)
         })
         .collect();
+    // is the own output of a universe actually going out? Art-Net: packets are being sent;
+    // USB: the adapter answered
+    let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
+    let own_live = |u: u16| -> bool {
+        output_on
+            && config::outputs_for(&show.outputs, u).iter().any(|k| match k {
+                OutKind::ArtNet(_) => out_rate > 0.5,
+                OutKind::Off => false,
+                _ => usb.iter().any(|x| x.kind == *k && x.level == crate::usb::UsbLevel::Ok),
+            })
+    };
     let err = m.error.lock().ok().and_then(|g| g.clone());
 
     section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
@@ -1526,7 +1540,13 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st:
                 }
                 ui.label(t("diese Bridge (Ausgabe)", "this bridge (output)"));
                 ui.label("–");
-                ui.label(t("live", "live"));
+                if own_live(s.universe) {
+                    ui.colored_label(GREEN, t("sendet", "sending"));
+                } else if !output_on {
+                    ui.colored_label(YELLOW, t("Ausgabe aus", "output off"));
+                } else {
+                    ui.colored_label(RED, t("kein Ausgang", "no output"));
+                }
                 ui.label(s.data.iter().filter(|v| **v > 0).count().to_string());
                 ui.label("");
                 ui.end_row();
@@ -1592,7 +1612,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, st:
                 .map(|x| (x.ip, x.universe))
                 .collect();
             let internal_src = s.ip == crate::monitor::INTERNAL_IP;
-            let linked = if internal_src { out_rate > 0.5 } else { s.active() };
+            let linked = if internal_src { own_live(s.universe) } else { s.active() };
             let label = format!("U{}", s.universe);
             monitor_scope(ui, s, &glow, st, &keys, linked, &label);
         } else {
@@ -2076,7 +2096,7 @@ fn monitor_scope(
         let dir = egui::vec2(1.0, 0.72).normalized();
         let nrm = egui::vec2(-dir.y, dir.x);
         let bulb = ec - dir * (er * 1.05);
-        let tail = ec + dir * (er * 1.2);
+        let tail = ec + dir * (er * 1.32);
         // one continuous outline: round bulb face, cone, then a slim neck
         let mut tube: Vec<egui::Pos2> = Vec::new();
         for k in 0..=16 {
@@ -2089,7 +2109,7 @@ fn monitor_scope(
         tube.push(bulb + dir * 5.0 + nrm * 2.2);
         p.add(egui::Shape::convex_polygon(tube, ink, egui::Stroke::NONE));
         // tube base with pins
-        let base = tail + dir * 1.0;
+        let base = tail - dir * 0.6; // the neck runs into the socket, no gap
         p.add(egui::Shape::convex_polygon(
             vec![base + nrm * 2.6, base - nrm * 2.6, base - nrm * 2.6 + dir * 3.5, base + nrm * 2.6 + dir * 3.5],
             ink,
@@ -2106,36 +2126,58 @@ fn monitor_scope(
             .map(|i| {
                 let t = i as f32 / 48.0;
                 let x = -er * 0.82 + t * er * 1.64;
-                let y = -(t * std::f32::consts::TAU * 1.5).sin() * er * 0.55;
+                let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.5;
                 ec + egui::vec2(x, y)
             })
             .collect();
         p.add(egui::Shape::line(pts, egui::Stroke::new(1.3_f32, ink)));
-        // slanted block letters across the disc: shadow, outline, light face
-        let mut job = egui::text::LayoutJob::default();
-        job.append(
-            "TINOTRONIX",
-            0.0,
-            egui::TextFormat { font_id: mono(12.5), color: ink, italics: true, ..Default::default() },
-        );
-        let galley = ui.fonts(|f| f.layout_job(job));
-        let tp = egui::pos2(ec.x - 18.0, ec.y - galley.size().y / 2.0 + 2.0);
-        for d in [egui::vec2(1.8, 1.6), egui::vec2(1.3, 1.2), egui::vec2(0.8, 0.8)] {
-            p.galley(tp + d, galley.clone(), ink);
+        // slanted block letters on a gentle arc across the disc: shadow, outline, light face
+        let word = "TINOTRONIX";
+        let size = 7.5;
+        let arc_r = 44.0;
+        let arc_c = ec + egui::vec2(0.0, arc_r + 1.5);
+        let adv = size * 0.62;
+        let glyphs: Vec<std::sync::Arc<egui::Galley>> = word
+            .chars()
+            .map(|c| {
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    &c.to_string(),
+                    0.0,
+                    egui::TextFormat { font_id: mono(size), color: ink, italics: true, ..Default::default() },
+                );
+                ui.fonts(|f| f.layout_job(job))
+            })
+            .collect();
+        let n_ch = glyphs.len() as f32;
+        let place = |i: usize, off: egui::Vec2| {
+            let s_ = (i as f32 - (n_ch - 1.0) / 2.0) * adv;
+            let ang = s_ / arc_r;
+            let center = arc_c + egui::vec2(ang.sin(), -ang.cos()) * arc_r + off;
+            // galleys are placed by their top-left corner: shift so the glyph centre sits on the arc
+            let g = &glyphs[i];
+            let half = g.size() / 2.0;
+            // egui rotates text clockwise around its top-left corner
+            let (sn, cs) = ang.sin_cos();
+            let rh = egui::vec2(half.x * cs - half.y * sn, half.x * sn + half.y * cs);
+            (center - rh, ang)
+        };
+        for pass in 0..3 {
+            for i in 0..glyphs.len() {
+                let offs: &[egui::Vec2] = match pass {
+                    0 => &[egui::vec2(1.1, 1.0), egui::vec2(0.7, 0.7)],
+                    1 => &[egui::vec2(-0.6, 0.0), egui::vec2(0.6, 0.0), egui::vec2(0.0, -0.6), egui::vec2(0.0, 0.6)],
+                    _ => &[egui::Vec2::ZERO],
+                };
+                for off in offs {
+                    let (pos, ang) = place(i, *off);
+                    let col = if pass == 2 { Color32::from_rgb(238, 234, 222) } else { ink };
+                    p.add(egui::epaint::TextShape::new(pos, glyphs[i].clone(), col).with_override_text_color(col).with_angle(ang));
+                }
+            }
         }
-        for d in [
-            egui::vec2(-0.8, 0.0),
-            egui::vec2(0.8, 0.0),
-            egui::vec2(0.0, -0.8),
-            egui::vec2(0.0, 0.8),
-            egui::vec2(-0.6, -0.6),
-            egui::vec2(0.6, 0.6),
-        ] {
-            p.galley(tp + d, galley.clone(), ink);
-        }
-        p.galley_with_override_text_color(tp, galley.clone(), light);
         // model lines, like “475A / OSCILLOSCOPE”
-        let mx = tp.x + galley.size().x + 16.0;
+        let mx = ec.x + 34.0;
         for dx in [0.0, 0.5] {
             p.text(egui::pos2(mx + dx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", mono(17.0), ink);
             p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", mono(10.0), ink);

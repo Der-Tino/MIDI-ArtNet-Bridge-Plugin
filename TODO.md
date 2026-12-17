@@ -38,41 +38,17 @@
 - [ ] **macOS installer** (`.pkg`) together with the next full release – without an Apple
       developer account ($99/year, notarization) Gatekeeper still warns.
 
-## Art-Net Monitor (Tinotronics scope) – finishing touches (done in 1.2.0-beta.15)
+## Art-Net Monitor scope (1.2.0)
 
-- [x] **Logo:** own vintage emblem in the spirit of 1950s instrument logos – circle, a little
-      CRT tube, slanted block letters “TINOTRONIX” with a 3D shadow (our own drawing, not a
-      copy of any real logo). Top left, together with the model line **“DMX512”** and below it
-      **“ART-NET MONITOR”** – plain words, no “·” separators. The nameplate on the right goes.
-- [x] **SOURCE section:** the black window sits directly above the SOURCE knob and only shows the
-      universe (“U0”), no “BRIDGE OUT”. The LINK lamp moves into this section (left of the knob).
-      A black line separates SOURCE from the CHANNEL / CH / VALUE section, like the printed
-      section borders on the 475 front.
-- [x] **Sources:** the sender list above (“Art-Net on the network”, incl. this bridge) is where
-      you pick the sender; the SOURCE knob only steps through that sender's universes.
-- [x] **SCALE ILLUM glow:** besides lighting the graticule, a warm yellow-orange glow creeping in
-      from the edge of the screen (edge-lit faceplate, as on the real 475) – drawn *under* the
-      phosphor.
-- [x] **Mouse wheel on the knobs** (all six), one detent per notch; must not scroll the page.
-- [x] **FOCUS sweet spot really sharp:** in the middle no ghosting, no sideways smear and only
-      a hint of edge defocus; the softness only comes when turning away from it.
-
-## Scope – next
-- [x] Memory dashes look cut off at the ends: the glow strokes have square caps – draw the
-      dash and its glow with rounded ends (capsules) so they fade out softly.
-
-## Scope – done in 1.2.0-beta.22
-- [x] Emblem: bigger tube and bulb, neck as wide as the socket and flowing into it, round
-      socket top, thinner smoother sine edge to edge, TINOTRONIX diagonal with a slight swing
-- [x] Share Tech Mono as the only screen font (Hershey / Lekton / B612 / Comic Mono removed)
-- [x] SCALE ILLUM lit like a bulb: brighter in the middle, softer towards the edges
-- [x] DISPLAY buttons: DEC / % / HEX / TRACE
-
-## Scope – beta.23
-- [x] TRACE: halo per flat run, jumps stay faint (no more bright bars)
-- [x] CH / DIV dial (clear skirt, grey knob, red trim) zooms the trace; POSITION knob + window picks the block
-- [x] MEMORY / CLEAR moved to the top bar; knobs grey with red pointer
-- [ ] Red trim in the CH / DIV knob has no job yet
+- [x] Instrument front after the Tektronix 475: own TINOTRONIX emblem, alu frame, bezel,
+      INTENSITY / FOCUS (sweet spot) / SCALE ILLUM (bulb-lit graticule, warm edge glow), POWER
+      pull switch with pilot lamp, SOURCE section with LINK lamp, CHANNEL knob with CH / VALUE
+      windows, mouse wheel on all knobs, grey knurled knobs with red pointers.
+- [x] Phosphor look: afterglow, bloom, focus blur, edge defocus, weathered glass; MEMORY as
+      glowing capsule dashes; Share Tech Mono as the screen font.
+- [x] DISPLAY buttons DEC / % / HEX / TRACE; TRACE draws all channels as one beam curve,
+      CH / DIV dial (clear skirt) zooms 512 → 16 channels, POSITION picks the block.
+- [ ] Red trim in the CH / DIV knob has no job yet (idea: afterglow length).
 
 ## Ideas / to discuss
 

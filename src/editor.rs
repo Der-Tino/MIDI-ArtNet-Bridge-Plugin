@@ -1869,7 +1869,7 @@ fn monitor_scope(
     let label_w = 32.0;
     let alu = 10.0; // the aluminium frame around the front panel
     let side = alu + 22.0 + 26.0; // frame + panel margin + bezel
-    let top_m = alu + 40.0 + 26.0;
+    let top_m = alu + 56.0 + 26.0;
     let foot = 118.0;
     let avail = ui.available_width();
     let cw = ((avail - 2.0 * side - label_w - 12.0) / cols as f32).clamp(16.0, 24.0);
@@ -2094,38 +2094,60 @@ fn monitor_scope(
     {
         let mono = |sz: f32| egui::FontId::monospace(sz);
         let light = Color32::from_rgb(236, 232, 220);
-        let ec = egui::pos2(bezel.left() + 22.0, plate_y);
-        let er = 15.0;
+        let er = 22.0;
+        let sc = er / 15.0; // everything below is drawn at this scale
+        let ec = egui::pos2(bezel.left() + er + 10.0, plate_y);
         // the tube behind the disc: bulb top left, neck running to the bottom right
         let dir = egui::vec2(1.0, 0.72).normalized();
         let nrm = egui::vec2(-dir.y, dir.x);
         let bulb = ec - dir * (er * 1.05);
-        let tail = ec + dir * (er * 1.32);
+        let tail = ec + dir * (er * 1.28);
         // one continuous outline: round bulb face, cone, then a slim neck
         let mut tube: Vec<egui::Pos2> = Vec::new();
-        for k in 0..=16 {
-            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 16.0;
-            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * 4.8);
+        for k in 0..=20 {
+            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 20.0;
+            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * (4.8 * sc));
         }
-        tube.push(bulb + dir * 5.0 - nrm * 2.2);
-        tube.push(tail - nrm * 1.5);
-        tube.push(tail + nrm * 1.5);
-        tube.push(bulb + dir * 5.0 + nrm * 2.2);
+        tube.push(bulb + dir * (5.0 * sc) - nrm * (2.2 * sc));
+        tube.push(tail - nrm * (1.5 * sc));
+        tube.push(tail + nrm * (1.5 * sc));
+        tube.push(bulb + dir * (5.0 * sc) + nrm * (2.2 * sc));
         p.add(egui::Shape::convex_polygon(tube, ink, egui::Stroke::NONE));
-        // tube base with pins
-        let base = tail - dir * 0.6; // the neck runs into the socket, no gap
-        p.add(egui::Shape::convex_polygon(
-            vec![base + nrm * 2.6, base - nrm * 2.6, base - nrm * 2.6 + dir * 3.5, base + nrm * 2.6 + dir * 3.5],
-            ink,
-            egui::Stroke::NONE,
-        ));
-        for k in [-2.0_f32, 0.0, 2.0] {
-            let pin = base + dir * 3.5 + nrm * k * 0.8;
-            p.line_segment([pin, pin + dir * 2.2], egui::Stroke::new(0.9_f32, ink));
+        // shading: a soft highlight running along the upper side of bulb and neck
+        let hl = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
+        let hl_pts: Vec<egui::Pos2> = (0..=12)
+            .map(|k| {
+                let t = k as f32 / 12.0;
+                let w = 3.2 * sc * (1.0 - t) + 1.0 * sc * t;
+                bulb + dir * ((-2.5 + t * (er * 2.2 / sc)) * sc) - nrm * (w * 0.55)
+            })
+            .collect();
+        p.add(egui::Shape::line(hl_pts, egui::Stroke::new(1.1 * sc, hl)));
+        p.circle_filled(bulb - dir * (2.2 * sc) - nrm * (2.4 * sc), 1.1 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 90));
+        // socket: a short ridged collar, its round end with the pins
+        let s0 = tail - dir * (0.5 * sc);
+        let s1 = s0 + dir * (4.6 * sc);
+        let sw = 2.9 * sc;
+        let collar = vec![s0 + nrm * sw, s0 - nrm * sw, s1 - nrm * sw, s1 + nrm * sw];
+        p.add(egui::Shape::convex_polygon(collar.clone(), light, egui::Stroke::new(1.1_f32, ink)));
+        for k in [-0.55_f32, 0.0, 0.55] {
+            p.line_segment([s0 + nrm * (sw * k) + dir * 0.6, s1 + nrm * (sw * k) - dir * 0.6], egui::Stroke::new(0.8_f32, ink));
+        }
+        // the end face seen at an angle: an ellipse with a ring of pins
+        let ell: Vec<egui::Pos2> = (0..24)
+            .map(|k| {
+                let a = k as f32 / 24.0 * std::f32::consts::TAU;
+                s1 + nrm * (a.cos() * sw) + dir * (a.sin() * sw * 0.45)
+            })
+            .collect();
+        p.add(egui::Shape::convex_polygon(ell, light, egui::Stroke::new(1.1_f32, ink)));
+        for k in 0..6 {
+            let a = k as f32 / 6.0 * std::f32::consts::TAU;
+            p.circle_filled(s1 + nrm * (a.cos() * sw * 0.55) + dir * (a.sin() * sw * 0.25), 0.55 * sc, ink);
         }
         // the disc with its sine trace
         soft_disc(&p, ec, er, light, 0.8);
-        p.circle_stroke(ec, er, egui::Stroke::new(1.5_f32, ink));
+        p.circle_stroke(ec, er, egui::Stroke::new(1.5 * sc, ink));
         let pts: Vec<egui::Pos2> = (0..=48)
             .map(|i| {
                 let t = i as f32 / 48.0;
@@ -2134,10 +2156,10 @@ fn monitor_scope(
                 ec + egui::vec2(x, y)
             })
             .collect();
-        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3_f32, ink)));
+        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3 * sc, ink)));
         // slanted block letters on a gentle arc across the disc: shadow, outline, light face
         let word = "TINOTRONIX";
-        let size = 7.5;
+        let size = 7.5 * sc;
         // rising diagonally from lower left to upper right
         let slope = (-20.0_f32).to_radians();
         let adv = size * 0.62;
@@ -2181,7 +2203,7 @@ fn monitor_scope(
             }
         }
         // model lines, like “475A / OSCILLOSCOPE”
-        let mx = ec.x + 34.0;
+        let mx = ec.x + er + 30.0;
         for dx in [0.0, 0.5] {
             p.text(egui::pos2(mx + dx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", mono(17.0), ink);
             p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", mono(10.0), ink);

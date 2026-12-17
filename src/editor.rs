@@ -1948,6 +1948,8 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
     grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(8, 8, 8), Color32::from_rgb(32, 31, 28));
     radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(8, 30, 38), Color32::from_rgb(2, 9, 12));
     let sp = ui.painter_at(screen);
+    // the curved tube is darker towards its edge – only the empty glass, never the trace
+    rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
 
     // graticule (lit only by SCALE ILLUM; the phosphor is drawn over it)
     let thin_c = warm(illum * 0.42, [3.0, 10.0, 13.0]);
@@ -2051,31 +2053,38 @@ fn monitor_scope(ui: &mut egui::Ui, s: &crate::monitor::Source, glow: &[f32], st
             egui::Align2::RIGHT_CENTER,
             (r * cols + 1).to_string(),
             10.0,
-            0.7 * intensity,
+            1.05 * intensity,
         );
     }
     for i in 0..n {
         let v = val(i);
         if v > 0 {
             // what is in front is brighter: the digits sit a little above their cell
-            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, 1.15 * intensity);
+            text(cell(i).center(), egui::Align2::CENTER_CENTER, v.to_string(), 9.5, 1.45 * intensity);
         }
     }
-    // selected / hovered channel: a beam-drawn frame
+    // selected / hovered channel: a beam-drawn frame that blooms when driven hard
     if intensity > 0.02 {
-        sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(1.1 * intensity)), egui::StrokeKind::Inside);
+        let fb = 1.2 * intensity;
+        let fc = beam(fb.min(2.2));
+        if fb > 0.8 {
+            let k = (fb - 0.8).min(2.0);
+            for l in (1..=6).rev() {
+                let grow = step * l as f32 * 0.8;
+                let fall = 1.0 - l as f32 / 7.0;
+                let alpha = (k * 26.0 * fall * fall).min(70.0) as u8;
+                sp.rect_stroke(
+                    cell(shown).expand(grow * 0.5),
+                    round + grow * 0.5,
+                    egui::Stroke::new(1.6 + grow, Color32::from_rgba_unmultiplied(fc.r(), fc.g(), fc.b(), alpha)),
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+        sp.rect_stroke(cell(shown), round, egui::Stroke::new(1.6_f32, beam_t(fb)), egui::StrokeKind::Inside);
     }
 
-    // ---- glass: faint scanlines, curved edge falloff, dust, scratches, smudge ----
-    let mut y = screen.top();
-    while y < screen.bottom() {
-        sp.line_segment(
-            [egui::pos2(screen.left(), y), egui::pos2(screen.right(), y)],
-            egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 14)),
-        );
-        y += 2.0;
-    }
-    rim_fade(&sp, screen, 7.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+    // ---- glass: dust and fine scratches (no scanlines – a scope draws vectors) ----
     weathering(&sp, screen, 0xBB67_AE85, 14, 70, true);
 
     // screws

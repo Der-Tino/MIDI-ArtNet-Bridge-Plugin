@@ -788,6 +788,12 @@ fn header_rows(
                     ui.add(ParamSlider::for_param(&params.master, setter).with_width(110.0));
                     toggle(ui, setter, &params.blackout, "Blackout");
                     toggle(ui, setter, &params.output_enabled, t("Ausgabe", "Output"));
+                    // short notice right next to the switch – no extra header line
+                    if !params.output_enabled.value() {
+                        ui.colored_label(YELLOW, t("aus – nichts wird gesendet", "off – nothing is sent"));
+                    } else if params.blackout.value() {
+                        ui.colored_label(RED, t("BLACKOUT aktiv", "BLACKOUT active"));
+                    }
                 },
             );
         });
@@ -817,48 +823,44 @@ fn header_rows(
                 ui.colored_label(RED, tf!("{n} Konfig-Fehler (siehe Live)", "{n} config errors (see Live)"));
             }
         }
+        if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
+            ui.label("·");
+            ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
+        }
+        let newer = crate::update::state()
+            .latest
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().and_then(|l| l.available(st.prefs.updates).cloned()));
+        if let Some(r) = newer {
+            ui.label("·");
+            if ui
+                .link(RichText::new(tf!("Update verfügbar: {}", "Update available: {}", r.tag)).color(GREEN))
+                .on_hover_text(r.url.as_str())
+                .clicked()
+            {
+                open_url(&r.url);
+            }
+        }
+        if let Some(r) = shared.reaper.get() {
+            if r.live.load(Relaxed) == crate::reaper::LIVE_AHEAD {
+                ui.label("·");
+                ui.colored_label(YELLOW, t("Reaper rechnet voraus – Licht zu früh", "Reaper renders ahead – light early"))
+                    .on_hover_text(t(
+                        "Reaper rechnet diese Spur voraus – das Licht kommt zu früh (Einstellungen → REAPER).",
+                        "Reaper renders this track ahead – the light comes early (Settings → REAPER).",
+                    ));
+            }
+        }
     });
 
-    if !params.output_enabled.value() {
-        ui.colored_label(
-            YELLOW,
-            t("Ausgabe deaktiviert – es wird nichts gesendet.", "Output disabled – nothing is sent."),
-        );
-    } else if params.blackout.value() {
-        ui.colored_label(RED, t("BLACKOUT aktiv", "BLACKOUT active"));
-    }
-    if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
-        ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
-    }
-    // daily update check (background) and a notice when something newer exists
+
+    // daily update check (background)
     if let Some(show) = show {
         crate::update::auto_check(&show.dir, st.prefs.updates);
     }
-    let newer = crate::update::state()
-        .latest
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().and_then(|l| l.available(st.prefs.updates).cloned()));
-    if let Some(r) = newer {
-        if ui
-            .link(RichText::new(tf!("Update verfügbar: {}", "Update available: {}", r.tag)).color(GREEN))
-            .on_hover_text(r.url.as_str())
-            .clicked()
-        {
-            open_url(&r.url);
-        }
-    }
     if let Some(r) = shared.reaper.get() {
         reaper_auto_apply(r, st);
-        if r.live.load(Relaxed) == crate::reaper::LIVE_AHEAD {
-            ui.colored_label(
-                YELLOW,
-                t(
-                    "Reaper rechnet diese Spur voraus – das Licht kommt zu früh (Einstellungen → REAPER).",
-                    "Reaper renders this track ahead – the light comes early (Settings → REAPER).",
-                ),
-            );
-        }
     }
 }
 

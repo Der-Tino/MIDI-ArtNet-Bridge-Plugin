@@ -1,0 +1,52 @@
+# Changelog
+
+Only what changed for users – beta-to-beta back-and-forth is left out.
+
+## 1.2.0 (in beta)
+
+### New
+- **USB DMX adapters** next to Art-Net: Enttec DMX USB Pro and compatibles, Open DMX (FTDI),
+  uDMX. Output chosen per universe (*Settings → Outputs*: Art-Net / USB / off). An Enttec Pro
+  is asked for its firmware, so “connected” means it really answered; ports are listed as
+  FTDI / USB / not USB.
+- **Outputs at a glance:** the top of the window shows every output with its universes,
+  adapter, port and state (green answered, yellow unconfirmed, red not connected).
+- **QLC+ import:** take over a QLC+ workspace – patch, own fixtures and output settings.
+- **Groups:** one note drives several channels at once (e.g. all dimmers), played on their own
+  MIDI channel (default CH 16, *Settings*).
+- **Address plan** (*Patch*): what to set on every fixture – start address and DIP switches
+  side by side; copy as text or print on A4.
+- **Fixture test** (*Live → Fader → Test*): test buttons per device and for all devices, held
+  or latched (*Test hold*); per channel you tick what goes to 255. Overrides MIDI, master and
+  blackout; the fader area glows red while testing.
+- **Fader overrides:** a moved fader wins until MIDI arrives on that channel; a lock keeps it
+  against MIDI; *Reset faders* / *Reset faders + locks*. The fader area glows yellow while
+  overrides are active.
+- **Art-Net Monitor** (new tab): every Art-Net sender on the network per universe, two senders
+  on one universe flagged in red, plus this bridge's own output (also unicast / USB). All 512
+  channels with *Memory* (channels that were ever on). Shown as a vintage oscilloscope by
+  default – INTENSITY, FOCUS, SCALE ILLUM, POWER, SOURCE and CHANNEL knobs; plain grid in
+  *Settings*.
+- **Update check** (*Settings → About*), optionally including betas.
+- **REAPER:** the CLAP version switches “Prevent anticipative FX” on for its track by itself.
+
+### Changed
+- Patch: a device line opens (▸) to show every channel with its MIDI note per device; the DMX
+  column shows the start address in yellow. Consistent wording: Uni., Add., Amount, CH n.
+- Live tab takes the colour of the fader area (red = test, yellow = overrides).
+
+### Fixed
+- REAPER crashed when the plugin was removed after the monitor had been open.
+- Move-down button in the device list; rounded corners on selected tabs; glyphs the font lacks.
+
+### Removed
+- “Shared channels” per patch line (use groups instead). `gemeinsam=` / `shared=` in old patch
+  files is still read and ignored.
+
+## 1.1.0
+- Named patches with a file manager; generic templates installed automatically.
+- Library fixtures usable straight from the library (*Add to patch*, *Copy to custom fixtures*).
+- Delete custom fixtures; *Add device* lets you choose the fixture; minimum window size.
+
+## 1.0.0
+- First stable release: MIDI notes → DMX over Art-Net, fixture library from QLC+, live view.

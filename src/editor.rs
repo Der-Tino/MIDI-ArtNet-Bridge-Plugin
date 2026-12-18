@@ -98,6 +98,9 @@ struct UiState {
     test_hold: bool,
     /// latched test targets (hold mode)
     test_latched: Vec<TestTarget>,
+    /// test-only fader values per (fixture index, channel): set with the fader, 0 or Max while
+    /// test mode is on; they go away with it (the normal overrides stay untouched underneath)
+    test_set: std::collections::HashMap<(usize, usize), u8>,
     /// per (fixture name, channel index): goes to 255 in the test; missing = by channel type
     test_sel: std::collections::HashMap<(String, usize), bool>,
     /// config folder test.txt was read from
@@ -1366,6 +1369,8 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 {
                     st.test_armed = !st.test_armed;
                     st.test_latched.clear();
+                    // leaving test mode drops the test values; overrides underneath come back as they were
+                    st.test_set.clear();
                 }
                 if st.test_armed {
                     test_button(ui, st, &mut held, TestTarget::All, t("Alle testen", "Test all"));
@@ -1389,9 +1394,12 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             let hint = if st.test_armed {
                 t(
                     "Taster: an solange gedrückt („Test halten“: rastet ein). Aufgeklappt legt das Häkchen „Test“ fest, welche \
-                     Kanäle auf 255 gehen; alle anderen gehen auf ihren Ruhewert. Der Test überschreibt MIDI, Master und Blackout.",
+                     Kanäle auf 255 gehen; alle anderen gehen auf ihren Ruhewert. Fader, 0 und Max setzen reine Testwerte (rot) – \
+                     sie gelten, solange der Testmodus an ist, und verschwinden mit ihm; deine Overrides bleiben unberührt. \
+                     Der Test überschreibt MIDI, Master und Blackout.",
                     "Buttons: on while held (“Test hold”: they latch). Expanded, the “Test” tick sets which channels go to 255; \
-                     all others go to their rest value. The test overrides MIDI, master and blackout.",
+                     all others go to their rest value. Faders, 0 and Max set test-only values (red) – they hold while test mode \
+                     is on and vanish with it; your overrides stay untouched. The test overrides MIDI, master and blackout.",
                 )
             } else {
                 t(
@@ -1503,7 +1511,7 @@ fn run_test(show: &Show, shared: &Shared, st: &mut UiState, held: Option<TestTar
     if let Some(h) = held {
         targets.push(h);
     }
-    if targets.is_empty() {
+    if targets.is_empty() && st.test_set.is_empty() {
         shared.clear_test();
         return;
     }
@@ -1517,13 +1525,31 @@ fn run_test(show: &Show, shared: &Shared, st: &mut UiState, held: Option<TestTar
     idx.sort_unstable();
     idx.dedup();
     let mut slots: Vec<(usize, usize, u8)> = Vec::new();
-    for i in idx {
+    // devices under test: ticked channels to 255, the rest to their resting value – a test value
+    // set on a channel wins
+    for &i in &idx {
         let Some(f) = show.fixtures.get(i) else { continue };
         let Some(b) = shared.buffer_for_universe(f.universe) else { continue };
         for (c, ch) in f.channels.iter().enumerate() {
-            let v = if test_on(st, f, c) { 255 } else { ch.rest };
+            let v = st
+                .test_set
+                .get(&(i, c))
+                .copied()
+                .unwrap_or(if test_on(st, f, c) { 255 } else { ch.rest });
             slots.push((b, f.slot(c), v));
         }
+    }
+    // test values on other devices hold on their own, the rest of those devices plays on
+    for (&(i, c), &v) in &st.test_set {
+        if idx.binary_search(&i).is_ok() {
+            continue;
+        }
+        let Some(f) = show.fixtures.get(i) else { continue };
+        if c >= f.channels.len() {
+            continue;
+        }
+        let Some(b) = shared.buffer_for_universe(f.universe) else { continue };
+        slots.push((b, f.slot(c), v));
     }
     shared.set_test(&slots);
 }
@@ -3460,11 +3486,21 @@ fn fader_block(
         let id = ui.make_persistent_id("fxblock");
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2)
             .show_header(ui, |ui| {
-                if st.test_armed {
-                    test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"));
-                }
+                let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
                 let txt = RichText::new(title);
-                ui.label(if dev_ovr { txt.color(YELLOW) } else { txt });
+                ui.label(if dev_test {
+                    txt.color(RED)
+                } else if dev_ovr {
+                    txt.color(YELLOW)
+                } else {
+                    txt
+                });
+                if st.test_armed {
+                    // the device's test button sits at the right end of its line
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"));
+                    });
+                }
             })
             .body(|ui| {
                 if buf.is_none() {
@@ -3487,12 +3523,32 @@ fn fader_block(
                                 let ovr = shared.has_override(b, slot);
                                 let locked = shared.is_locked(b, slot);
                                 ui.horizontal(|ui| {
-                                    let mut v = shared.raw_value(b, slot);
-                                    if ovr {
-                                        ui.style_mut().visuals.selection.bg_fill = YELLOW.gamma_multiply(0.8);
+                                    // in test mode the fader writes a test-only value (red); otherwise an override (yellow)
+                                    let test_v = if st.test_armed { st.test_set.get(&(i, c)).copied() } else { None };
+                                    let mut v = test_v.unwrap_or_else(|| shared.raw_value(b, slot));
+                                    let tint = if test_v.is_some() {
+                                        Some(RED)
+                                    } else if ovr || locked {
+                                        Some(YELLOW)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(col) = tint {
+                                        // the whole fader takes the colour: filled part, rail, knob and value box
+                                        let vis = &mut ui.style_mut().visuals;
+                                        vis.selection.bg_fill = col.gamma_multiply(0.85);
+                                        vis.widgets.inactive.bg_fill = col.gamma_multiply(0.45);
+                                        vis.widgets.inactive.weak_bg_fill = col.gamma_multiply(0.45);
+                                        vis.widgets.hovered.bg_fill = col.gamma_multiply(0.6);
+                                        vis.widgets.active.bg_fill = col.gamma_multiply(0.75);
+                                        vis.widgets.inactive.fg_stroke.color = Color32::WHITE;
                                     }
-                                    if ui.add(egui::Slider::new(&mut v, 0..=255u8)).changed() {
-                                        shared.set_manual(b, slot, v);
+                                    if ui.add(egui::Slider::new(&mut v, 0..=255u8).trailing_fill(true)).changed() {
+                                        if st.test_armed {
+                                            st.test_set.insert((i, c), v);
+                                        } else {
+                                            shared.set_manual(b, slot, v);
+                                        }
                                     }
                                     let lock = RichText::new(if locked { "🔒" } else { "🔓" })
                                         .color(if locked { YELLOW } else { Color32::from_gray(110) });
@@ -3506,23 +3562,6 @@ fn fader_block(
                                         .clicked()
                                     {
                                         shared.set_lock(b, slot, !locked);
-                                    }
-                                    if st.test_armed {
-                                        let mut on = test_on(st, f, c);
-                                        let tcol = if on { RED } else { Color32::from_gray(140) };
-                                        if ui
-                                            .checkbox(&mut on, RichText::new("Test").color(tcol))
-                                            .on_hover_text(t("Im Test auf 255 (sonst Ruhewert)", "255 in the test (else rest value)"))
-                                            .changed()
-                                        {
-                                            // the whole device goes into test.txt, so pin all its channels
-                                            let cur: Vec<bool> = (0..f.channels.len()).map(|cc| test_on(st, f, cc)).collect();
-                                            for (cc, v) in cur.into_iter().enumerate() {
-                                                st.test_sel.insert((f.name.clone(), cc), v);
-                                            }
-                                            st.test_sel.insert((f.name.clone(), c), on);
-                                            *sel_changed = true;
-                                        }
                                     }
                                 });
                             }
@@ -3544,6 +3583,57 @@ fn fader_block(
                             })
                             .weak(),
                         );
+                        if st.test_armed {
+                            // test columns at the right: 0, Max, and the tick for the device's test button
+                            for (lbl, val) in [("0", 0u8), ("Max", 255u8)] {
+                                let on = st.test_set.get(&(i, c)) == Some(&val);
+                                let b = egui::Button::new(RichText::new(lbl).strong())
+                                    .selected(on)
+                                    .corner_radius(4.0);
+                                if ui
+                                    .add(b)
+                                    .on_hover_text(t(
+                                        "Testwert setzen (nur im Testmodus). Nochmal klicken = Testwert weg.",
+                                        "Set a test value (test mode only). Click again = test value gone.",
+                                    ))
+                                    .clicked()
+                                {
+                                    if on {
+                                        st.test_set.remove(&(i, c));
+                                    } else {
+                                        st.test_set.insert((i, c), val);
+                                    }
+                                }
+                            }
+                            ui.horizontal(|ui| {
+                                let mut on = test_on(st, f, c);
+                                let tcol = if on { RED } else { Color32::from_gray(140) };
+                                if ui
+                                    .checkbox(&mut on, RichText::new("Test").color(tcol))
+                                    .on_hover_text(t(
+                                        "Mit dem Test-Taster des Geräts auf 255 (sonst Ruhewert)",
+                                        "255 with the device's test button (else rest value)",
+                                    ))
+                                    .changed()
+                                {
+                                    // the whole device goes into test.txt, so pin all its channels
+                                    let cur: Vec<bool> = (0..f.channels.len()).map(|cc| test_on(st, f, cc)).collect();
+                                    for (cc, v) in cur.into_iter().enumerate() {
+                                        st.test_sel.insert((f.name.clone(), cc), v);
+                                    }
+                                    st.test_sel.insert((f.name.clone(), c), on);
+                                    *sel_changed = true;
+                                }
+                                if st.test_set.contains_key(&(i, c))
+                                    && ui
+                                        .small_button("×")
+                                        .on_hover_text(t("Testwert entfernen", "Remove the test value"))
+                                        .clicked()
+                                {
+                                    st.test_set.remove(&(i, c));
+                                }
+                            });
+                        }
                         ui.end_row();
 
                         // strobe calculator: wanted frequency → DMX value / velocity
@@ -3577,7 +3667,11 @@ fn fader_block(
                                     ui.label(RichText::new(format!("Velocity {vel}{real}")).strong());
                                     if let Some(b) = buf {
                                         if ui.button(t("setzen", "set")).clicked() {
-                                            shared.set_manual(b, slot, dmx);
+                                            if st.test_armed {
+                                                st.test_set.insert((i, c), dmx);
+                                            } else {
+                                                shared.set_manual(b, slot, dmx);
+                                            }
                                         }
                                     } else {
                                         ui.label("");

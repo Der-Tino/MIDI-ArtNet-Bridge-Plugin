@@ -2399,17 +2399,29 @@ fn monitor_scope(
             bulb + dir * (br * 1.0) + nrm * sw,
         ];
         p.add(egui::Shape::convex_polygon(neck, ink, egui::Stroke::NONE));
-        // shading: a soft highlight running along the upper side of bulb and neck
-        let hl = Color32::from_rgba_unmultiplied(255, 255, 255, 70);
-        let hl_pts: Vec<egui::Pos2> = (0..=14)
+        // shading: a soft highlight that follows the tube's own outline on its upper side –
+        // across the flat face, down the cone, along the neck – kept well inside the edge
+        let depth = br * 0.55; // how far the face reaches back from `bulb`
+        let cone_end = br * 1.05;
+        let len = (tail - bulb).length();
+        let half_w = |x: f32| -> f32 {
+            if x < 0.0 {
+                br * (1.0 - (x / depth).powi(2)).max(0.0).sqrt()
+            } else if x < cone_end {
+                br + (sw - br) * x / cone_end
+            } else {
+                sw
+            }
+        };
+        let hl_pts: Vec<egui::Pos2> = (0..=24)
             .map(|k| {
-                let t = k as f32 / 14.0;
-                let w = br * 0.68 * (1.0 - t) + sw * 0.6 * t;
-                bulb + dir * ((-2.5 * sc) + t * (tail - bulb).length() * 0.92) - nrm * w
+                let x = -depth * 0.55 + (len * 0.9 + depth * 0.55) * k as f32 / 24.0;
+                bulb + dir * x - nrm * (half_w(x) * 0.6)
             })
             .collect();
-        p.add(egui::Shape::line(hl_pts, egui::Stroke::new(1.1 * sc, hl)));
-        p.circle_filled(bulb - dir * (2.6 * sc) - nrm * (2.9 * sc), 1.2 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 90));
+        p.add(egui::Shape::line(hl_pts, egui::Stroke::new(1.0 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 60))));
+        // a small bright glint on the face
+        p.circle_filled(bulb - dir * (depth * 0.35) - nrm * (br * 0.62), 0.9 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 110));
         // socket: a ridged cylinder; both ends are ellipses seen at an angle, so the top edge
         // curves like the bottom one
         let s0 = tail - dir * (0.4 * sc);
@@ -2443,25 +2455,18 @@ fn monitor_scope(
         // the disc with its sine trace
         soft_disc(&p, ec, er, light, 0.8);
         p.circle_stroke(ec, er, egui::Stroke::new(1.5 * sc, ink));
-        // the sine runs right across, edge to edge; the rim cuts it off
-        let mut seg_pts: Vec<egui::Pos2> = Vec::new();
-        let steps = 160;
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let x = -er + t * er * 2.0;
-            let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.9;
-            let q = ec + egui::vec2(x, y);
-            if (q - ec).length() < er - 0.3 * sc {
-                seg_pts.push(q);
-            } else if seg_pts.len() > 1 {
-                p.add(egui::Shape::line(std::mem::take(&mut seg_pts), egui::Stroke::new(0.6 * sc, ink)));
-            } else {
-                seg_pts.clear();
-            }
-        }
-        if seg_pts.len() > 1 {
-            p.add(egui::Shape::line(seg_pts, egui::Stroke::new(0.6 * sc, ink)));
-        }
+        // the sine runs right across and meets the rim at its zero crossings: its swing eases
+        // off towards the edges, so no crest is ever cut off by the circle
+        let pts: Vec<egui::Pos2> = (0..=200)
+            .map(|i| {
+                let t = i as f32 / 200.0;
+                let x = -er + t * er * 2.0;
+                let env = (1.0 - (x / er).powi(2)).max(0.0).sqrt();
+                let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.86 * env;
+                ec + egui::vec2(x, y)
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(0.6 * sc, ink)));
         // slanted block letters across the disc: shadow, outline, light face
         let word = "TINOTRONIX";
         let size = 6.8 * sc;

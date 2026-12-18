@@ -5275,21 +5275,22 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
     let mut action: Option<RowAction> = None;
     let n = fx.channels.len();
     let all_open = !fx.open_caps.is_empty() && fx.open_caps.iter().all(|o| *o);
-    let mut toggle_all = false;
+    let toggle_all = std::cell::Cell::new(false);
     section_with(
         ui,
         t("Kanäle", "Channels"),
         |ui| {
-            toggle_all = ui
-                .small_button(if all_open {
+            toggle_all.set(
+                ui.small_button(if all_open {
                     t("⏶ alle Bereiche zu", "⏶ collapse all ranges")
                 } else {
                     t("⏷ alle Bereiche auf", "⏷ expand all ranges")
                 })
-                .clicked();
+                .clicked(),
+            );
         },
         |ui| {
-        if toggle_all {
+        if toggle_all.get() {
             for o in fx.open_caps.iter_mut() {
                 *o = !all_open;
             }

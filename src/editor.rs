@@ -323,6 +323,26 @@ fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
+/// Like `section`, with a "?" at the right of the heading that shows `help` on hover –
+/// keeps explanations out of the way until someone wants them
+fn section_help<R>(ui: &mut egui::Ui, title: &str, help: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::group(ui.style())
+        .fill(ui.visuals().faint_bg_color)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(" ? ").strong().background_color(ui.visuals().widgets.inactive.bg_fill))
+                        .on_hover_text(help);
+                });
+            });
+            ui.separator();
+            add(ui)
+        })
+        .inner
+}
+
 /// New configuration loaded → refresh working copies without unsaved changes.
 fn sync_with_show(st: &mut UiState, show: &Arc<Show>) {
     let ptr = Arc::as_ptr(show) as usize;
@@ -1474,7 +1494,29 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         .filter(|&(ip, u)| internal.iter().chain(sources.iter()).any(|x| x.ip == ip && x.universe == u))
         .or_else(|| internal.first().map(|x| (x.ip, x.universe)));
 
-    section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
+    // this bridge's send rate per Art-Net universe (it sends every universe each cycle)
+    let art_unis = own_unis
+        .iter()
+        .filter(|&&u| config::outputs_for(&show.outputs, u).iter().any(|k| matches!(k, OutKind::ArtNet(_))))
+        .count()
+        .max(1);
+    let help = t(
+        "Zeigt jedes Art-Net-DMX-Paket, das dieser Rechner sieht: Broadcasts und Pakete an diesen PC. \
+         Unicast zwischen anderen Geräten (z. B. Pult → Node) kommt hier nicht an.\n\n\
+         Die Zeilen „diese Bridge“ sind die eigene Ausgabe, direkt aus dem Plugin – auch wenn sie per \
+         Unicast oder USB rausgeht. Die markierte Zeile ist die, die das Scope unten zeigt; \
+         ein Klick auf eine andere Zeile wechselt den Sender.\n\n\
+         Senden zwei Geräte auf dasselbe Universum, erscheint eine rote Warnung: die Lampen springen dann \
+         zwischen beiden hin und her.",
+        "Shows every Art-Net DMX packet this computer sees: broadcasts and packets sent to this PC. \
+         Unicast between other devices (e.g. desk → node) does not arrive here.\n\n\
+         The “this bridge” rows are the bridge's own output, straight from the plugin – also when it goes \
+         out by unicast or USB. The marked row is the one the scope below shows; click another row to \
+         switch senders.\n\n\
+         If two devices send to the same universe, a red warning appears: the fixtures then jump back \
+         and forth between them.",
+    );
+    section_help(ui, t("Art-Net im Netz", "Art-Net on the network"), help, |ui| {
         ui.horizontal_wrapped(|ui| {
             let col = if err.is_some() { RED } else { GREEN };
             let now = ui.input(|i| i.time);
@@ -1496,16 +1538,6 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 st.mon_sel = None;
             }
         });
-        ui.label(
-            RichText::new(t(
-                "Zeigt jedes Art-Net-DMX-Paket, das dieser Rechner sieht: Broadcasts und Pakete an diesen PC. \
-                 Unicast zwischen anderen Geräten (z. B. Pult → Node) kommt hier nicht an.",
-                "Shows every Art-Net DMX packet this computer sees: broadcasts and packets sent to this PC. \
-                 Unicast between other devices (e.g. desk → node) does not arrive here.",
-            ))
-            .weak()
-            .small(),
-        );
 
         // conflicts: one universe, several active senders
         let mut unis: Vec<u16> = sources.iter().filter(|s| s.active()).map(|s| s.universe).collect();
@@ -1532,15 +1564,6 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         let mine: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
 
         ui.add_space(4.0);
-        if sources.is_empty() {
-            ui.label(
-                RichText::new(t(
-                    "Noch keine Art-Net-Pakete aus dem Netz empfangen – unten die eigene Ausgabe dieser Bridge.",
-                    "No Art-Net packets from the network yet – below is this bridge's own output.",
-                ))
-                .weak(),
-            );
-        }
         egui::Grid::new("mongrid").striped(true).num_columns(6).show(ui, |ui| {
             for h in [
                 "Uni.",
@@ -1559,7 +1582,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                     st.mon_sel = Some((s.ip, s.universe));
                 }
                 ui.label(t("diese Bridge (Ausgabe)", "this bridge (output)"));
-                ui.label("–");
+                let art = config::outputs_for(&show.outputs, s.universe).iter().any(|k| matches!(k, OutKind::ArtNet(_)));
+                if art && own_live(s.universe) {
+                    ui.label(format!("{:.0}", out_rate / art_unis as f32));
+                } else {
+                    ui.label("–");
+                }
                 if own_live(s.universe) {
                     ui.colored_label(GREEN, t("sendet", "sending"));
                 } else if !output_on {

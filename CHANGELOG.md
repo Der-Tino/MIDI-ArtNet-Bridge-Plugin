@@ -19,6 +19,9 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **Fixture test** (*Live → Fader → Test*): test buttons per device and for all devices, held
   or latched (*Test hold*); per channel you tick what goes to 255. Overrides MIDI, master and
   blackout; the fader area glows red while testing.
+- **Test values:** in test mode a fader, *0* or *Max* sets a test-only value (red) – it holds
+  while testing and vanishes when test mode ends; normal overrides underneath stay as they were.
+  Faders show their state: yellow = override or locked, red = test value.
 - **Fader overrides:** a moved fader wins until MIDI arrives on that channel; a lock keeps it
   against MIDI; *Reset faders* / *Reset faders + locks*. The fader area glows yellow while
   overrides are active.

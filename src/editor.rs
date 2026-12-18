@@ -2455,14 +2455,14 @@ fn monitor_scope(
         // the disc with its sine trace
         soft_disc(&p, ec, er, light, 0.8);
         p.circle_stroke(ec, er, egui::Stroke::new(1.5 * sc, ink));
-        // the sine runs right across and meets the rim at its zero crossings: its swing eases
-        // off towards the edges, so no crest is ever cut off by the circle
-        let pts: Vec<egui::Pos2> = (0..=200)
+        // the sine: four even periods edge to edge, meeting the rim exactly at its zero
+        // crossings. The swing is small enough that the first and last crest stay inside
+        // the circle (there the disc is only about half as tall as in the middle).
+        let pts: Vec<egui::Pos2> = (0..=240)
             .map(|i| {
-                let t = i as f32 / 200.0;
+                let t = i as f32 / 240.0;
                 let x = -er + t * er * 2.0;
-                let env = (1.0 - (x / er).powi(2)).max(0.0).sqrt();
-                let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.68 * env;
+                let y = -(t * std::f32::consts::TAU * 4.0).sin() * er * 0.44;
                 ec + egui::vec2(x, y)
             })
             .collect();

@@ -567,11 +567,20 @@ pub enum LinkSrc {
 #[derive(Clone, Debug)]
 pub struct TypeInfo {
     pub ft: FixtureType,
+    /// path relative to fixtures/, e.g. "par.fixture" or "Band XY/par.fixture" ("" for templates)
     pub file: String,
     pub is_qxf: bool,
     /// direkt aus der eingebauten Bibliothek (ID `lib:<slug>`), nicht in fixtures/
     pub from_library: bool,
+    /// a shipped template (built in, no file) – copy it to make an own fixture
+    pub template: bool,
+    /// sub-folder inside fixtures/ ("" = top level), for sorting own fixtures, e.g. per band
+    pub folder: String,
 }
+
+/// File endings: own patches and own fixtures (older versions used .txt for both)
+pub const PATCH_EXT: &str = "dmxpatch";
+pub const FIXTURE_EXT: &str = "fixture";
 
 /// Bearbeitbare Grundeinstellungen (config.txt)
 #[derive(Clone, Debug, PartialEq)]
@@ -906,13 +915,8 @@ pub fn load_show(dir: &Path, patch_name: &str) -> Show {
         }
     }
 
-    match sync_generic_templates(dir) {
-        Ok(0) => {}
-        Ok(n) => show.msg(
-            Level::Info,
-            tf!("{n} Generic-Vorlage(n) installiert/aktualisiert", "{n} generic template(s) installed/updated"),
-        ),
-        Err(e) => show.msg(Level::Warn, tf!("Generic-Vorlagen: {e}", "Generic templates: {e}")),
+    for m in migrate_files(dir) {
+        show.msg(Level::Info, m);
     }
 
     match read_text(&dir.join("config.txt")) {
@@ -930,10 +934,10 @@ pub fn load_show(dir: &Path, patch_name: &str) -> Show {
             add_library_types(&mut show, &t, &mut types);
             parse_patch(&mut show, &t, &types)
         }
-        Err(e) => show.msg(Level::Warn, tf!("patch.txt: {e} – nichts gepatcht", "patch.txt: {e} – nothing patched")),
+        Err(e) => show.msg(Level::Warn, tf!("{}: {e} – nichts gepatcht", "{}: {e} – nothing patched", show.patch_file)),
     }
     // Meldungen auf den echten Dateinamen umschreiben
-    if show.patch_file != "patch.txt" {
+    {
         let label = show.patch_file.clone();
         for m in show.messages[first_msg..].iter_mut() {
             if m.text.starts_with("patch.txt") {
@@ -976,48 +980,159 @@ pub fn fingerprint(dir: &Path, patch_name: &str) -> u64 {
     meta(&dir.join("config.txt"), &mut h);
     patch_name.hash(&mut h);
     meta(&patch_path(dir, &sanitize_patch_name(patch_name)), &mut h);
-    if let Ok(rd) = fs::read_dir(dir.join("fixtures")) {
-        let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
-        for p in paths {
-            p.hash(&mut h);
-            meta(&p, &mut h);
-        }
+    for (_, p) in fixture_files(dir) {
+        p.hash(&mut h);
+        meta(&p, &mut h);
     }
     h.finish()
 }
 
-/// Generic templates shipped with the plugin: written to fixtures/ when missing
-/// or different from the shipped version (so fixes reach everybody).
-/// Returns how many files were written.
-pub fn sync_generic_templates(dir: &Path) -> Result<usize, String> {
-    fs::create_dir_all(dir.join("fixtures")).map_err(|e| e.to_string())?;
-    let mut n = 0;
-    for (rel, content) in EXAMPLES.iter().filter(|(rel, _)| rel.starts_with("fixtures/")) {
-        let p = dir.join(rel);
-        let same = fs::read_to_string(&p).map(|t| t == *content).unwrap_or(false);
-        if !same {
-            fs::write(&p, content).map_err(|e| e.to_string())?;
-            n += 1;
+/// Shipped templates: (id, text). Built in – they are not files in fixtures/ any more.
+pub fn templates() -> impl Iterator<Item = (&'static str, &'static str)> {
+    EXAMPLES.iter().filter_map(|(rel, content)| {
+        rel.strip_prefix("fixtures/").map(|f| (f.trim_end_matches(".txt"), *content))
+    })
+}
+
+/// Is this fixture ID one of the shipped templates?
+pub fn is_generic_template(id: &str) -> bool {
+    templates().any(|(t_id, _)| t_id == id)
+}
+
+/// One-time tidy-up of files from older versions, run on every load (cheap when done):
+/// - patch.txt and patches/*.txt become .dmxpatch
+/// - shipped templates that were copied into fixtures/ and never changed are removed
+///   (they are built in now; patches using them keep working)
+/// - own fixtures *.txt become .fixture
+/// Never overwrites: a file whose new name is taken stays as it is.
+pub fn migrate_files(dir: &Path) -> Vec<String> {
+    let mut msgs = Vec::new();
+    let rename = |from: PathBuf, msgs: &mut Vec<String>| {
+        let to = from.with_extension(if from.starts_with(dir.join("fixtures")) { FIXTURE_EXT } else { PATCH_EXT });
+        if !to.exists() && fs::rename(&from, &to).is_ok() {
+            let rel = |p: &Path| p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/");
+            msgs.push(tf!("{} → {} umbenannt", "{} renamed to {}", rel(&from), rel(&to)));
+        }
+    };
+    let old_default = dir.join("patch.txt");
+    if old_default.exists() {
+        rename(old_default, &mut msgs);
+    }
+    if let Ok(rd) = fs::read_dir(dir.join(PATCH_DIR)) {
+        for p in rd.filter_map(|e| e.ok().map(|e| e.path())) {
+            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("txt")) {
+                rename(p, &mut msgs);
+            }
         }
     }
-    Ok(n)
+    let fdir = dir.join("fixtures");
+    let mut removed = 0;
+    for (id, content) in templates() {
+        let p = fdir.join(format!("{id}.txt"));
+        if fs::read_to_string(&p).is_ok_and(|t| t == content) && fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        msgs.push(tf!(
+            "{removed} unveränderte Vorlage(n) aus fixtures/ entfernt – sie sind jetzt eingebaut (Eigene Fixtures → „Aus Vorlage …“)",
+            "{removed} unchanged template(s) removed from fixtures/ – they are built in now (Custom Fixtures → “From template …”)"
+        ));
+    }
+    for (_, p) in fixture_files(dir) {
+        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("txt")) {
+            rename(p, &mut msgs);
+        }
+    }
+    msgs
 }
 
-/// Is this fixture ID one of the shipped generic templates (kept up to date automatically)?
-pub fn is_generic_template(id: &str) -> bool {
-    EXAMPLES
-        .iter()
-        .filter_map(|(rel, _)| rel.strip_prefix("fixtures/"))
-        .any(|f| f.trim_end_matches(".txt") == id)
+/// All fixture files in fixtures/ and its sub-folders (up to 3 levels): (path relative to
+/// fixtures/ with "/", full path). Sorted.
+pub fn fixture_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    fn walk(base: &Path, d: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = fs::read_dir(d) else { return };
+        for p in rd.filter_map(|e| e.ok().map(|e| e.path())) {
+            if p.is_dir() {
+                if depth < 3 && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+                    walk(base, &p, depth + 1, out);
+                }
+                continue;
+            }
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if ext == FIXTURE_EXT || ext == "txt" || ext == "qxf" {
+                let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                out.push((rel, p));
+            }
+        }
+    }
+    let base = dir.join("fixtures");
+    let mut out = Vec::new();
+    walk(&base, &base, 0, &mut out);
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out
 }
 
-/// Delete a fixture file from fixtures/ (only plain file names, no paths)
+/// A path relative to fixtures/ is safe: no "..", no absolute path, no drive letters
+fn safe_rel(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains("..")
+        && !rel.starts_with('/')
+        && !rel.starts_with('\\')
+        && !rel.contains(':')
+        && rel.split(['/', '\\']).count() <= 4
+}
+
+/// Delete a fixture file (path relative to fixtures/, sub-folders allowed)
 pub fn delete_fixture(dir: &Path, file: &str) -> Result<(), String> {
-    if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
+    if !safe_rel(file) {
         return Err(t("Ungültiger Dateiname", "Invalid file name").into());
     }
-    fs::remove_file(dir.join("fixtures").join(file)).map_err(|e| e.to_string())
+    fs::remove_file(dir.join("fixtures").join(file)).map_err(|e| e.to_string())?;
+    // an emptied folder goes too
+    if let Some(parent) = dir.join("fixtures").join(file).parent() {
+        if parent != dir.join("fixtures") {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(())
+}
+
+/// Clean folder name for own fixtures ("" = top level)
+pub fn sanitize_folder(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .to_string()
+}
+
+/// Move a fixture file into a folder of fixtures/ ("" = top level). Returns the new relative path.
+pub fn move_fixture(dir: &Path, file: &str, folder: &str) -> Result<String, String> {
+    if !safe_rel(file) {
+        return Err(t("Ungültiger Dateiname", "Invalid file name").into());
+    }
+    let folder = sanitize_folder(folder);
+    let base = dir.join("fixtures");
+    let from = base.join(file);
+    let fname = from.file_name().ok_or("?")?.to_owned();
+    let to_dir = if folder.is_empty() { base.clone() } else { base.join(&folder) };
+    fs::create_dir_all(&to_dir).map_err(|e| e.to_string())?;
+    let to = to_dir.join(&fname);
+    if to == from {
+        return Ok(file.to_string());
+    }
+    if to.exists() {
+        return Err(tf!("Im Ordner gibt es die Datei schon.", "The folder already has that file."));
+    }
+    fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    if let Some(parent) = from.parent() {
+        if parent != base {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(to.strip_prefix(&base).unwrap_or(&to).to_string_lossy().replace('\\', "/"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1046,18 +1161,18 @@ pub fn sanitize_patch_name(name: &str) -> String {
 /// File of a patch: "" → patch.txt, otherwise patches/<name>.txt
 pub fn patch_path(dir: &Path, name: &str) -> PathBuf {
     if name.is_empty() {
-        dir.join("patch.txt")
+        dir.join(format!("patch.{PATCH_EXT}"))
     } else {
-        dir.join(PATCH_DIR).join(format!("{name}.txt"))
+        dir.join(PATCH_DIR).join(format!("{name}.{PATCH_EXT}"))
     }
 }
 
 /// Display file name relative to the config folder
 pub fn patch_label(name: &str) -> String {
     if name.is_empty() {
-        "patch.txt".into()
+        format!("patch.{PATCH_EXT}")
     } else {
-        format!("{PATCH_DIR}/{name}.txt")
+        format!("{PATCH_DIR}/{name}.{PATCH_EXT}")
     }
 }
 
@@ -1067,7 +1182,7 @@ pub fn list_patches(dir: &Path) -> Vec<String> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.extension().map_or(false, |x| x.eq_ignore_ascii_case("txt")))
+                .filter(|p| p.extension().map_or(false, |x| x.eq_ignore_ascii_case(PATCH_EXT)))
                 .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
                 .filter(|n| !sanitize_patch_name(n).is_empty())
                 .collect()
@@ -1151,6 +1266,8 @@ fn add_library_types(show: &mut Show, patch_text: &str, types: &mut HashMap<Stri
                         file: format!("{} {}", e.manufacturer.replace('_', " "), e.model),
                         is_qxf: true,
                         from_library: true,
+                        template: false,
+                        folder: String::new(),
                     },
                 );
             }
@@ -1161,7 +1278,8 @@ fn add_library_types(show: &mut Show, patch_text: &str, types: &mut HashMap<Stri
 
 fn write_examples(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir.join("fixtures"))?;
-    for (rel, content) in EXAMPLES {
+    for (rel, content) in EXAMPLES.iter().filter(|(rel, _)| !rel.starts_with("fixtures/")) {
+        let rel = if *rel == "patch.txt" { format!("patch.{PATCH_EXT}") } else { rel.to_string() };
         let p = dir.join(rel);
         if !p.exists() {
             fs::write(p, content)?;
@@ -1332,40 +1450,25 @@ fn parse_config(show: &mut Show, text: &str) {
 
 fn load_fixture_types(show: &mut Show, dir: &Path) -> HashMap<String, TypeInfo> {
     let mut map = HashMap::new();
-    let rd = match fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(e) => {
-            show.msg(Level::Warn, tf!("Ordner fixtures/ nicht lesbar: {e}", "Folder fixtures/ not readable: {e}"));
-            return map;
-        }
-    };
-    let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-
-    for p in paths {
+    let root = dir.parent().unwrap_or(dir);
+    for (rel, p) in fixture_files(root) {
         let ext = p
             .extension()
             .map(|x| x.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if ext != "txt" && ext != "qxf" {
-            continue;
-        }
         let id = p
             .file_stem()
             .map(|s| s.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        let fname = p
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let folder = rel.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
         if map.contains_key(&id) {
-            show.msg(Level::Warn, tf!("fixtures/{fname}: Name '{id}' doppelt, ignoriert", "fixtures/{fname}: name '{id}' used twice, ignored"));
+            show.msg(Level::Warn, tf!("fixtures/{rel}: Name '{id}' doppelt, ignoriert", "fixtures/{rel}: name '{id}' used twice, ignored"));
             continue;
         }
         let text = match read_text(&p) {
             Ok(t) => t,
             Err(e) => {
-                show.msg(Level::Error, format!("fixtures/{fname}: {e}"));
+                show.msg(Level::Error, format!("fixtures/{rel}: {e}"));
                 continue;
             }
         };
@@ -1373,14 +1476,26 @@ fn load_fixture_types(show: &mut Show, dir: &Path) -> HashMap<String, TypeInfo> 
             match qxf::parse_qxf(&id, &text) {
                 Ok((ft, warnings)) => {
                     for w in warnings {
-                        show.msg(Level::Warn, format!("fixtures/{fname}: {w}"));
+                        show.msg(Level::Warn, format!("fixtures/{rel}: {w}"));
                     }
-                    map.insert(id, TypeInfo { ft, file: fname, is_qxf: true, from_library: false });
+                    map.insert(id, TypeInfo { ft, file: rel, is_qxf: true, from_library: false, template: false, folder });
                 }
-                Err(e) => show.msg(Level::Error, format!("fixtures/{fname}: {e}")),
+                Err(e) => show.msg(Level::Error, format!("fixtures/{rel}: {e}")),
             }
-        } else if let Some(ft) = parse_fixture(show, &id, &fname, &text) {
-            map.insert(id, TypeInfo { ft, file: fname, is_qxf: false, from_library: false });
+        } else if let Some(ft) = parse_fixture(show, &id, &rel, &text) {
+            map.insert(id, TypeInfo { ft, file: rel, is_qxf: false, from_library: false, template: false, folder });
+        }
+    }
+    // built-in templates (an own fixture with the same ID wins)
+    for (id, text) in templates() {
+        if map.contains_key(id) {
+            continue;
+        }
+        if let Some(ft) = parse_fixture(show, id, id, text) {
+            map.insert(
+                id.to_string(),
+                TypeInfo { ft, file: String::new(), is_qxf: false, from_library: false, template: true, folder: String::new() },
+            );
         }
     }
     map
@@ -2109,19 +2224,27 @@ pub fn write_fixture_txt(
         return Err(t("ein Fixture braucht mindestens einen Kanal", "a fixture needs at least one channel").into());
     }
     let id = file_slug(id);
-    write_atomic(
-        &dir.join("fixtures").join(format!("{id}.txt")),
-        &fixture_to_text(name, channels, source_note),
-    )?;
+    let path = fixture_files(dir)
+        .into_iter()
+        .find(|(_, p)| {
+            p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(&id))
+                && p.extension().is_some_and(|x| !x.eq_ignore_ascii_case("qxf"))
+        })
+        .map(|(_, p)| p)
+        .unwrap_or_else(|| dir.join("fixtures").join(format!("{id}.{FIXTURE_EXT}")));
+    write_atomic(&path, &fixture_to_text(name, channels, source_note))?;
     Ok(id)
 }
 
 /// Freie Fixture-ID: `base`, sonst `base_2`, `base_3` …
 pub fn unique_fixture_id(dir: &Path, base: &str) -> String {
     let base = file_slug(base);
+    let files = fixture_files(dir);
     let taken = |id: &str| {
-        let f = dir.join("fixtures");
-        f.join(format!("{id}.txt")).exists() || f.join(format!("{id}.qxf")).exists()
+        is_generic_template(id)
+            || files
+                .iter()
+                .any(|(_, p)| p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(id)))
     };
     if !taken(&base) {
         return base;

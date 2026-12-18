@@ -137,6 +137,8 @@ struct UiState {
     plan_open: bool,
     /// search in the Custom Fixtures picker
     fx_query: String,
+    /// folder field for the selected own fixture
+    fx_folder: String,
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -3742,16 +3744,18 @@ enum RowAction {
 fn type_src(ti: &TypeInfo) -> &'static str {
     if ti.from_library {
         t("Bibliothek", "Library")
+    } else if ti.template {
+        t("Vorlage", "Template")
     } else if ti.is_qxf {
         "QLC+"
     } else {
-        "txt"
+        t("eigene", "yours")
     }
 }
 
 fn patch_display_name(name: &str) -> String {
     if name.is_empty() {
-        t("Standard (patch.txt)", "Default (patch.txt)").to_string()
+        tf!("Standard (patch.{})", "Default (patch.{})", config::PATCH_EXT)
     } else {
         name.to_string()
     }
@@ -3808,10 +3812,29 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 }
             }
             ui.label(RichText::new(show.patch_file.as_str()).weak().monospace());
-            if ui.button(t("Ordner öffnen", "Open folder")).clicked() {
-                let d = show.dir.join(config::PATCH_DIR);
-                let _ = std::fs::create_dir_all(&d);
-                open_path(&d);
+            // saving belongs right next to the active patch
+            ui.separator();
+            if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
+                let file = show.patch_file.clone();
+                let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
+                    .map(|_| tf!("{file} gespeichert", "{file} saved"));
+                if r.is_ok() {
+                    st.patch_base = st.patch.clone();
+                    st.groups_base = st.groups.clone();
+                }
+                result = Some(r);
+            }
+            if ui
+                .add_enabled(dirty, egui::Button::new(t("Änderungen verwerfen", "Discard changes")))
+                .clicked()
+            {
+                st.patch = show.patch.clone();
+                st.patch_base = show.patch.clone();
+                st.groups = show.groups.clone();
+                st.groups_base = show.groups.clone();
+            }
+            if dirty {
+                ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
             }
         });
 
@@ -3896,31 +3919,22 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                     }
                 }
             }
-            // saving belongs with the patch file, not with the device row below
             ui.separator();
-            if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
-                let file = show.patch_file.clone();
-                let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
-                    .map(|_| tf!("{file} gespeichert", "{file} saved"));
-                if r.is_ok() {
-                    st.patch_base = st.patch.clone();
-                    st.groups_base = st.groups.clone();
-                }
-                result = Some(r);
-            }
-            if ui.add_enabled(dirty, egui::Button::new(t("Verwerfen", "Discard"))).clicked() {
-                st.patch = show.patch.clone();
-                st.patch_base = show.patch.clone();
-                st.groups = show.groups.clone();
-                st.groups_base = show.groups.clone();
-            }
-            if dirty {
-                ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
+            if ui
+                .button(t("Ordner öffnen", "Open folder"))
+                .on_hover_text(t("Zeigt den Ordner mit den Patch-Dateien.", "Shows the folder with the patch files."))
+                .clicked()
+            {
+                let d = show.dir.join(config::PATCH_DIR);
+                let _ = std::fs::create_dir_all(&d);
+                open_path(&d);
             }
         });
         hint(ui, t("Welcher Patch aktiv ist, speichert jede Plugin-Instanz im DAW-Projekt.", "Each plugin instance remembers its active patch in the DAW project."));
 
-        egui::CollapsingHeader::new(t("Aus QLC+ importieren", "Import from QLC+"))
+        ui.add_space(4.0);
+        ui.separator();
+        egui::CollapsingHeader::new(t("Aus QLC+ importieren – als neuer eigener Patch", "Import from QLC+ – as a new patch of your own"))
             .id_salt("qlcimport")
             .show(ui, |ui| {
                 qlc_import_ui(ui, show, params, shared, st, dirty, &mut result);
@@ -4873,8 +4887,15 @@ fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
             let q = st.add_query.trim().to_lowercase();
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(340.0).show(ui, |ui| {
                 let mut any = false;
-                for ti in show.types.iter().filter(|ti| !ti.from_library) {
-                    let label = format!("{}  ({})", ti.ft.name, type_src(ti));
+                // yours first (by folder), then the templates
+                let mut list: Vec<&TypeInfo> = show.types.iter().filter(|ti| !ti.from_library).collect();
+                list.sort_by_key(|ti| (ti.template, ti.folder.to_lowercase(), ti.ft.name.to_lowercase()));
+                for ti in list {
+                    let label = if ti.folder.is_empty() {
+                        format!("{}  ({})", ti.ft.name, type_src(ti))
+                    } else {
+                        format!("{} / {}  ({})", ti.folder, ti.ft.name, type_src(ti))
+                    };
                     if !q.is_empty() && !label.to_lowercase().contains(&q) && !ti.ft.id.to_lowercase().contains(&q) {
                         continue;
                     }
@@ -4929,7 +4950,11 @@ fn load_fx_edit(show: &Show, id: &str) -> Option<FxEdit> {
 fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
     let bpm = st.prefs.bpm;
     section(ui, t("Fixture wählen oder anlegen", "Choose or create a fixture"), |ui| {
+        // own fixtures only – templates and the library are separate
+        let mut own: Vec<&TypeInfo> = show.types.iter().filter(|ti| !ti.from_library && !ti.template).collect();
+        own.sort_by_key(|ti| (ti.folder.to_lowercase(), ti.ft.name.to_lowercase()));
         ui.horizontal_wrapped(|ui| {
+            ui.label(t("Eigene:", "Yours:"));
             let sel_label = st
                 .fx_sel
                 .as_ref()
@@ -4938,12 +4963,19 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         .map(|ti| ti.ft.name.clone())
                         .or_else(|| Some(tf!("{id} (neu)", "{id} (new)")))
                 })
-                .unwrap_or_else(|| t("– auswählen –", "– select –").into());
+                .unwrap_or_else(|| {
+                    if own.is_empty() {
+                        t("– noch keine –", "– none yet –").into()
+                    } else {
+                        t("– auswählen –", "– select –").into()
+                    }
+                });
             let mut picked: Option<String> = None;
             let q = st.fx_query.trim().to_lowercase();
             egui::ComboBox::from_id_salt("fxsel")
                 .selected_text(sel_label)
                 .width(300.0)
+                .height(420.0)
                 .show_ui(ui, |ui| {
                     // search field at the top of the list
                     ui.add(
@@ -4952,17 +4984,24 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                             .desired_width(280.0),
                     );
                     ui.separator();
-                    for ti in show
-                        .types
-                        .iter()
-                        .filter(|ti| !ti.from_library)
-                        .filter(|ti| q.is_empty() || ti.ft.name.to_lowercase().contains(&q) || ti.ft.id.to_lowercase().contains(&q))
-                    {
+                    // grouped by folder: top level first, then each folder under its name
+                    let mut last_folder: Option<&str> = None;
+                    for ti in own.iter().filter(|ti| {
+                        q.is_empty()
+                            || ti.ft.name.to_lowercase().contains(&q)
+                            || ti.ft.id.to_lowercase().contains(&q)
+                            || ti.folder.to_lowercase().contains(&q)
+                    }) {
+                        if last_folder != Some(ti.folder.as_str()) {
+                            last_folder = Some(ti.folder.as_str());
+                            if !ti.folder.is_empty() {
+                                ui.label(RichText::new(format!("📁 {}", ti.folder)).strong());
+                            }
+                        }
+                        let indent = if ti.folder.is_empty() { "" } else { "    " };
+                        let src = if ti.is_qxf { "  (QLC+)" } else { "" };
                         if ui
-                            .selectable_label(
-                                st.fx_sel.as_deref() == Some(ti.ft.id.as_str()),
-                                format!("{}  ({})", ti.ft.name, type_src(ti)),
-                            )
+                            .selectable_label(st.fx_sel.as_deref() == Some(ti.ft.id.as_str()), format!("{indent}{}{src}", ti.ft.name))
                             .clicked()
                         {
                             picked = Some(ti.ft.id.clone());
@@ -4976,47 +5015,19 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 st.fx_sel = Some(id);
                 st.qxf_copy_mode = 0;
                 st.info = None;
+                st.fx_folder = show.type_info(st.fx_sel.as_deref().unwrap_or("")).map(|ti| ti.folder.clone()).unwrap_or_default();
             }
 
-            ui.separator();
-            ui.add(
-                egui::TextEdit::singleline(&mut st.new_fx_name)
-                    .hint_text(t("Name für neues Fixture", "Name for a new fixture"))
-                    .desired_width(200.0),
-            );
-            if ui
-                .add_enabled(!st.new_fx_name.trim().is_empty(), egui::Button::new(t("Neu anlegen", "Create")))
-                .clicked()
-            {
-                let name = st.new_fx_name.trim().to_string();
-                let id = config::unique_fixture_id(&show.dir, &name);
-                st.fx_edit = Some(FxEdit {
-                    id: id.clone(),
-                    name,
-                    channels: vec![FixtureChannel {
-                        kind: ChanKind::Dimmer,
-                        label: "Dimmer".into(),
-                        rest: 0,
-                        caps: Vec::new(),
-                    }],
-                    open_caps: vec![false],
-                    base: None,
-                });
-                st.fx_sel = Some(id);
-                st.new_fx_name.clear();
-            }
-
-            // delete the selected custom fixture (generic templates come back automatically)
-            let deletable = st
+            // delete the selected own fixture
+            let selected_own = st
                 .fx_sel
                 .as_deref()
                 .and_then(|id| show.type_info(id))
-                .filter(|ti| !ti.from_library && !config::is_generic_template(&ti.ft.id));
-            if let Some(ti) = deletable {
-                ui.separator();
+                .filter(|ti| !ti.from_library && !ti.template && !ti.file.is_empty());
+            if let Some(ti) = selected_own {
                 if st.fx_confirm_delete.as_deref() != Some(ti.file.as_str()) {
                     if ui
-                        .button(t("Löschen …", "Delete …"))
+                        .button(t("Fixture löschen …", "Delete fixture …"))
                         .on_hover_text(tf!("Löscht fixtures/{}", "Deletes fixtures/{}", ti.file))
                         .clicked()
                     {
@@ -5048,6 +5059,115 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                     if ui.button(t("Abbrechen", "Cancel")).clicked() {
                         st.fx_confirm_delete = None;
                     }
+                }
+
+                // folder: sort own fixtures, e.g. per band
+                ui.separator();
+                ui.label(t("Ordner:", "Folder:"));
+                let folders: Vec<String> = {
+                    let mut f: Vec<String> = own.iter().map(|x| x.folder.clone()).filter(|f| !f.is_empty()).collect();
+                    f.sort_by_key(|x| x.to_lowercase());
+                    f.dedup();
+                    f
+                };
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut st.fx_folder)
+                        .hint_text(t("z. B. „Band XY“ (leer = oberste Ebene)", "e.g. “Band XY” (empty = top level)"))
+                        .desired_width(170.0),
+                );
+                if !folders.is_empty() {
+                    egui::ComboBox::from_id_salt("fxfolders").selected_text("▾").width(24.0).show_ui(ui, |ui| {
+                        for f in &folders {
+                            if ui.selectable_label(false, f.as_str()).clicked() {
+                                st.fx_folder = f.clone();
+                            }
+                        }
+                    });
+                }
+                let target = config::sanitize_folder(&st.fx_folder);
+                let changed = target != ti.folder;
+                if ui
+                    .add_enabled(changed, egui::Button::new(t("Verschieben", "Move")))
+                    .on_hover_text(t(
+                        "Legt die Fixture in diesen Ordner (wird angelegt, falls neu). Der Patch merkt nichts davon.",
+                        "Puts the fixture into this folder (created if new). The patch is not affected.",
+                    ))
+                    .clicked()
+                    || (changed && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    let file = ti.file.clone();
+                    let r = config::move_fixture(&show.dir, &file, &target).map(|to| {
+                        if target.is_empty() {
+                            tf!("Nach oben verschoben: fixtures/{to}", "Moved to the top level: fixtures/{to}")
+                        } else {
+                            tf!("Verschoben nach fixtures/{to}", "Moved to fixtures/{to}")
+                        }
+                    });
+                    shared.reload_request.store(true, Relaxed);
+                    report(st, shared, r);
+                }
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Neu:", "New:"));
+            ui.add(
+                egui::TextEdit::singleline(&mut st.new_fx_name)
+                    .hint_text(t("Name für neues Fixture", "Name for a new fixture"))
+                    .desired_width(200.0),
+            );
+            if ui
+                .add_enabled(!st.new_fx_name.trim().is_empty(), egui::Button::new(t("Leer anlegen", "Create empty")))
+                .on_disabled_hover_text(t("Erst links einen Namen eingeben.", "Type a name on the left first."))
+                .clicked()
+            {
+                let name = st.new_fx_name.trim().to_string();
+                let id = config::unique_fixture_id(&show.dir, &name);
+                st.fx_edit = Some(FxEdit {
+                    id: id.clone(),
+                    name,
+                    channels: vec![FixtureChannel {
+                        kind: ChanKind::Dimmer,
+                        label: "Dimmer".into(),
+                        rest: 0,
+                        caps: Vec::new(),
+                    }],
+                    open_caps: vec![false],
+                    base: None,
+                });
+                st.fx_sel = Some(id);
+                st.new_fx_name.clear();
+            }
+            // create from a shipped template: the copy is yours, the template stays built in
+            let mut from_tpl: Option<&TypeInfo> = None;
+            egui::ComboBox::from_id_salt("fxtpl")
+                .selected_text(t("Aus Vorlage …", "From template …"))
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    for ti in show.types.iter().filter(|ti| ti.template) {
+                        let chans = ti.ft.modes.first().map_or(0, |m| m.channels.len());
+                        if ui
+                            .selectable_label(false, format!("{}  ·  {}", ti.ft.name, tf!("{chans} Kan.", "{chans} ch.")))
+                            .clicked()
+                        {
+                            from_tpl = Some(ti);
+                        }
+                    }
+                });
+            if let Some(ti) = from_tpl {
+                if let Some(m) = ti.ft.modes.first() {
+                    let name = if st.new_fx_name.trim().is_empty() { ti.ft.name.clone() } else { st.new_fx_name.trim().to_string() };
+                    let id = config::unique_fixture_id(&show.dir, &name);
+                    st.fx_edit = Some(FxEdit {
+                        id: id.clone(),
+                        name,
+                        open_caps: vec![false; m.channels.len()],
+                        channels: m.channels.clone(),
+                        base: None,
+                    });
+                    st.fx_sel = Some(id);
+                    st.new_fx_name.clear();
+                    st.fx_folder.clear();
                 }
             }
         });
@@ -5127,7 +5247,12 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
         ui.horizontal_wrapped(|ui| {
             ui.label(t("Name:", "Name:"));
             ui.add(egui::TextEdit::singleline(&mut fx.name).desired_width(260.0));
-            ui.label(RichText::new(tf!("Datei: fixtures/{}.txt", "File: fixtures/{}.txt", fx.id)).weak());
+            let file = show
+                .type_info(&fx.id)
+                .filter(|ti| !ti.file.is_empty())
+                .map(|ti| ti.file.clone())
+                .unwrap_or_else(|| format!("{}.{}", fx.id, config::FIXTURE_EXT));
+            ui.label(RichText::new(tf!("Datei: fixtures/{file}", "File: fixtures/{file}")).weak());
         });
         ui.horizontal_wrapped(|ui| {
             let save_label = if generic {
@@ -5137,24 +5262,10 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             };
             save = ui.add_enabled(dirty, egui::Button::new(save_label)).clicked();
             discard = ui
-                .add_enabled(dirty && fx.base.is_some(), egui::Button::new(t("Verwerfen", "Discard")))
+                .add_enabled(dirty && fx.base.is_some(), egui::Button::new(t("Änderungen verwerfen", "Discard changes")))
                 .clicked();
             if dirty {
                 ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
-            }
-            ui.separator();
-            let all_open = !fx.open_caps.is_empty() && fx.open_caps.iter().all(|o| *o);
-            if ui
-                .button(if all_open {
-                    t("Alle Bereiche zuklappen", "Collapse all ranges")
-                } else {
-                    t("Alle Bereiche aufklappen", "Expand all ranges")
-                })
-                .clicked()
-            {
-                for o in fx.open_caps.iter_mut() {
-                    *o = !all_open;
-                }
             }
         });
     });
@@ -5163,7 +5274,26 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
     fx.open_caps.resize(fx.channels.len(), false);
     let mut action: Option<RowAction> = None;
     let n = fx.channels.len();
-    section(ui, t("Kanäle", "Channels"), |ui| {
+    let all_open = !fx.open_caps.is_empty() && fx.open_caps.iter().all(|o| *o);
+    let mut toggle_all = false;
+    section_with(
+        ui,
+        t("Kanäle", "Channels"),
+        |ui| {
+            toggle_all = ui
+                .small_button(if all_open {
+                    t("⏶ alle Bereiche zu", "⏶ collapse all ranges")
+                } else {
+                    t("⏷ alle Bereiche auf", "⏷ expand all ranges")
+                })
+                .clicked();
+        },
+        |ui| {
+        if toggle_all {
+            for o in fx.open_caps.iter_mut() {
+                *o = !all_open;
+            }
+        }
         for c in 0..n {
             ui.push_id(("ch", c), |ui| {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -5219,7 +5349,8 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             });
             fx.open_caps.push(false);
         }
-    });
+    },
+    );
 
     match action {
         Some(RowAction::Up(i)) => {
@@ -5259,7 +5390,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             fx.base = Some((fx.name.clone(), fx.channels.clone()));
         }
         let id = fx.id.clone();
-        report(st, shared, r.map(|_| tf!("fixtures/{id}.txt gespeichert", "fixtures/{id}.txt saved")));
+        report(st, shared, r.map(|_| tf!("„{id}“ gespeichert", "“{id}” saved")));
     }
 }
 

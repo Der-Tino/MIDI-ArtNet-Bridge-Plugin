@@ -37,10 +37,17 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   column shows the start address in yellow. Consistent wording: Uni., Add., Amount, CH n.
 - Live tab takes the colour of the fader area (red = test, yellow = overrides).
 - Patch: *Save* / *Discard* sit in the Patches row; greyed-out buttons say why on hover.
+- Patch: devices are added from the *Devices* heading – *+ Custom device …* (searchable) or
+  *+ From the Fixture Library …* (the library in a window); the address plan opens in its own
+  window; groups moved to the bottom. The Custom Fixtures picker can be searched.
+- The header folds away (▲ top right) to one line with the tabs and the packets/s indicator.
+- Help mode (**?** top right): hovering sections and controls explains them; the grey hint lines
+  only show while it is on.
 - Art-Net Monitor: explanations behind a *?* in the heading; the row shown in the scope is
   always marked; this bridge's rows show their send rate.
 
 ### Fixed
+- QLC+ project (.qxw) import said “no <Engine>” for real QLC+ files.
 - REAPER crashed when the plugin was removed after the monitor had been open.
 - Move-down button in the device list; rounded corners on selected tabs; glyphs the font lacks.
 

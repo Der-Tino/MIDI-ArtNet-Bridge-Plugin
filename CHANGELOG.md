@@ -44,6 +44,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   *+ From the Fixture Library …* (the library in a window); the address plan opens in its own
   window; groups moved to the bottom. The Custom Fixtures picker can be searched.
 - The header folds away (▲ top right) to one line with the tabs and the packets/s indicator.
+- Art-Net Monitor: *Run in background* keeps listening and remembering (MEMORY) while the
+  monitor is not shown; off by default, then it costs nothing.
 - Help mode (**?** top right): hovering sections and controls explains them; the grey hint lines
   only show while it is on.
 - Art-Net Monitor: explanations behind a *?* in the heading; the row shown in the scope is

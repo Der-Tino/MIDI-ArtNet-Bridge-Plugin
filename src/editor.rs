@@ -127,6 +127,13 @@ struct UiState {
     mon_trace_prev: Vec<u8>,
     mon_trace_ghost: Vec<(u8, f32)>,
     mon_trace_key: (u32, u16),
+    /// Patch tab windows: add a custom device, add from the library, address plan
+    add_win: bool,
+    add_query: String,
+    lib_win: bool,
+    plan_open: bool,
+    /// search in the Custom Fixtures picker
+    fx_query: String,
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -361,6 +368,31 @@ fn section_help_text(title: &str) -> Option<&'static str> {
         .iter()
         .find(|(de, en, _, _)| *de == title || *en == title)
         .map(|(_, _, hde, hen)| t(hde, hen))
+}
+
+/// Like `section`, with buttons right after the heading
+fn section_with<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    extras: impl FnOnce(&mut egui::Ui),
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::group(ui.style())
+        .fill(ui.visuals().faint_bg_color)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let head = ui.label(RichText::new(title).strong());
+                if let (true, Some(h)) = (help_on(), section_help_text(title)) {
+                    head.on_hover_text(h);
+                }
+                ui.add_space(12.0);
+                extras(ui);
+            });
+            ui.separator();
+            add(ui)
+        })
+        .inner
 }
 
 fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -4238,12 +4270,20 @@ fn plan_html(rows: &[PlanRow], patch: &str) -> String {
 
 /// Address plan: what to set on each fixture – display address and DIP switches side by side
 fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut UiState) {
-    egui::CollapsingHeader::new(t(
+    if !st.plan_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new(t(
         "Adress-Plan – was an jeder Lampe einzustellen ist",
         "Address plan – what to set on each fixture",
     ))
-    .id_salt("addrplan")
-    .show(ui, |ui| {
+    .id(egui::Id::new("addrplan"))
+    .open(&mut open)
+    .default_size([780.0, 560.0])
+    .vscroll(true)
+    .collapsible(false)
+    .show(ui.ctx(), |ui| {
         let rows = plan_rows(show);
         ui.horizontal_wrapped(|ui| {
             if ui.button(t("Als Text kopieren", "Copy as text")).clicked() {
@@ -4310,6 +4350,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
             ));
         }
     });
+    st.plan_open = open;
 }
 
 /// QLC+ workspace (.qxw) → new patch, outputs, MIDI channels; own QLC+ fixtures → fixtures/
@@ -4425,70 +4466,35 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     patch_files(ui, show, params, shared, st);
     ui.add_space(6.0);
 
-    // fixture for "+ Add device": follows the selection in the Custom Fixtures tab
-    if st.add_fx.as_ref().map_or(true, |id| show.type_info(id).is_none()) {
-        st.add_fx = st
-            .fx_sel
-            .clone()
-            .filter(|id| show.type_info(id).is_some())
-            .or_else(|| show.types.first().map(|ti| ti.ft.id.clone()));
-    }
-    ui.horizontal_wrapped(|ui| {
-        let add_label = st
-            .add_fx
-            .as_deref()
-            .and_then(|id| show.type_info(id))
-            .map(|ti| ti.ft.name.clone())
-            .unwrap_or_else(|| t("– Fixture wählen –", "– choose a fixture –").into());
-        egui::ComboBox::from_id_salt("addfx")
-            .selected_text(add_label)
-            .width(240.0)
-            .show_ui(ui, |ui| {
-                for ti in &show.types {
-                    if ui
-                        .selectable_label(
-                            st.add_fx.as_deref() == Some(ti.ft.id.as_str()),
-                            format!("{}  ({})", ti.ft.name, type_src(ti)),
-                        )
-                        .clicked()
-                    {
-                        st.add_fx = Some(ti.ft.id.clone());
-                    }
-                }
-            });
-        let chosen = st.add_fx.as_deref().and_then(|id| show.type_info(id));
-        if ui
-            .add_enabled(chosen.is_some(), egui::Button::new(t("+ Gerät hinzufügen", "+ Add device")))
-            .clicked()
-        {
-            if let Some(ti) = chosen {
-                let len = ti.ft.modes.first().map_or(1, |m| m.channels.len());
-                let address = show.next_free_address(&st.patch, 0, len).unwrap_or(1);
-                st.patch.push(PatchEntry {
-                    name: ti.ft.name.clone(),
-                    fixture: ti.ft.id.clone(),
-                    universe: 0,
-                    address,
-                    mode: None,
-                    count: 1,
-                    spacing: None,
-                    shared: Vec::new(),
-                });
-            }
-        }
-    });
     info_line(ui, st);
-    ui.label(
-        RichText::new(t(
-            "Weitere Gerätetypen: im Tab „Fixture-Bibliothek“ direkt „Zum Patch hinzufügen“ oder unter „Eigene Fixtures“ selbst anlegen.",
-            "More device types: “Add to patch” right in the “Fixture Library” tab, or create your own under “Custom Fixtures”.",
-        ))
-        .weak()
-        .small(),
-    );
     ui.add_space(4.0);
 
-    section(ui, t("Geräte", "Devices"), |ui| {
+    let (mut open_add, mut open_lib, mut open_plan) = (false, false, false);
+    section_with(
+        ui,
+        t("Geräte", "Devices"),
+        |ui| {
+            open_add = helped(
+                ui.button(t("+ Eigenes Gerät …", "+ Custom device …")),
+                "Fügt ein Gerät aus deinen eigenen Fixtures und den Vorlagen hinzu (mit Suche).",
+                "Adds a device from your own fixtures and the templates (with search).",
+            )
+            .clicked();
+            open_lib = helped(
+                ui.button(t("+ Aus der Fixture-Bibliothek …", "+ From the Fixture Library …")),
+                "Sucht in der großen Bibliothek (Hersteller, Modell) und patcht das Gerät direkt.",
+                "Searches the big library (manufacturer, model) and patches the device right away.",
+            )
+            .clicked();
+            ui.separator();
+            open_plan = helped(
+                ui.button(t("Adress-Plan …", "Address plan …")),
+                "Was an jeder Lampe einzustellen ist: Startadresse und DIP-Schalter – zum Kopieren oder Drucken.",
+                "What to set on each fixture: start address and DIP switches – to copy or print.",
+            )
+            .clicked();
+        },
+        |ui| {
         if st.patch.is_empty() {
             ui.label(t("Noch keine Geräte gepatcht.", "No devices patched yet."));
         }
@@ -4669,12 +4675,28 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             }
             None => {}
         }
-    });
+    },
+    );
+    st.add_win |= open_add;
+    st.lib_win |= open_lib;
+    st.plan_open |= open_plan;
 
-
+    // groups last: a pro feature
     ui.add_space(6.0);
     groups_section(ui, show, st);
-    ui.add_space(6.0);
+
+    add_device_window(ui.ctx(), show, st);
+    if st.lib_win {
+        let mut open = true;
+        egui::Window::new(t("Fixture-Bibliothek", "Fixture Library"))
+            .id(egui::Id::new("libwin"))
+            .open(&mut open)
+            .default_size([920.0, 620.0])
+            .resizable(true)
+            .collapsible(false)
+            .show(ui.ctx(), |ui| library_tab(ui, show, shared, st));
+        st.lib_win = open;
+    }
     address_plan(ui, show, params, st);
 
     let msgs: Vec<_> = show
@@ -4696,6 +4718,80 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 ui.colored_label(col, m.text.as_str());
             }
         });
+    }
+}
+
+/// "+ Custom device …": pick one of your own fixtures or a template (searchable) – each click
+/// adds one device to the patch at the next free address; the window stays open for more
+fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
+    if !st.add_win {
+        return;
+    }
+    let mut open = true;
+    let mut added: Option<String> = None;
+    egui::Window::new(t("Eigenes Gerät hinzufügen", "Add a custom device"))
+        .id(egui::Id::new("addwin"))
+        .open(&mut open)
+        .default_size([520.0, 460.0])
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t("Suche:", "Search:"));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut st.add_query)
+                        .hint_text(t("Name oder Typ", "name or type"))
+                        .desired_width(260.0),
+                );
+                if !ui.memory(|m| m.has_focus(r.id)) && st.add_query.is_empty() {
+                    r.request_focus();
+                }
+            });
+            ui.label(
+                RichText::new(t(
+                    "Klick fügt ein Gerät an der nächsten freien Adresse ein (Universum 0). Mehr Geräte: „+ Aus der Fixture-Bibliothek …“ oder im Tab „Eigene Fixtures“ selbst anlegen.",
+                    "A click adds a device at the next free address (universe 0). More types: “+ From the Fixture Library …” or create your own in the “Custom Fixtures” tab.",
+                ))
+                .weak()
+                .small(),
+            );
+            ui.separator();
+            let q = st.add_query.trim().to_lowercase();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(340.0).show(ui, |ui| {
+                let mut any = false;
+                for ti in show.types.iter().filter(|ti| !ti.from_library) {
+                    let label = format!("{}  ({})", ti.ft.name, type_src(ti));
+                    if !q.is_empty() && !label.to_lowercase().contains(&q) && !ti.ft.id.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    any = true;
+                    let chans = ti.ft.modes.first().map_or(0, |m| m.channels.len());
+                    if ui
+                        .selectable_label(false, format!("{label}  ·  {}", tf!("{chans} Kanäle", "{chans} channels")))
+                        .clicked()
+                    {
+                        let len = chans.max(1);
+                        let address = show.next_free_address(&st.patch, 0, len).unwrap_or(1);
+                        st.patch.push(PatchEntry {
+                            name: ti.ft.name.clone(),
+                            fixture: ti.ft.id.clone(),
+                            universe: 0,
+                            address,
+                            mode: None,
+                            count: 1,
+                            spacing: None,
+                            shared: Vec::new(),
+                        });
+                        added = Some(tf!("„{}“ ab Adresse {address} hinzugefügt – Speichern nicht vergessen", "“{}” added at address {address} – don't forget to save", ti.ft.name));
+                    }
+                }
+                if !any {
+                    ui.label(RichText::new(t("Nichts gefunden.", "Nothing found.")).weak());
+                }
+            });
+        });
+    st.add_win = open;
+    if let Some(m) = added {
+        st.info = Some((true, m));
     }
 }
 
@@ -4729,11 +4825,24 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 })
                 .unwrap_or_else(|| t("– auswählen –", "– select –").into());
             let mut picked: Option<String> = None;
+            let q = st.fx_query.trim().to_lowercase();
             egui::ComboBox::from_id_salt("fxsel")
                 .selected_text(sel_label)
                 .width(300.0)
                 .show_ui(ui, |ui| {
-                    for ti in show.types.iter().filter(|ti| !ti.from_library) {
+                    // search field at the top of the list
+                    ui.add(
+                        egui::TextEdit::singleline(&mut st.fx_query)
+                            .hint_text(t("Suchen …", "Search …"))
+                            .desired_width(280.0),
+                    );
+                    ui.separator();
+                    for ti in show
+                        .types
+                        .iter()
+                        .filter(|ti| !ti.from_library)
+                        .filter(|ti| q.is_empty() || ti.ft.name.to_lowercase().contains(&q) || ti.ft.id.to_lowercase().contains(&q))
+                    {
                         if ui
                             .selectable_label(
                                 st.fx_sel.as_deref() == Some(ti.ft.id.as_str()),

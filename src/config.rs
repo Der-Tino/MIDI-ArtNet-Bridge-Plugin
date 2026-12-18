@@ -2206,6 +2206,10 @@ pub struct UiPrefs {
     pub phosphor_power: bool,
     /// what the scope shows: 0 DEC, 1 % , 2 HEX (values in the grid), 3 TRACE (all 512 as a curve)
     pub scope_display: u8,
+    /// full header (logo, master, outputs …) or just one line with the tabs
+    pub header_full: bool,
+    /// help mode: hovering things explains them, extra hint lines are shown
+    pub help: bool,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2250,6 +2254,8 @@ impl Default for UiPrefs {
             phosphor_illum: 0.5,
             phosphor_power: true,
             scope_display: 0,
+            header_full: true,
+            help: false,
         }
     }
 }
@@ -2309,6 +2315,8 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                     p.phosphor_intensity = x.clamp(0.15, 3.0);
                 }
             }
+            "header" | "kopf" => p.header_full = !matches!(v.as_str(), "compact" | "kompakt"),
+            "help" | "hilfe" => p.help = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
             "display" | "anzeige" => {
                 p.scope_display = match v.as_str() {
                     "percent" | "prozent" => 1,
@@ -2375,7 +2383,11 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          scale_illum = {:.2}\n\
          power = {}\n\
          # scope display: dec, percent, hex or trace\n\
-         display = {}\n",
+         display = {}\n\
+         # header: full or compact (one line with the tabs)\n\
+         header = {}\n\
+         # help mode: on = hovering things explains them\n\
+         help = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2415,6 +2427,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         p.phosphor_illum,
         if p.phosphor_power { "on" } else { "off" },
         ["dec", "percent", "hex", "trace"][p.scope_display.min(3) as usize],
+        if p.header_full { "full" } else { "compact" },
+        if p.help { "on" } else { "off" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

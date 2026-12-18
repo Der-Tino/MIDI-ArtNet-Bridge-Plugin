@@ -264,10 +264,16 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             }
             let master = master_value(&params);
 
+            HELP.store(st.prefs.help, Relaxed);
             egui::CentralPanel::default().show(ctx, |ui| {
-                header(ui, &params, &shared, setter, show.as_deref(), st);
-                ui.add_space(4.0);
-                tab_bar(ui, &shared, st);
+                if st.prefs.header_full {
+                    header(ui, &params, &shared, setter, show.as_deref(), st);
+                    ui.add_space(4.0);
+                    tab_bar(ui, &shared, st);
+                } else {
+                    compact_bar(ui, &params, &shared, show.as_deref(), st);
+                }
+                header_background(&shared, show.as_deref(), st);
                 ui.separator();
 
                 let Some(show) = show.as_deref() else {
@@ -311,36 +317,65 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
 // ---------------------------------------------------------------------------
 
 /// Framed block with a title – visually separates logical groups
-fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::group(ui.style())
-        .fill(ui.visuals().faint_bg_color)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong());
-            ui.separator();
-            add(ui)
-        })
-        .inner
+/// Help mode (the "?" top right): hovering things explains them, hint lines are shown
+static HELP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn help_on() -> bool {
+    HELP.load(Relaxed)
 }
 
-/// Like `section`, with a "?" at the right of the heading that shows `help` on hover –
-/// keeps explanations out of the way until someone wants them
-fn section_help<R>(ui: &mut egui::Ui, title: &str, help: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::group(ui.style())
+/// Explains `r` on hover – only in help mode, so the normal view stays clean
+fn helped(r: egui::Response, de: &str, en: &str) -> egui::Response {
+    if help_on() {
+        r.on_hover_text(t(de, en))
+    } else {
+        r
+    }
+}
+
+/// A small grey explanation line – only shown in help mode
+fn hint(ui: &mut egui::Ui, text: &str) {
+    if help_on() {
+        ui.label(RichText::new(text).weak().small());
+    }
+}
+
+/// What each section is for, shown on hover in help mode (German title, English title, text)
+const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
+    ("Bühne", "Stage", "Jedes Gerät als Kachel: so sieht man auf einen Blick, was gerade leuchtet.", "Every device as a tile: what is lit right now, at a glance."),
+    ("Art-Net im Netz", "Art-Net on the network",
+     "Alle Art-Net-Sender, die dieser Rechner sieht (Broadcasts und Pakete an diesen PC), plus die eigene Ausgabe dieser Bridge. Unicast zwischen anderen Geräten kommt hier nicht an. Die markierte Zeile zeigt das Scope unten; ein Klick wechselt. Rot: zwei Sender auf einem Universum.",
+     "Every Art-Net sender this computer sees (broadcasts and packets to this PC), plus this bridge's own output. Unicast between other devices does not arrive here. The marked row is what the scope below shows; click to switch. Red: two senders on one universe."),
+    ("Patches", "Patches", "Ein Patch ist eine gespeicherte Geräteliste. Jede Plugin-Instanz merkt sich ihren aktiven Patch im DAW-Projekt.", "A patch is a saved list of devices. Each plugin instance remembers its active patch in the DAW project."),
+    ("Geräte", "Devices", "Welche Lampen wo hängen: Gerätetyp, Universum, Startadresse und Anzahl. Daraus ergibt sich, welche MIDI-Note welchen DMX-Kanal steuert.", "Which fixtures hang where: type, universe, start address and amount. This decides which MIDI note drives which DMX channel."),
+    ("Gruppen", "Groups", "Profi-Funktion: eine Note steuert mehrere Kanäle gleichzeitig (z. B. alle Dimmer), gespielt auf einem eigenen MIDI-Kanal.", "Pro feature: one note drives several channels at once (e.g. all dimmers), played on its own MIDI channel."),
+    ("Ausgänge je Universum", "Outputs per universe", "Wohin jedes Universum geht: Art-Net (an eine IP oder Broadcast), ein USB-DMX-Adapter oder aus.", "Where each universe goes: Art-Net (to an IP or broadcast), a USB DMX adapter, or off."),
+    ("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block", "Welcher MIDI-Kanal welches Universum steuert. Ein Kanal hat 128 Noten = 128 DMX-Kanäle = ein Block; ein Universum hat 4 Blöcke.", "Which MIDI channel drives which universe. A channel has 128 notes = 128 DMX channels = one block; a universe has 4 blocks."),
+    ("Fixture wählen oder anlegen", "Choose or create a fixture", "Eigene Gerätetypen: Kanäle, Ruhewerte, Farben. Vorlagen werden mit neuen Versionen aktualisiert, Änderungen als Kopie gespeichert.", "Your own fixture types: channels, resting values, colours. Templates update with new versions; changes are saved as a copy."),
+    ("Kanäle", "Channels", "Die Kanäle des Geräts in DMX-Reihenfolge, mit Ruhewert (ohne MIDI) und Bedeutung der Werte.", "The device's channels in DMX order, with resting value (without MIDI) and what the values mean."),
+    ("REAPER", "REAPER", "Hilfen speziell für REAPER, z. B. damit das Licht nicht zu früh kommt.", "Helpers for REAPER, e.g. so the light does not come early."),
+];
+
+fn section_help_text(title: &str) -> Option<&'static str> {
+    SECTION_HELP
+        .iter()
+        .find(|(de, en, _, _)| *de == title || *en == title)
+        .map(|(_, _, hde, hen)| t(hde, hen))
+}
+
+fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let r = egui::Frame::group(ui.style())
         .fill(ui.visuals().faint_bg_color)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(" ? ").strong().background_color(ui.visuals().widgets.inactive.bg_fill))
-                        .on_hover_text(help);
-                });
-            });
+            let head = ui.label(RichText::new(title).strong());
+            if let (true, Some(h)) = (help_on(), section_help_text(title)) {
+                head.on_hover_text(h);
+            }
             ui.separator();
             add(ui)
-        })
-        .inner
+        });
+    r.inner
 }
 
 /// New configuration loaded → refresh working copies without unsaved changes.
@@ -770,51 +805,12 @@ fn header_rows(
         // that the controls on the left wrap into a second row instead of
         // overlapping them when the window is narrow.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut scale = st.prefs.scale;
-            egui::ComboBox::from_id_salt("scale")
-                .selected_text(format!("{:.0} %", scale * 100.0))
-                .width(70.0)
-                .show_ui(ui, |ui| {
-                    for s in UI_SCALES {
-                        ui.selectable_value(&mut scale, s, format!("{:.0} %", s * 100.0));
-                    }
-                });
-            ui.label(t("Größe", "Size"));
-            if scale != st.prefs.scale {
-                st.prefs.scale = scale;
-                save_prefs(params, st);
-                request_window(params, &st.prefs);
-            }
-
-            ui.add_space(8.0);
-            let mut english = st.prefs.english;
-            egui::ComboBox::from_id_salt("lang")
-                .selected_text(if english { "EN" } else { "DE" })
-                .width(50.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut english, true, "English");
-                    ui.selectable_value(&mut english, false, "Deutsch");
-                });
-            if english != st.prefs.english {
-                st.prefs.english = english;
-                i18n::set_english(english);
-                save_prefs(params, st);
-                // reload so that config messages appear in the new language
-                shared.reload_request.store(true, Relaxed);
-            }
-
-            ui.add_space(8.0);
-            ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
-                donate_buttons(ui);
-            })
-            .response
-            .on_hover_text(t("Projekt unterstützen", "Support the project"));
-
+            top_right_controls(ui, params, shared, st);
             ui.add_space(12.0);
             ui.with_layout(
                 egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
-                    ui.label("Master");
+                    helped(ui.label("Master"), "Gesamthelligkeit aller Dimmer-Kanäle.", "Overall level of all dimmer channels.");
                     ui.add(ParamSlider::for_param(&params.master, setter).with_width(110.0));
                     toggle(ui, setter, &params.blackout, "Blackout");
                     toggle(ui, setter, &params.output_enabled, t("Ausgabe", "Output"));
@@ -884,7 +880,10 @@ fn header_rows(
         }
     });
 
+}
 
+/// Work the header used to do on the side – runs whether the header is shown or not
+fn header_background(shared: &Shared, show: Option<&Show>, st: &mut UiState) {
     // daily update check (background)
     if let Some(show) = show {
         crate::update::auto_check(&show.dir, st.prefs.updates);
@@ -892,6 +891,117 @@ fn header_rows(
     if let Some(r) = shared.reaper.get() {
         reaper_auto_apply(r, st);
     }
+}
+
+/// Size, language, donate, help mode and header toggle – top right, in both header styles.
+/// Call inside a right-to-left layout.
+fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, st: &mut UiState) {
+    let mut scale = st.prefs.scale;
+    egui::ComboBox::from_id_salt("scale")
+        .selected_text(format!("{:.0} %", scale * 100.0))
+        .width(70.0)
+        .show_ui(ui, |ui| {
+            for s in UI_SCALES {
+                ui.selectable_value(&mut scale, s, format!("{:.0} %", s * 100.0));
+            }
+        });
+    ui.label(t("Größe", "Size"));
+    if scale != st.prefs.scale {
+        st.prefs.scale = scale;
+        save_prefs(params, st);
+        request_window(params, &st.prefs);
+    }
+
+    ui.add_space(8.0);
+    let mut english = st.prefs.english;
+    egui::ComboBox::from_id_salt("lang")
+        .selected_text(if english { "EN" } else { "DE" })
+        .width(50.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut english, true, "English");
+            ui.selectable_value(&mut english, false, "Deutsch");
+        });
+    if english != st.prefs.english {
+        st.prefs.english = english;
+        i18n::set_english(english);
+        save_prefs(params, st);
+        // reload so that config messages appear in the new language
+        shared.reload_request.store(true, Relaxed);
+    }
+
+    ui.add_space(8.0);
+    ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
+        donate_buttons(ui);
+    })
+    .response
+    .on_hover_text(t("Projekt unterstützen", "Support the project"));
+
+    // help mode: while on, hovering things explains them
+    ui.add_space(8.0);
+    let help_btn = egui::Button::new(RichText::new(" ? ").strong())
+        .selected(st.prefs.help)
+        .corner_radius(ui.visuals().widgets.inactive.corner_radius);
+    if ui
+        .add(help_btn)
+        .on_hover_text(if st.prefs.help {
+            t("Hilfe an: Maus über etwas halten erklärt es. Klick schaltet aus.", "Help on: hover over anything to have it explained. Click to switch off.")
+        } else {
+            t("Hilfe einschalten: dann erklärt sich alles, worüber die Maus fährt.", "Switch help on: then everything explains itself when you hover over it.")
+        })
+        .clicked()
+    {
+        st.prefs.help = !st.prefs.help;
+        HELP.store(st.prefs.help, Relaxed);
+        save_prefs(params, st);
+    }
+
+    // fold the header away (more room, e.g. for the monitor) or bring it back
+    ui.add_space(4.0);
+    let (icon, tip) = if st.prefs.header_full {
+        ("▲", t("Kopfbereich einklappen – nur noch eine Zeile mit den Tabs", "Fold the header away – just one line with the tabs"))
+    } else {
+        ("▼", t("Kopfbereich zeigen: Master, Blackout, Ausgabe, Ausgänge, MIDI", "Show the header: master, blackout, output, outputs, MIDI"))
+    };
+    if ui.button(icon).on_hover_text(tip).clicked() {
+        st.prefs.header_full = !st.prefs.header_full;
+        save_prefs(params, st);
+    }
+}
+
+/// Folded header: the tabs, and on the right what must always be visible – is anything going
+/// out (packets/s), blackout / output off – plus the usual controls
+fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: Option<&Show>, st: &mut UiState) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            top_right_controls(ui, params, shared, st);
+            ui.add_space(12.0);
+            // what goes out
+            let out_on = params.output_enabled.value();
+            let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
+            let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
+            if !out_on {
+                ui.colored_label(YELLOW, t("Ausgabe aus", "Output off"));
+            } else {
+                if params.blackout.value() {
+                    ui.colored_label(RED, "BLACKOUT");
+                }
+                if usb_ok {
+                    ui.colored_label(GREEN, "USB ✔");
+                }
+                let col = if st.rate > 0.5 { GREEN } else { YELLOW };
+                ui.colored_label(col, tf!("● {:.0} Pakete/s", "● {:.0} packets/s", st.rate)).on_hover_text(t(
+                    "Art-Net-Pakete, die diese Bridge gerade sendet",
+                    "Art-Net packets this bridge is sending right now",
+                ));
+            }
+            if show.is_some_and(|s| s.error_count() > 0) {
+                ui.colored_label(RED, "⚠");
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                tab_buttons(ui, shared, st);
+            });
+        });
+    });
 }
 
 fn usb_color(l: crate::usb::UsbLevel) -> Color32 {
@@ -1042,6 +1152,10 @@ fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String 
 }
 
 fn tab_bar(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
+    ui.horizontal_wrapped(|ui| tab_buttons(ui, shared, st));
+}
+
+fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     let patch_dirty = st.patch != st.patch_base || st.groups != st.groups_base;
     let settings_dirty = st.settings != st.settings_base;
     let fx_dirty = st.fx_edit.as_ref().is_some_and(|f| f.dirty());
@@ -1054,8 +1168,7 @@ fn tab_bar(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         (Tab::Monitor, t("Art-Net-Monitor", "Art-Net Monitor"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
-    ui.horizontal_wrapped(|ui| {
-        for (tab, label, dirty) in tabs {
+    for (tab, label, dirty) in tabs {
             let text = if dirty { format!("{label} •") } else { label.to_string() };
             // real buttons: the inactive ones keep their grey frame; selected ones keep the
             // rounded corners (egui would square them)
@@ -1070,13 +1183,20 @@ fn tab_bar(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
                     b = b.fill(YELLOW.gamma_multiply(if st.tab == tab { 0.75 } else { 0.4 }));
                 }
             }
-            if ui.add(b).clicked()
+            let tip = match tab {
+                Tab::Live => t("Live: was gerade rausgeht, Fader zum Übersteuern, Gerätetest.", "Live: what goes out right now, faders to override, fixture test."),
+                Tab::Patch => t("Patch: welche Geräte wo hängen – und welche Note was steuert.", "Patch: which fixtures hang where – and which note drives what."),
+                Tab::Fixtures => t("Eigene Fixtures: eigene Gerätetypen anlegen und bearbeiten.", "Custom Fixtures: create and edit your own fixture types."),
+                Tab::Library => t("Fixture-Bibliothek: fertige Gerätetypen suchen und übernehmen.", "Fixture Library: find ready-made fixture types and take them over."),
+                Tab::Monitor => t("Art-Net-Monitor: was im Netz gesendet wird, als Oszilloskop.", "Art-Net Monitor: what is sent on the network, as an oscilloscope."),
+                Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
+            };
+            if helped(ui.add(b), tip, tip).clicked()
             {
                 st.tab = tab;
                 st.info = None;
             }
-        }
-    });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,23 +1620,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         .filter(|&&u| config::outputs_for(&show.outputs, u).iter().any(|k| matches!(k, OutKind::ArtNet(_))))
         .count()
         .max(1);
-    let help = t(
-        "Zeigt jedes Art-Net-DMX-Paket, das dieser Rechner sieht: Broadcasts und Pakete an diesen PC. \
-         Unicast zwischen anderen Geräten (z. B. Pult → Node) kommt hier nicht an.\n\n\
-         Die Zeilen „diese Bridge“ sind die eigene Ausgabe, direkt aus dem Plugin – auch wenn sie per \
-         Unicast oder USB rausgeht. Die markierte Zeile ist die, die das Scope unten zeigt; \
-         ein Klick auf eine andere Zeile wechselt den Sender.\n\n\
-         Senden zwei Geräte auf dasselbe Universum, erscheint eine rote Warnung: die Lampen springen dann \
-         zwischen beiden hin und her.",
-        "Shows every Art-Net DMX packet this computer sees: broadcasts and packets sent to this PC. \
-         Unicast between other devices (e.g. desk → node) does not arrive here.\n\n\
-         The “this bridge” rows are the bridge's own output, straight from the plugin – also when it goes \
-         out by unicast or USB. The marked row is the one the scope below shows; click another row to \
-         switch senders.\n\n\
-         If two devices send to the same universe, a red warning appears: the fixtures then jump back \
-         and forth between them.",
-    );
-    section_help(ui, t("Art-Net im Netz", "Art-Net on the network"), help, |ui| {
+    section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
         ui.horizontal_wrapped(|ui| {
             let col = if err.is_some() { RED } else { GREEN };
             let now = ui.input(|i| i.time);
@@ -2086,6 +2190,11 @@ fn monitor_scope(
     for (c, _, which) in knobs {
         let r = egui::Rect::from_center_size(c, egui::vec2(2.0 * small_r + 14.0, 2.0 * small_r + 14.0));
         let kr = ui.interact(r, id.with(("knob", which)), egui::Sense::click_and_drag());
+        let kr = match which {
+            1 => helped(kr, "INTENSITY: Helligkeit des Strahls. Weit aufgedreht überstrahlt alles weiß. Doppelklick = Standard.", "INTENSITY: beam brightness. Turned up high, everything blooms white. Double-click = default."),
+            0 => helped(kr, "FOCUS: Schärfe des Strahls, in der Mitte am schärfsten. Doppelklick = Standard.", "FOCUS: beam sharpness, sharpest in the middle. Double-click = default."),
+            _ => helped(kr, "SCALE ILLUM: Beleuchtung des Rasters (wie eine Glühbirne hinter der Scheibe). Doppelklick = Standard.", "SCALE ILLUM: lights the graticule (like a bulb behind the glass). Double-click = default."),
+        };
         let notch = wheel(ui, &kr);
         st.wheel_lock |= kr.hovered();
         let (v, lo, hi, def) = match which {
@@ -2117,11 +2226,15 @@ fn monitor_scope(
     let strip = egui::Rect::from_center_size(egui::pos2(bezel.right() - 251.0 - 72.0 - 72.0, plate_y0), egui::vec2(144.0, 36.0));
     let mem_r = egui::Rect::from_center_size(strip.center() - egui::vec2(34.0, 0.0), egui::vec2(60.0, 22.0));
     let clr_r = egui::Rect::from_center_size(strip.center() + egui::vec2(34.0, 0.0), egui::vec2(60.0, 22.0));
-    let mem_resp = ui.interact(mem_r, id.with("mem"), egui::Sense::click());
+    let mem_resp = helped(
+        ui.interact(mem_r, id.with("mem"), egui::Sense::click()),
+        "MEMORY: markiert jeden Kanal, der seit CLEAR schon einmal über 0 war – findet Noten auf dem falschen Kanal.",
+        "MEMORY: marks every channel that was above 0 since CLEAR – finds notes that land on the wrong channel.",
+    );
     if mem_resp.clicked() {
         st.mon_memory_off = !st.mon_memory_off;
     }
-    let clr_resp = ui.interact(clr_r, id.with("clr"), egui::Sense::click());
+    let clr_resp = helped(ui.interact(clr_r, id.with("clr"), egui::Sense::click()), "CLEAR: Memory löschen.", "CLEAR: clear the memory.");
     if clr_resp.clicked() {
         crate::monitor::clear_memory();
     }
@@ -2134,10 +2247,14 @@ fn monitor_scope(
     let kc = egui::pos2(x0 - 46.0, cy);
     let ks = egui::pos2(x0 - 140.0, cy + 8.0); // SOURCE section: window above, LINK lamp left
     let src_idx = keys.iter().position(|k| *k == (s.ip, s.universe)).unwrap_or(0);
-    let sr = ui.interact(
-        egui::Rect::from_center_size(ks, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
-        id.with("srcknob"),
-        egui::Sense::click_and_drag(),
+    let sr = helped(
+        ui.interact(
+            egui::Rect::from_center_size(ks, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
+            id.with("srcknob"),
+            egui::Sense::click_and_drag(),
+        ),
+        "SOURCE: blättert durch die Universen des gewählten Senders. LINK leuchtet, solange Daten kommen.",
+        "SOURCE: steps through the selected sender's universes. LINK is lit while data arrives.",
     );
     if sr.dragged() {
         st.mon_src_acc += sr.drag_delta().x - sr.drag_delta().y;
@@ -2159,10 +2276,14 @@ fn monitor_scope(
             st.mon_sel = Some(keys[ni]);
         }
     }
-    let kr = ui.interact(
-        egui::Rect::from_center_size(kc, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
-        id.with("chknob"),
-        egui::Sense::click_and_drag(),
+    let kr = helped(
+        ui.interact(
+            egui::Rect::from_center_size(kc, egui::vec2(2.0 * big_r + 12.0, 2.0 * big_r + 12.0)),
+            id.with("chknob"),
+            egui::Sense::click_and_drag(),
+        ),
+        "CHANNEL: wählt den Kanal für CH / VALUE. Auch per Klick auf eine Zelle; Maus drüber zeigt einen Kanal vorab.",
+        "CHANNEL: picks the channel for CH / VALUE. Clicking a cell works too; hovering previews a channel.",
     );
     let ch_before = st.mon_ch;
     if kr.dragged() {
@@ -2210,7 +2331,11 @@ fn monitor_scope(
     // POWER: pull knob (out = on), lamp above it; switching fades like a real tube
     let pw_c = egui::pos2(bezel.right() - 26.0, cy + 10.0);
     let lamp = egui::pos2(pw_c.x, cy - 22.0);
-    let pr = ui.interact(egui::Rect::from_center_size(pw_c, egui::vec2(30.0, 30.0)), id.with("power"), egui::Sense::click());
+    let pr = helped(
+        ui.interact(egui::Rect::from_center_size(pw_c, egui::vec2(30.0, 30.0)), id.with("power"), egui::Sense::click()),
+        "POWER: Schirm an/aus.",
+        "POWER: screen on/off.",
+    );
     if pr.clicked() {
         st.prefs.phosphor_power = !st.prefs.phosphor_power;
         st.prefs_dirty = true;
@@ -2234,7 +2359,12 @@ fn monitor_scope(
         )
     };
     for i in 0..4 {
-        if ui.interact(fbtn(i), id.with(("display", i)), egui::Sense::click()).clicked() && st.prefs.scope_display != i as u8 {
+        let dr = helped(
+            ui.interact(fbtn(i), id.with(("display", i)), egui::Sense::click()),
+            "DISPLAY: Werte als DEC (0–255), % oder HEX – oder TRACE: alle Kanäle als eine Kurve.",
+            "DISPLAY: values as DEC (0–255), % or HEX – or TRACE: all channels as one curve.",
+        );
+        if dr.clicked() && st.prefs.scope_display != i as u8 {
             st.prefs.scope_display = i as u8;
             st.prefs_dirty = true;
         }
@@ -2245,7 +2375,11 @@ fn monitor_scope(
     let td_c = egui::pos2(bezel.left() + 274.0, bezel.bottom() + 72.0);
     let td_r = 46.0;
     let pos_c = egui::pos2(bezel.left() + 376.0, cy + 8.0);
-    let tdr = ui.interact(egui::Rect::from_center_size(td_c, egui::vec2(2.0 * td_r + 20.0, 2.0 * td_r + 20.0)), id.with("timediv"), egui::Sense::click_and_drag());
+    let tdr = helped(
+        ui.interact(egui::Rect::from_center_size(td_c, egui::vec2(2.0 * td_r + 20.0, 2.0 * td_r + 20.0)), id.with("timediv"), egui::Sense::click_and_drag()),
+        "CH / DIV (nur TRACE): Zoom – wie viele Kanäle pro Hauptteilung, von 64 (alle 512) bis 2 (16 Kanäle). Doppelklick = alle.",
+        "CH / DIV (TRACE only): zoom – channels per major division, from 64 (all 512) to 2 (16 channels). Double-click = all.",
+    );
     if tdr.dragged() {
         st.mon_zoom_acc += tdr.drag_delta().x - tdr.drag_delta().y;
     }
@@ -2269,7 +2403,11 @@ fn monitor_scope(
         // zooming keeps the selected channel on screen
         st.mon_block = st.mon_ch / vis;
     }
-    let pr_ = ui.interact(egui::Rect::from_center_size(pos_c, egui::vec2(40.0, 40.0)), id.with("position"), egui::Sense::click_and_drag());
+    let pr_ = helped(
+        ui.interact(egui::Rect::from_center_size(pos_c, egui::vec2(40.0, 40.0)), id.with("position"), egui::Sense::click_and_drag()),
+        "POSITION (nur TRACE): welcher Kanalblock zu sehen ist. Nimmt den Kanal mit.",
+        "POSITION (TRACE only): which block of channels is shown. Takes the channel along.",
+    );
     if pr_.dragged() {
         st.mon_pos_acc += pr_.drag_delta().x - pr_.drag_delta().y;
     }
@@ -3633,14 +3771,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
             }
         });
-        ui.label(
-            RichText::new(t(
-                "Welcher Patch aktiv ist, speichert jede Plugin-Instanz im DAW-Projekt.",
-                "Each plugin instance remembers its active patch in the DAW project.",
-            ))
-            .weak()
-            .small(),
-        );
+        hint(ui, t("Welcher Patch aktiv ist, speichert jede Plugin-Instanz im DAW-Projekt.", "Each plugin instance remembers its active patch in the DAW project."));
 
         egui::CollapsingHeader::new(t("Aus QLC+ importieren", "Import from QLC+"))
             .id_salt("qlcimport")
@@ -3781,14 +3912,7 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                     ),
                 ),
             };
-            ui.label(
-                RichText::new(t(
-                    "Eine Gruppe fasst beliebige Kanäle zusammen – auch aus verschiedenen Zeilen. Einzelne Noten bleiben spielbar, der höhere Wert gewinnt.",
-                    "A group combines any channels – also from different lines. Individual notes still work, the higher value wins.",
-                ))
-                .weak()
-                .small(),
-            );
+            hint(ui, t("Eine Gruppe fasst beliebige Kanäle zusammen – auch aus verschiedenen Zeilen. Einzelne Noten bleiben spielbar, der höhere Wert gewinnt.", "A group combines any channels – also from different lines. Individual notes still work, the higher value wins."));
         });
         let mut remove: Option<usize> = None;
         for gi in 0..st.groups.len() {
@@ -4207,18 +4331,11 @@ fn qlc_import_ui(
             }
         }
     }
-    ui.label(
-        RichText::new(t(
-            "Übernimmt Geräte (als neuen Patch), Ausgänge je Universum und deine eigenen QLC+-Fixtures. \
-             Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.",
-            "Takes over devices (as a new patch), outputs per universe and your own QLC+ fixtures. \
-             Scenes and chasers don't exist here – the show lives as MIDI in the DAW.",
-        ))
-        .weak()
-        .small(),
-    );
+    hint(ui, t("Übernimmt Geräte (als neuen Patch), Ausgänge je Universum und deine eigenen QLC+-Fixtures. \
+             Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.", "Takes over devices (as a new patch), outputs per universe and your own QLC+ fixtures. \
+             Scenes and chasers don't exist here – the show lives as MIDI in the DAW."));
     ui.horizontal_wrapped(|ui| {
-        ui.label(t("Workspace (.qxw):", "Workspace (.qxw):"));
+        ui.label(t("QLC+-Projekt (.qxw):", "QLC+ project (.qxw):"));
         egui::ComboBox::from_id_salt("qlcfound")
             .selected_text(
                 std::path::Path::new(&st.qlc_path)
@@ -4253,7 +4370,7 @@ fn qlc_import_ui(
         let path = std::path::PathBuf::from(st.qlc_path.trim().trim_matches('"'));
         let ok = path.is_file();
         if ui
-            .add_enabled(ok && !dirty, egui::Button::new(t("Workspace importieren", "Import workspace")))
+            .add_enabled(ok && !dirty, egui::Button::new(t("Projekt importieren", "Import project")))
             .on_hover_text(if dirty {
                 t("Erst die Patch-Änderungen speichern oder verwerfen.", "Save or discard your patch changes first.")
             } else {
@@ -4781,14 +4898,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
     let generic = config::is_generic_template(&fx.id);
     section(ui, t("Fixture bearbeiten", "Edit fixture"), |ui| {
         if generic {
-            ui.label(
-                RichText::new(t(
-                    "Mitgelieferte Vorlage – wird bei Updates automatisch erneuert. Änderungen werden als Kopie gespeichert.",
-                    "Shipped template – updated automatically with new versions. Changes are saved as a copy.",
-                ))
-                .weak()
-                .small(),
-            );
+            hint(ui, t("Mitgelieferte Vorlage – wird bei Updates automatisch erneuert. Änderungen werden als Kopie gespeichert.", "Shipped template – updated automatically with new versions. Changes are saved as a copy."));
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(t("Name:", "Name:"));
@@ -5550,26 +5660,12 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
             }
         });
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(t(
-                "Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
-                 kompatible (DMXking …) brauchen den FTDI-Treiber; uDMX unter Windows den WinUSB-Treiber (Zadig).",
-                "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
-                 (DMXking …) need the FTDI driver; uDMX on Windows needs the WinUSB driver (Zadig).",
-            ))
-            .weak()
-            .small(),
-        );
-        ui.label(
-            RichText::new(t(
-                "Status: grün = Adapter hat geantwortet. Gelb = Port ist offen, aber nicht bestätigt (Open DMX kann \
-                 nie antworten). Rot = nicht verbunden. „automatisch“ sucht einen passenden FTDI-Adapter.",
-                "Status: green = the adapter answered. Yellow = port open but not confirmed (an Open DMX can never \
-                 answer). Red = not connected. “automatic” looks for a matching FTDI adapter.",
-            ))
-            .weak()
-            .small(),
-        );
+        hint(ui, t("Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
+                 kompatible (DMXking …) brauchen den FTDI-Treiber; uDMX unter Windows den WinUSB-Treiber (Zadig).", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
+                 (DMXking …) need the FTDI driver; uDMX on Windows needs the WinUSB driver (Zadig)."));
+        hint(ui, t("Status: grün = Adapter hat geantwortet. Gelb = Port ist offen, aber nicht bestätigt (Open DMX kann \
+                 nie antworten). Rot = nicht verbunden. „automatisch“ sucht einen passenden FTDI-Adapter.", "Status: green = the adapter answered. Yellow = port open but not confirmed (an Open DMX can never \
+                 answer). Red = not connected. “automatic” looks for a matching FTDI adapter."));
     });
 }
 
@@ -5637,16 +5733,9 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     s.cc_input = true;
                 }
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(t(
-                        "Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \
-                         Unicast an die Node-IP ist zuverlässiger.",
-                        "The IP of the Art-Net node, not of your computer. Broadcast reaches every device; \
-                         unicast to the node IP is more reliable.",
-                    ))
-                    .weak()
-                    .small(),
-                );
+                hint(ui, t("Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \
+                         Unicast an die Node-IP ist zuverlässiger.", "The IP of the Art-Net node, not of your computer. Broadcast reaches every device; \
+                         unicast to the node IP is more reliable."));
             });
 
             section(&mut cols[1], t("Nodes im Netz", "Nodes on the network"), |ui| {
@@ -5691,16 +5780,9 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     }
                 }
             });
-            ui.label(
-                RichText::new(t(
-                    "Ein MIDI-Kanal hat 128 Noten und steuert damit 128 DMX-Kanäle = ein Block. \
-                     Ein Universum (512 Kanäle) braucht 4 Blöcke: Block 1 = DMX 1–128, Block 2 = 129–256 usw.",
-                    "A MIDI channel has 128 notes and so drives 128 DMX channels = one block. \
-                     A universe (512 channels) takes 4 blocks: block 1 = DMX 1–128, block 2 = 129–256 and so on.",
-                ))
-                .weak()
-                .small(),
-            );
+            hint(ui, t("Ein MIDI-Kanal hat 128 Noten und steuert damit 128 DMX-Kanäle = ein Block. \
+                     Ein Universum (512 Kanäle) braucht 4 Blöcke: Block 1 = DMX 1–128, Block 2 = 129–256 usw.", "A MIDI channel has 128 notes and so drives 128 DMX channels = one block. \
+                     A universe (512 channels) takes 4 blocks: block 1 = DMX 1–128, block 2 = 129–256 and so on."));
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 for (col, range) in [(0usize, 0..8usize), (1, 8..16)] {
@@ -5842,16 +5924,9 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     });
                 ui.end_row();
             });
-            ui.label(
-                RichText::new(t(
-                    "Zoom oben rechts, Fenstergröße per Griff unten rechts oder am Reaper-Fensterrand. \
-                     Alles hier gilt für alle Projekte (ui.txt im Konfig-Ordner).",
-                    "Zoom: top right. Window size: grip in the bottom-right corner or Reaper's window edge. \
-                     Everything here applies to all projects (ui.txt in the config folder).",
-                ))
-                .weak()
-                .small(),
-            );
+            hint(ui, t("Zoom oben rechts, Fenstergröße per Griff unten rechts oder am Reaper-Fensterrand. \
+                     Alles hier gilt für alle Projekte (ui.txt im Konfig-Ordner).", "Zoom: top right. Window size: grip in the bottom-right corner or Reaper's window edge. \
+                     Everything here applies to all projects (ui.txt in the config folder)."));
         });
 
         section(&mut cols[1], t("Konfig-Ordner", "Config folder"), |ui| {

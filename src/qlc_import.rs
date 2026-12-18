@@ -98,7 +98,9 @@ pub fn import_user_fixtures(dir: &Path) -> Result<(usize, usize, HashMap<String,
                 continue;
             }
             let Ok(text) = fs::read_to_string(&p) else { continue };
-            let Ok(root) = qxf::parse_xml(&text) else { continue };
+            let Ok(doc) = qxf::parse_xml(&text) else { continue };
+            // the parser returns a document node; the fixture is the <FixtureDefinition> in it
+            let Some(root) = doc.child("FixtureDefinition") else { continue };
             let manu = root.child("Manufacturer").map(|e| e.text().to_string()).unwrap_or_default();
             let model = root.child("Model").map(|e| e.text().to_string()).unwrap_or_default();
             if model.is_empty() {
@@ -139,10 +141,19 @@ fn mode_names(text: &str) -> Vec<String> {
 /// Import a QLC+ workspace: new patch + outputs + MIDI channels; `current` = saved settings
 pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<Report, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let root = qxf::parse_xml(&text)?;
-    let engine = root
-        .child("Engine")
-        .ok_or_else(|| t("Keine QLC+-Workspace-Datei (kein <Engine>)", "Not a QLC+ workspace file (no <Engine>)").to_string())?;
+    let doc = qxf::parse_xml(&text)?;
+    // the parser returns a document node: <Workspace> sits in it, and <Engine> in that
+    let engine = doc
+        .child("Workspace")
+        .and_then(|w| w.child("Engine"))
+        .or_else(|| doc.child("Engine"))
+        .ok_or_else(|| {
+            t(
+                "Das ist keine QLC+-Projektdatei (.qxw) – es fehlt der Geräte-Teil (<Workspace><Engine>).",
+                "This is not a QLC+ project file (.qxw) – the device part (<Workspace><Engine>) is missing.",
+            )
+            .to_string()
+        })?;
     let mut rep = Report::default();
 
     // own fixtures first, so the patch can use them

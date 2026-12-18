@@ -3596,6 +3596,27 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                     }
                 }
             }
+            // saving belongs with the patch file, not with the device row below
+            ui.separator();
+            if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
+                let file = show.patch_file.clone();
+                let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
+                    .map(|_| tf!("{file} gespeichert", "{file} saved"));
+                if r.is_ok() {
+                    st.patch_base = st.patch.clone();
+                    st.groups_base = st.groups.clone();
+                }
+                result = Some(r);
+            }
+            if ui.add_enabled(dirty, egui::Button::new(t("Verwerfen", "Discard"))).clicked() {
+                st.patch = show.patch.clone();
+                st.patch_base = show.patch.clone();
+                st.groups = show.groups.clone();
+                st.groups_base = show.groups.clone();
+            }
+            if dirty {
+                ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
+            }
         });
         ui.label(
             RichText::new(t(
@@ -4272,7 +4293,6 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     patch_files(ui, show, params, shared, st);
     ui.add_space(6.0);
 
-    let dirty = st.patch != st.patch_base || st.groups != st.groups_base;
     // fixture for "+ Add device": follows the selection in the Custom Fixtures tab
     if st.add_fx.as_ref().map_or(true, |id| show.type_info(id).is_none()) {
         st.add_fx = st
@@ -4323,26 +4343,6 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     shared: Vec::new(),
                 });
             }
-        }
-        ui.separator();
-        if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
-            let file = show.patch_file.clone();
-            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
-                .map(|_| tf!("{file} gespeichert", "{file} saved"));
-            if r.is_ok() {
-                st.patch_base = st.patch.clone();
-                st.groups_base = st.groups.clone();
-            }
-            report(st, shared, r);
-        }
-        if ui.add_enabled(dirty, egui::Button::new(t("Verwerfen", "Discard"))).clicked() {
-            st.patch = show.patch.clone();
-            st.patch_base = show.patch.clone();
-            st.groups = show.groups.clone();
-            st.groups_base = show.groups.clone();
-        }
-        if dirty {
-            ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
         }
     });
     info_line(ui, st);

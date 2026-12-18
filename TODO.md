@@ -51,6 +51,8 @@
 - [ ] Red trim in the CH / DIV knob has no job yet (idea: afterglow length).
 - [ ] POSITION knob: tan cap bigger and its inner (smooth) circle bigger too – too many ribs
       as it is now
+- [ ] Emblem: sine thinner and tighter (more periods), reaching even closer to the rim; the
+      tube's top (bulb) a bit thicker and less round
 - [ ] CH / DIV: the red trim turns along with the knob (standing still looks odd while it has
       no job of its own)
 

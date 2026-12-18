@@ -3547,6 +3547,10 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                     "Speichert die aktuelle Liste (auch ungespeicherte Änderungen) als neuen Patch und aktiviert ihn.",
                     "Saves the current list (including unsaved changes) as a new patch and makes it active.",
                 ))
+                .on_disabled_hover_text(t(
+                    "Erst links einen Namen für den neuen Patch eingeben.",
+                    "Type a name for the new patch in the field on the left first.",
+                ))
                 .clicked()
             {
                 let entries = st.patch.clone();
@@ -3564,6 +3568,11 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                     egui::Button::new(t("Umbenennen", "Rename")),
                 )
                 .on_hover_text(t("Benennt den aktiven Patch um.", "Renames the active patch."))
+                .on_disabled_hover_text(if dirty {
+                    t("Erst speichern oder verwerfen.", "Save or discard first.")
+                } else {
+                    t("Erst links den neuen Namen eingeben.", "Type the new name in the field on the left first.")
+                })
                 .clicked()
             {
                 result = Some(config::rename_patch(&show.dir, &active, &st.patch_new_name).map(|n| {

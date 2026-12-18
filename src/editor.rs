@@ -2462,7 +2462,7 @@ fn monitor_scope(
                 let t = i as f32 / 200.0;
                 let x = -er + t * er * 2.0;
                 let env = (1.0 - (x / er).powi(2)).max(0.0).sqrt();
-                let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.86 * env;
+                let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.68 * env;
                 ec + egui::vec2(x, y)
             })
             .collect();

@@ -1467,6 +1467,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             })
     };
     let err = m.error.lock().ok().and_then(|g| g.clone());
+    // what the scope below shows: the picked row if it still exists, else this bridge's first
+    // universe – the list always marks that row, so no extra heading is needed above the scope
+    let shown_key = st
+        .mon_sel
+        .filter(|&(ip, u)| internal.iter().chain(sources.iter()).any(|x| x.ip == ip && x.universe == u))
+        .or_else(|| internal.first().map(|x| (x.ip, x.universe)));
 
     section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -1548,7 +1554,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             }
             ui.end_row();
             for s in &internal {
-                let sel = st.mon_sel == Some((s.ip, s.universe));
+                let sel = shown_key == Some((s.ip, s.universe));
                 if ui.selectable_label(sel, crate::monitor::universe_label(s.universe)).clicked() {
                     st.mon_sel = Some((s.ip, s.universe));
                 }
@@ -1566,7 +1572,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 ui.end_row();
             }
             for s in &sources {
-                let sel = st.mon_sel == Some((s.ip, s.universe));
+                let sel = shown_key == Some((s.ip, s.universe));
                 let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
                 if ui
                     .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
@@ -1594,10 +1600,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     });
 
     // channel view of the selected sender
-    let sel = st
-        .mon_sel
-        .and_then(|(ip, u)| internal.iter().chain(sources.iter()).find(|s| s.ip == ip && s.universe == u));
-    let Some(s) = sel.or(internal.first()) else { return };
+    let sel = shown_key.and_then(|(ip, u)| internal.iter().chain(sources.iter()).find(|s| s.ip == ip && s.universe == u));
+    let Some(s) = sel else { return };
     let phosphor = st.prefs.phosphor;
     // afterglow: shown value = max(now, previous · decay) – about a second to fade out
     let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
@@ -1610,12 +1614,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     let glow = glow.clone();
 
     ui.add_space(6.0);
-    let title = if s.ip == crate::monitor::INTERNAL_IP {
-        tf!("Kanäle – Uni. {} · Ausgabe dieser Bridge", "Channels – Uni. {} · this bridge's output", s.universe)
-    } else {
-        tf!("Kanäle – Uni. {} von {}", "Channels – Uni. {} from {}", s.universe, s.ip)
-    };
-    section(ui, &title, |ui| {
+    ui.scope(|ui| {
         if phosphor {
             // the scope's SOURCE button steps through these; LINK lights when the source is alive
             // the sender is picked in the list above; the SOURCE knob steps through its universes

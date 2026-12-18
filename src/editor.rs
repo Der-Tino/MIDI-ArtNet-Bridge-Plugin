@@ -364,9 +364,13 @@ const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
     ("Gruppen", "Groups", "Profi-Funktion: eine Note steuert mehrere Kanäle gleichzeitig (z. B. alle Dimmer), gespielt auf einem eigenen MIDI-Kanal.", "Pro feature: one note drives several channels at once (e.g. all dimmers), played on its own MIDI channel."),
     ("Ausgänge je Universum", "Outputs per universe", "Wohin jedes Universum geht: Art-Net (an eine IP oder Broadcast), ein USB-DMX-Adapter oder aus.", "Where each universe goes: Art-Net (to an IP or broadcast), a USB DMX adapter, or off."),
     ("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block", "Welcher MIDI-Kanal welches Universum steuert. Ein Kanal hat 128 Noten = 128 DMX-Kanäle = ein Block; ein Universum hat 4 Blöcke.", "Which MIDI channel drives which universe. A channel has 128 notes = 128 DMX channels = one block; a universe has 4 blocks."),
-    ("Fixture wählen oder anlegen", "Choose or create a fixture", "Eigene Gerätetypen: Kanäle, Ruhewerte, Farben. Vorlagen werden mit neuen Versionen aktualisiert, Änderungen als Kopie gespeichert.", "Your own fixture types: channels, resting values, colours. Templates update with new versions; changes are saved as a copy."),
+    ("Fixture wählen oder anlegen", "Choose or create a fixture", "Deine eigenen Gerätetypen – sortierbar in Ordner (z. B. pro Band). Neu: leer oder aus einer Vorlage (Generic Dimmer, PAR …); die Kopie gehört dir, die Vorlage bleibt eingebaut.", "Your own fixture types – sortable into folders (e.g. per band). New: empty or from a template (generic dimmer, PAR …); the copy is yours, the template stays built in."),
     ("Kanäle", "Channels", "Die Kanäle des Geräts in DMX-Reihenfolge, mit Ruhewert (ohne MIDI) und Bedeutung der Werte.", "The device's channels in DMX order, with resting value (without MIDI) and what the values mean."),
     ("REAPER", "REAPER", "Hilfen speziell für REAPER, z. B. damit das Licht nicht zu früh kommt.", "Helpers for REAPER, e.g. so the light does not come early."),
+    ("Fixture bearbeiten", "Edit fixture", "Name, Speichern, Änderungen verwerfen und Export als QLC+-Datei für die gewählte Fixture.", "Name, save, discard changes and export as a QLC+ file for the selected fixture."),
+    ("Hinweise zur Konfiguration", "Configuration notes", "Was beim Laden der Dateien aufgefallen ist: Fehler (rot), Warnungen (gelb), Infos.", "What came up while loading the files: errors (red), warnings (yellow), info."),
+    ("Stand der gespeicherten Datei", "Saved file status", "Was gerade gespeichert ist und gilt – ungespeicherte Änderungen oben noch nicht.", "What is saved and in effect right now – unsaved changes above not yet."),
+    ("Über", "About", "Version, Lizenz und Links.", "Version, licence and links."),
 ];
 
 fn section_help_text(title: &str) -> Option<&'static str> {

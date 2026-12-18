@@ -208,7 +208,7 @@ vorherige Version als `.bak` liegen. Zum Umziehen auf ein anderes Gerät den gan
 ```
 DMX-Bridge/
 ├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block, Ausgänge
-├── patch.txt             Standard-Patch: Name | Fixture | Universum | Startadresse
+├── patch.dmxpatch             Standard-Patch: Name | Fixture | Universum | Startadresse
 ├── patches/              weitere benannte Patches (Tour.txt, Club.txt, …)
 ├── fixtures/             ein Gerätetyp pro Datei (.txt oder QLC+ .qxf)
 ├── ui.txt                Größe, Sprache, Hz/BPM, Notenanzeige, Update-Prüfung (alle Projekte)
@@ -278,7 +278,7 @@ direkt aus der eingebauten Bibliothek – *Fixture-Bibliothek → Zum Patch hinz
 macht das für dich, Bibliotheks-Fixtures müssen also nicht nach `fixtures/` kopiert
 werden. In *Eigene Fixtures* kopieren lohnt sich nur, wenn du sie ändern willst.
 
-**Mehrere Patches:** Neben `patch.txt` kannst du benannte Patches in `patches/` anlegen
+**Mehrere Patches:** Neben `patch.dmxpatch` kannst du benannte Patches in `patches/` anlegen
 (*Patch → Patches*: neu, speichern unter, umbenennen, löschen). Jede Plugin-Instanz merkt
 sich ihren aktiven Patch im DAW-Projekt – verschiedene Songs oder Projekte können also
 verschiedene Patches nutzen.

@@ -43,6 +43,13 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - Patch: devices are added from the *Devices* heading – *+ Custom device …* (searchable) or
   *+ From the Fixture Library …* (the library in a window); the address plan opens in its own
   window; groups moved to the bottom. The Custom Fixtures picker can be searched.
+- **Own file formats:** patches are `.dmxpatch`, own fixtures `.fixture` (old `.txt` files are
+  renamed once on start). QLC+ projects are only ever imported into a new patch, never written.
+- **Templates:** the shipped generic fixtures are built-in templates now – *From template …*
+  makes an own copy; unchanged copies from older versions are removed (patches keep working).
+- **Own fixtures:** can always be deleted, sorted into folders (e.g. per band), exported as a
+  QLC+ `.qxf`; *Expand all ranges* sits in the Channels heading.
+- **Patch:** each device of a line can get its own name (e.g. Stage Left) and its own start address.
 - The header folds away (▲ top right) to one line with the tabs and the packets/s indicator.
 - Art-Net Monitor: *Run in background* keeps listening and remembering (MEMORY) while the
   monitor is not shown; off by default, then it costs nothing.

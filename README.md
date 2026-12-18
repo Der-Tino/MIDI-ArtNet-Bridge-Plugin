@@ -207,7 +207,7 @@ version as `.bak`. To move your setup to another computer, copy the whole folder
 ```
 DMX-Bridge/
 ├── config.txt          Art-Net target IP, refresh rate, MIDI channel → universe/block, outputs
-├── patch.txt           default patch: name | fixture | universe | start address
+├── patch.dmxpatch           default patch: name | fixture | universe | start address
 ├── patches/            more named patches (Tour.txt, Club.txt, …)
 ├── fixtures/           one fixture type per file (.txt or QLC+ .qxf)
 ├── ui.txt              size, language, Hz/BPM, note display, update check (all projects)
@@ -274,7 +274,7 @@ threshold on your fixture.
 QLC+ fixture files (`.qxf`) can simply be dropped into `fixtures/`; channels, modes,
 default values and capabilities (incl. strobe Hz and colours) are imported.
 
-### patch.txt
+### patch.dmxpatch
 
 ```
 Washer | generic_wall_washer_rgbw | 0 | 1
@@ -290,7 +290,7 @@ straight from the built-in library – *Fixture Library → Add to patch* does t
 so library fixtures don't have to be copied to `fixtures/`. Copy one to *Custom
 Fixtures* only if you want to change it.
 
-**Several patches:** besides `patch.txt` you can keep named patches in `patches/`
+**Several patches:** besides `patch.dmxpatch` you can keep named patches in `patches/`
 (*Patch → Patches*: new, save as, rename, delete). Each plugin instance remembers its
 active patch in the DAW project, so different songs or projects can use different patches.
 

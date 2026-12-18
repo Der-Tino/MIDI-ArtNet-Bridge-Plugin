@@ -2670,7 +2670,7 @@ fn monitor_scope(
         let mb = 0.75 * eff;
         for i in (0..n).filter(|i| s.seen[*i] && val(*i) == 0) {
             let c = cell(i).center();
-            let half = cw * 0.22;
+            let half = cw * 0.11;
             let a = c - egui::vec2(half, 0.0);
             let b = c + egui::vec2(half, 0.0);
             let soft = blur + (0.12 + 0.5 * blur) * edge(c);

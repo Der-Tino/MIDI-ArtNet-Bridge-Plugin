@@ -56,6 +56,30 @@
 - [x] CH / DIV: the red trim turns along with the knob (standing still looks odd while it has
       no job of its own)
 
+## Custom fixtures, patch files, help – next round (from testing beta.29)
+
+Custom Fixtures
+- [ ] "Discard" → "Discard changes"; every custom fixture can be deleted
+- [ ] Shipped generic fixtures become **templates**: not installed into fixtures/ any more,
+      "Create fixture from template …" picks one and makes an own copy. Migration: unchanged
+      generic files are removed and resolve as built-in types (patches keep working); changed
+      ones stay as the user's own
+- [ ] "Expand all ranges" moves from the top bar into the Channels section
+- [ ] Folders for own fixtures (e.g. per band): sub-folders of fixtures/, grouped in every picker,
+      "move to folder"
+- [ ] Smoother layout of the fixture editor
+
+Patch
+- [ ] Per-instance labels for devices with amount > 1 (e.g. Stage Left / Stage Right), each with
+      its own address, kept in the patch
+- [ ] Patches section less cluttered; import (QLC+) visually separated below a rule
+- [ ] Own, unambiguous file format for patches (decision pending: extension, see chat); a QLC+
+      project is only ever imported into a new own patch, never written back
+
+Help
+- [ ] Rework the ? help (decision pending: hover tooltips like FabFilter's help hints, or an
+      info line at the bottom like Ableton's Info View)
+
 ## Ideas / to discuss
 
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes

@@ -432,3 +432,109 @@ fn capability(c: &Elem, kind: ChanKind) -> Option<Capability> {
         label,
     })
 }
+
+
+// ---------------------------------------------------------------------------
+// Export: an own fixture as a QLC+ definition (.qxf), for QLC+ and other tools
+// ---------------------------------------------------------------------------
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// QLC+ channel group, fine byte, colour for a channel kind
+fn qlc_group(kind: crate::config::ChanKind) -> (&'static str, u8, Option<&'static str>) {
+    use crate::config::ChanKind as K;
+    match kind {
+        K::Dimmer => ("Intensity", 0, None),
+        K::DimmerFine => ("Intensity", 1, None),
+        K::Red => ("Intensity", 0, Some("Red")),
+        K::Green => ("Intensity", 0, Some("Green")),
+        K::Blue => ("Intensity", 0, Some("Blue")),
+        K::White => ("Intensity", 0, Some("White")),
+        K::Amber => ("Intensity", 0, Some("Amber")),
+        K::Uv => ("Intensity", 0, Some("UV")),
+        K::Lime => ("Intensity", 0, Some("Lime")),
+        K::Indigo => ("Intensity", 0, Some("Indigo")),
+        K::Cyan => ("Intensity", 0, Some("Cyan")),
+        K::Magenta => ("Intensity", 0, Some("Magenta")),
+        K::Yellow => ("Intensity", 0, Some("Yellow")),
+        K::ColorWheel | K::ColorMacro | K::Cto => ("Colour", 0, None),
+        K::Shutter => ("Shutter", 0, None),
+        K::Pan => ("Pan", 0, None),
+        K::PanFine => ("Pan", 1, None),
+        K::Tilt => ("Tilt", 0, None),
+        K::TiltFine => ("Tilt", 1, None),
+        K::PanTiltSpeed | K::EffectSpeed => ("Speed", 0, None),
+        K::Gobo | K::GoboRotation => ("Gobo", 0, None),
+        K::Prism | K::PrismRotation => ("Prism", 0, None),
+        K::Focus | K::Zoom | K::Iris | K::Frost => ("Beam", 0, None),
+        K::Rotation | K::Effect | K::Fog => ("Effect", 0, None),
+        K::Maintenance => ("Maintenance", 0, None),
+        K::Other => ("Nothing", 0, None),
+    }
+}
+
+/// QLC+ fixture definition for an own fixture (one mode with all its channels).
+/// The resting value goes into Default (QLC+ 4.12+); ranges become capabilities.
+pub fn to_qxf(manufacturer: &str, name: &str, channels: &[crate::config::FixtureChannel]) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE FixtureDefinition>\n\
+         <FixtureDefinition xmlns=\"http://www.qlcplus.org/FixtureDefinition\">\n",
+    );
+    out.push_str(&format!(
+        " <Creator>\n  <Name>MIDI ArtNet Bridge</Name>\n  <Version>{}</Version>\n  <Author>MIDI ArtNet Bridge</Author>\n </Creator>\n",
+        env!("CARGO_PKG_VERSION")
+    ));
+    out.push_str(&format!(" <Manufacturer>{}</Manufacturer>\n", xml_escape(manufacturer)));
+    out.push_str(&format!(" <Model>{}</Model>\n", xml_escape(name)));
+    let ty = if channels.iter().any(|c| matches!(c.kind, crate::config::ChanKind::Pan | crate::config::ChanKind::Tilt)) {
+        "Moving Head"
+    } else if channels.iter().any(|c| qlc_group(c.kind).2.is_some()) {
+        "Color Changer"
+    } else if channels.iter().all(|c| matches!(c.kind, crate::config::ChanKind::Dimmer)) {
+        "Dimmer"
+    } else {
+        "Other"
+    };
+    out.push_str(&format!(" <Type>{ty}</Type>\n"));
+    // channel names must be unique in a QLC+ definition
+    let mut names: Vec<String> = Vec::new();
+    for (i, c) in channels.iter().enumerate() {
+        let base = if c.label.trim().is_empty() { c.kind.label().to_string() } else { c.label.trim().to_string() };
+        let mut n = base.clone();
+        let mut k = 2;
+        while names.contains(&n) {
+            n = format!("{base} {k}");
+            k += 1;
+        }
+        names.push(n.clone());
+        let (group, byte, colour) = qlc_group(c.kind);
+        out.push_str(&format!(" <Channel Name=\"{}\" Default=\"{}\">\n", xml_escape(&n), c.rest));
+        out.push_str(&format!("  <Group Byte=\"{byte}\">{group}</Group>\n"));
+        if let Some(col) = colour {
+            out.push_str(&format!("  <Colour>{col}</Colour>\n"));
+        }
+        if c.caps.is_empty() {
+            out.push_str(&format!("  <Capability Min=\"0\" Max=\"255\">{}</Capability>\n", xml_escape(&n)));
+        } else {
+            for cap in &c.caps {
+                let label = if cap.label.trim().is_empty() { format!("{} {}–{}", n, cap.min, cap.max) } else { cap.label.clone() };
+                out.push_str(&format!(
+                    "  <Capability Min=\"{}\" Max=\"{}\">{}</Capability>\n",
+                    cap.min,
+                    cap.max,
+                    xml_escape(&label)
+                ));
+            }
+        }
+        out.push_str(" </Channel>\n");
+        let _ = i;
+    }
+    out.push_str(&format!(" <Mode Name=\"{} Channel\">\n", channels.len()));
+    for (i, n) in names.iter().enumerate() {
+        out.push_str(&format!("  <Channel Number=\"{i}\">{}</Channel>\n", xml_escape(n)));
+    }
+    out.push_str(" </Mode>\n</FixtureDefinition>\n");
+    out
+}

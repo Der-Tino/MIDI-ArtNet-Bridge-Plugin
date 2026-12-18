@@ -5320,6 +5320,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
     let mut discard = false;
 
     let generic = config::is_generic_template(&fx.id);
+    let mut export_msg: Option<Result<String, String>> = None;
     section(ui, t("Fixture bearbeiten", "Edit fixture"), |ui| {
         if generic {
             hint(ui, t("Mitgelieferte Vorlage – wird bei Updates automatisch erneuert. Änderungen werden als Kopie gespeichert.", "Shipped template – updated automatically with new versions. Changes are saved as a copy."));
@@ -5347,8 +5348,31 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             if dirty {
                 ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
             }
+            ui.separator();
+            if ui
+                .button(t("Als QLC+-Datei exportieren …", "Export as QLC+ file …"))
+                .on_hover_text(t(
+                    "Schreibt export/<name>.qxf (QLC+-Fixture) in den Konfig-Ordner und öffnet ihn – für QLC+ oder andere Programme. \
+                     Ruhewerte und Bereiche kommen mit.",
+                    "Writes export/<name>.qxf (QLC+ fixture) into the config folder and opens it – for QLC+ or other programs. \
+                     Resting values and ranges come along.",
+                ))
+                .clicked()
+            {
+                let d = show.dir.join("export");
+                let path = d.join(format!("{}.qxf", fx.id));
+                let r = std::fs::create_dir_all(&d)
+                    .and_then(|_| std::fs::write(&path, crate::qxf::to_qxf("Custom", &fx.name, &fx.channels)))
+                    .map_err(|e| e.to_string())
+                    .map(|_| {
+                        open_path(&d);
+                        tf!("export/{}.qxf geschrieben", "export/{}.qxf written", fx.id)
+                    });
+                export_msg = Some(r);
+            }
         });
     });
+
     ui.add_space(6.0);
 
     fx.open_caps.resize(fx.channels.len(), false);
@@ -5472,6 +5496,9 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
         }
         let id = fx.id.clone();
         report(st, shared, r.map(|_| tf!("„{id}“ gespeichert", "“{id}” saved")));
+    }
+    if let Some(r) = export_msg {
+        report(st, shared, r);
     }
 }
 

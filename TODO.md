@@ -49,11 +49,11 @@
 - [x] DISPLAY buttons DEC / % / HEX / TRACE; TRACE draws all channels as one beam curve,
       CH / DIV dial (clear skirt) zooms 512 → 16 channels, POSITION picks the block.
 - [ ] Red trim in the CH / DIV knob has no job yet (idea: afterglow length).
-- [ ] POSITION knob: tan cap bigger and its inner (smooth) circle bigger too – too many ribs
+- [x] POSITION knob: tan cap bigger and its inner (smooth) circle bigger too – too many ribs
       as it is now
-- [ ] Emblem: sine thinner and tighter (more periods), reaching even closer to the rim; the
+- [x] Emblem: sine thinner and tighter (more periods), reaching even closer to the rim; the
       tube's top (bulb) a bit thicker and less round
-- [ ] CH / DIV: the red trim turns along with the knob (standing still looks odd while it has
+- [x] CH / DIV: the red trim turns along with the knob (standing still looks odd while it has
       no job of its own)
 
 ## Ideas / to discuss

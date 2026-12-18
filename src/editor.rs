@@ -1890,11 +1890,11 @@ fn scope_knob(p: &egui::Painter, c: egui::Pos2, r: f32, angle_deg: f32, kind: u8
             p.line_segment([c + dir * (cr * 0.35), c + dir * (cr * 0.78)], egui::Stroke::new(1.6_f32, white));
         }
         _ => {
-            knurl(p, c, r * 0.6, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
-            let cr = r * 0.56;
+            knurl(p, c, r * 0.74, r, Color32::from_rgb(78, 80, 64), [168, 170, 146], a);
+            let cr = r * 0.72;
             p.circle_filled(c + egui::vec2(0.4, 1.0), cr + 0.6, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
-            knurl(p, c, cr * 0.55, cr, Color32::from_rgb(170, 146, 98), [236, 220, 180], a);
-            shaded_disc(p, c, cr * 0.55, Color32::from_rgb(212, 190, 140), Color32::from_rgb(160, 136, 90));
+            knurl(p, c, cr * 0.74, cr, Color32::from_rgb(170, 146, 98), [236, 220, 180], a);
+            shaded_disc(p, c, cr * 0.74, Color32::from_rgb(212, 190, 140), Color32::from_rgb(160, 136, 90));
             p.line_segment([c + dir * (cr * 0.2), c + dir * (cr - 1.0)], egui::Stroke::new(1.5_f32, white));
         }
     }
@@ -1975,9 +1975,10 @@ fn timediv_dial(p: &egui::Painter, c: egui::Pos2, r: f32, step: usize, lit: f32,
     // red knurled trim (VAR), blank, a short white bar
     let tr = br * 0.48;
     p.circle_filled(c + egui::vec2(0.4, 1.0), tr + 0.8, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
-    knurl(p, c, tr * 0.78, tr, Color32::from_rgb(168, 34, 26), [255, 150, 136], 0.0);
+    // it turns with the knob: the white bar points at the chosen value
+    knurl(p, c, tr * 0.78, tr, Color32::from_rgb(168, 34, 26), [255, 150, 136], a0);
     shaded_disc(p, c, tr * 0.78, Color32::from_rgb(222, 68, 56), Color32::from_rgb(130, 20, 14));
-    let up = dir(-std::f32::consts::FRAC_PI_2);
+    let up = dir(a0);
     p.line_segment([c + up * (tr * 0.3), c + up * (tr * 0.72)], egui::Stroke::new(1.4_f32, Color32::from_rgb(245, 236, 226)));
 }
 
@@ -2379,13 +2380,13 @@ fn monitor_scope(
         let nrm = egui::vec2(-dir.y, dir.x);
         let bulb = ec - dir * (er * 1.18);
         let tail = ec + dir * (er * 1.36);
-        let br = 5.9 * sc; // bulb face radius
+        let br = 7.0 * sc; // bulb half width – thicker, with a flatter face
         let sw = 2.9 * sc; // neck and socket half width: the neck runs straight into the socket
         // round bulb face with a cone, then the neck as wide as the socket
         let mut tube: Vec<egui::Pos2> = Vec::new();
         for k in 0..=24 {
             let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 24.0;
-            tube.push(bulb + (nrm * a.sin() - dir * -a.cos()) * br);
+            tube.push(bulb + nrm * (a.sin() * br) + dir * (a.cos() * br * 0.55));
         }
         tube.push(bulb + dir * (br * 1.05) - nrm * sw);
         tube.push(bulb + dir * (br * 1.05) + nrm * sw);
@@ -2448,18 +2449,18 @@ fn monitor_scope(
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
             let x = -er + t * er * 2.0;
-            let y = -(t * std::f32::consts::TAU * 2.5).sin() * er * 0.78;
+            let y = -(t * std::f32::consts::TAU * 3.5).sin() * er * 0.9;
             let q = ec + egui::vec2(x, y);
-            if (q - ec).length() < er - 0.6 * sc {
+            if (q - ec).length() < er - 0.3 * sc {
                 seg_pts.push(q);
             } else if seg_pts.len() > 1 {
-                p.add(egui::Shape::line(std::mem::take(&mut seg_pts), egui::Stroke::new(0.85 * sc, ink)));
+                p.add(egui::Shape::line(std::mem::take(&mut seg_pts), egui::Stroke::new(0.6 * sc, ink)));
             } else {
                 seg_pts.clear();
             }
         }
         if seg_pts.len() > 1 {
-            p.add(egui::Shape::line(seg_pts, egui::Stroke::new(0.85 * sc, ink)));
+            p.add(egui::Shape::line(seg_pts, egui::Stroke::new(0.6 * sc, ink)));
         }
         // slanted block letters across the disc: shadow, outline, light face
         let word = "TINOTRONIX";

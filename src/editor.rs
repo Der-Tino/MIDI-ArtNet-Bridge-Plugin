@@ -2293,7 +2293,7 @@ fn monitor_scope(
     // (phosphor decay) – it does not slide down to the new level
     let ghosts: Vec<(u8, f32)> = {
         let key = (u32::from(s.ip), s.universe);
-        let fade = (-ui.input(|i| i.stable_dt).min(0.1) / 0.22).exp();
+        let fade = (-ui.input(|i| i.stable_dt).min(0.1) / 0.2).exp();
         if st.mon_trace_prev.len() != n || st.mon_trace_key != key {
             st.mon_trace_prev = (0..n).map(val).collect();
             st.mon_trace_ghost = vec![(0, 0.0); n];
@@ -2765,14 +2765,18 @@ fn monitor_scope(
             };
             // light adds up: dim strokes go on additively, so they can never darken a bright one
             let add = |c: Color32| Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), 0);
-            // afterglow: the old line where it was, fading in place
+            // afterglow: the old line where it was, fading in place like phosphor – a quick drop
+            // right after the beam leaves, then a dim tail (energy decays exponentially, the
+            // light we see goes with its square). How long it stays visible depends on how
+            // bright it was: turned up, the tail lasts longer.
             for i in range.clone() {
                 let (lv, b) = ghosts[i];
-                if b > 0.03 && lv != val(i) {
+                let gb = tb * 0.6 * b * b;
+                if gb > 0.015 && lv != val(i) {
                     let y = y_of(lv as f32);
                     let (a, e) = (egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y));
-                    capsule(a, e, 3.0 + 2.0 * blur, add(beam(tb * 0.5 * b).gamma_multiply(0.25)));
-                    capsule(a, e, 1.3, add(beam_t(tb * 0.55 * b)));
+                    capsule(a, e, 3.0 + 2.0 * blur, add(beam(gb).gamma_multiply(0.25)));
+                    capsule(a, e, 1.3, add(beam_t(gb)));
                 }
             }
             // flat runs: neighbouring channels at the same level (and the same memory state) are

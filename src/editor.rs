@@ -122,6 +122,11 @@ struct UiState {
     mon_block: usize,
     mon_zoom_acc: f32,
     mon_pos_acc: f32,
+    /// TRACE afterglow: each channel's previous level and how bright its fading line still is,
+    /// for the source in `mon_trace_key`
+    mon_trace_prev: Vec<u8>,
+    mon_trace_ghost: Vec<(u8, f32)>,
+    mon_trace_key: (u32, u16),
     /// phosphor afterglow per (sender, universe)
     mon_glow: std::collections::HashMap<(std::net::Ipv4Addr, u16), Vec<f32>>,
     initialized: bool,
@@ -2257,6 +2262,27 @@ fn monitor_scope(
         st.mon_ch = st.mon_block * vis;
     }
     let first = st.mon_block * vis; // first channel on screen (0-based)
+    // TRACE afterglow: when a level changes, the old line stays where it was and fades out
+    // (phosphor decay) – it does not slide down to the new level
+    let ghosts: Vec<(u8, f32)> = {
+        let key = (u32::from(s.ip), s.universe);
+        let fade = (-ui.input(|i| i.stable_dt).min(0.1) / 0.22).exp();
+        if st.mon_trace_prev.len() != n || st.mon_trace_key != key {
+            st.mon_trace_prev = (0..n).map(val).collect();
+            st.mon_trace_ghost = vec![(0, 0.0); n];
+            st.mon_trace_key = key;
+        }
+        for i in 0..n {
+            let v = val(i);
+            let g = &mut st.mon_trace_ghost[i];
+            g.1 *= fade;
+            if v != st.mon_trace_prev[i] {
+                *g = (st.mon_trace_prev[i], 1.0);
+                st.mon_trace_prev[i] = v;
+            }
+        }
+        st.mon_trace_ghost.clone()
+    };
     let mode = st.prefs.scope_display.min(3) as usize;
     let trace = mode == 3;
     let fmt = move |v: u8| match mode {
@@ -2710,41 +2736,60 @@ fn monitor_scope(
                     }
                 }
             };
-            // afterglow: where a level has dropped, the old line still glows and sinks away
+            // light adds up: dim strokes go on additively, so they can never darken a bright one
+            let add = |c: Color32| Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), 0);
+            // afterglow: the old line where it was, fading in place
             for i in range.clone() {
-                let g = glow[i] * 255.0;
-                let v = val(i) as f32;
-                if g > v + 2.0 {
-                    let k = ((g - v) / 60.0).clamp(0.15, 1.0) * 0.45;
-                    let y = y_of(g);
-                    capsule(egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y), 1.2, beam_t(tb * k));
+                let (lv, b) = ghosts[i];
+                if b > 0.03 && lv != val(i) {
+                    let y = y_of(lv as f32);
+                    let (a, e) = (egui::pos2(x_of(i), y), egui::pos2(x_of(i) + w, y));
+                    capsule(a, e, 3.0 + 2.0 * blur, add(beam(tb * 0.5 * b).gamma_multiply(0.25)));
+                    capsule(a, e, 1.3, add(beam_t(tb * 0.55 * b)));
                 }
             }
             // flat runs: neighbouring channels at the same level (and the same memory state) are
             // one line – bright, with the full halo. With MEMORY, channels that were never on stay
             // a little darker on the base line.
             let dim = |i: usize| memory && val(i) == 0 && !s.seen[i];
+            // the runs: neighbouring channels at the same level (and memory state) are one line
+            let mut runs: Vec<(usize, usize)> = Vec::new();
             let mut i = first;
             while i < range.end {
                 let mut j = i + 1;
                 while j < range.end && val(j) == val(i) && dim(j) == dim(i) {
                     j += 1;
                 }
+                runs.push((i, j));
+                i = j;
+            }
+            // pass 1: the jumps between runs – the beam races across them, so they stay faint
+            // (until overdrive). Drawn first and additively, under the runs.
+            for win in runs.windows(2) {
+                let (i, j) = (win[0].0, win[1].0);
+                if val(j) == val(i) {
+                    continue;
+                }
+                let (y, y2) = (y_of(val(i) as f32), y_of(val(j) as f32));
+                let x = x_of(j);
+                let k = (5.0 / (y2 - y).abs()).clamp(0.12, 1.0);
+                let jb = tb * k + od * 0.8;
+                halo(egui::pos2(x, y), egui::pos2(x, y2), (k * 0.6 + od * 0.25).min(1.0));
+                capsule(egui::pos2(x, y), egui::pos2(x, y2), 1.1, add(beam_t(jb)));
+            }
+            // pass 2: the flat runs on top – bright, with the full halo. With MEMORY, channels
+            // that were never on stay a little darker on the base line.
+            for &(i, j) in &runs {
                 let y = y_of(val(i) as f32);
                 let (a, b) = (egui::pos2(x_of(i), y), egui::pos2(x_of(j - 1) + w, y));
                 let flat = if dim(i) { 0.55 } else { 1.0 };
                 halo(a, b, flat);
+            }
+            for &(i, j) in &runs {
+                let y = y_of(val(i) as f32);
+                let (a, b) = (egui::pos2(x_of(i), y), egui::pos2(x_of(j - 1) + w, y));
+                let flat = if dim(i) { 0.55 } else { 1.0 };
                 capsule(a, b, 1.5 + 1.2 * od.min(2.0), beam_t(tb * flat));
-                // the jump to the next level: the beam races across it, so it stays faint
-                if j < range.end && val(j) != val(i) {
-                    let y2 = y_of(val(j) as f32);
-                    let k = (5.0 / (y2 - y).abs()).clamp(0.12, 1.0);
-                    // fast strokes need more beam before they light up, then go white
-                    let jb = tb * k + od * 0.8;
-                    halo(b, egui::pos2(b.x, y2), (k * 0.6 + od * 0.25).min(1.0));
-                    capsule(b, egui::pos2(b.x, y2), 1.1, beam_t(jb));
-                }
-                i = j;
             }
             // cursor on the selected channel: a faint, hastily traced vertical line – long uneven
             // dashes, soft and washed out – and a bright spot where it meets the trace

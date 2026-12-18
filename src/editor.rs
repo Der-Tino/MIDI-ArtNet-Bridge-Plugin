@@ -325,7 +325,7 @@ fn help_on() -> bool {
 }
 
 /// Explains `r` on hover – only in help mode, so the normal view stays clean
-fn helped(r: egui::Response, de: &str, en: &str) -> egui::Response {
+fn helped(r: egui::Response, de: &'static str, en: &'static str) -> egui::Response {
     if help_on() {
         r.on_hover_text(t(de, en))
     } else {

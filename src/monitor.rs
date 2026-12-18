@@ -98,6 +98,29 @@ fn global() -> &'static Arc<Monitor> {
     M.get_or_init(|| Arc::new(Monitor::default()))
 }
 
+/// "Run in background": keep listening and remembering (MEMORY) while the monitor is not shown.
+/// Off by default – a stage laptop should not spend anything on it.
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+pub fn set_background(on: bool) {
+    BACKGROUND.store(on, Relaxed);
+}
+
+pub fn background() -> bool {
+    BACKGROUND.load(Relaxed)
+}
+
+/// Called by the sender with every frame it computes, only in background mode: remembers which
+/// of the bridge's own channels were above 0 (a yes/no per channel, nothing else)
+pub fn note_internal(universe: u16, data: &[u8; DMX_SIZE]) {
+    if let Ok(mut m) = internal_seen().lock() {
+        let e = m.entry(universe).or_insert([false; DMX_SIZE]);
+        for (s, v) in e.iter_mut().zip(data.iter()) {
+            *s |= *v > 0;
+        }
+    }
+}
+
 /// Call every frame while the monitor is visible: starts the listener if needed
 pub fn touch() -> Arc<Monitor> {
     let m = global().clone();
@@ -175,7 +198,8 @@ fn listen(m: Arc<Monitor>) {
 
     let mut buf = [0u8; 1024];
     loop {
-        if crate::bg::stopping() || now_ms().saturating_sub(m.last_view_ms.load(Relaxed)) > 10_000 {
+        // without "run in background" the listener stops 10 s after the monitor was last shown
+        if crate::bg::stopping() || (!background() && now_ms().saturating_sub(m.last_view_ms.load(Relaxed)) > 10_000) {
             break;
         }
         let (n, from) = match sock.recv_from(&mut buf) {
@@ -258,8 +282,10 @@ fn tick_rates(m: &Monitor) {
             s.win_start = now;
         }
     }
-    // forget senders that went quiet a minute ago
-    v.retain(|s| s.last.elapsed() < Duration::from_secs(60));
+    // forget senders that went quiet a minute ago – in background mode they stay, with their memory
+    if !background() {
+        v.retain(|s| s.last.elapsed() < Duration::from_secs(60));
+    }
 }
 
 /// "dieser PC" marker

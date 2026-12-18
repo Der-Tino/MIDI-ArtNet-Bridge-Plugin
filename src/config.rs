@@ -2210,6 +2210,8 @@ pub struct UiPrefs {
     pub header_full: bool,
     /// help mode: hovering things explains them, extra hint lines are shown
     pub help: bool,
+    /// Art-Net monitor keeps listening and remembering while not shown (off: costs nothing)
+    pub monitor_background: bool,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2256,6 +2258,7 @@ impl Default for UiPrefs {
             scope_display: 0,
             header_full: true,
             help: false,
+            monitor_background: false,
         }
     }
 }
@@ -2316,6 +2319,9 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 }
             }
             "header" | "kopf" => p.header_full = !matches!(v.as_str(), "compact" | "kompakt"),
+            "monitor_background" | "monitor_hintergrund" => {
+                p.monitor_background = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true")
+            }
             "help" | "hilfe" => p.help = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
             "display" | "anzeige" => {
                 p.scope_display = match v.as_str() {
@@ -2387,7 +2393,9 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          # header: full or compact (one line with the tabs)\n\
          header = {}\n\
          # help mode: on = hovering things explains them\n\
-         help = {}\n",
+         help = {}\n\
+         # Art-Net monitor keeps listening and remembering in the background: on / off\n\
+         monitor_background = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2429,6 +2437,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         ["dec", "percent", "hex", "trace"][p.scope_display.min(3) as usize],
         if p.header_full { "full" } else { "compact" },
         if p.help { "on" } else { "off" },
+        if p.monitor_background { "on" } else { "off" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

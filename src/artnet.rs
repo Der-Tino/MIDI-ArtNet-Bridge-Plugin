@@ -112,6 +112,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut outputs: Vec<config::OutputCfg> = Vec::new();
     let mut usb = crate::usb::UsbManager::default();
     let mut usb_status_t = Instant::now();
+    let mut mon_keep = Instant::now();
 
     while !stop.load(Relaxed) {
         let now = Instant::now();
@@ -125,6 +126,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             let new_fp = config::fingerprint(&dir, &patch);
             if forced || current_dir.as_ref() != Some(&dir) || new_fp != fp {
                 let show = config::load_show(&dir, &patch);
+                crate::monitor::set_background(config::read_ui_prefs(&dir).monitor_background);
                 fp = config::fingerprint(&dir, &patch);
                 target = SocketAddrV4::new(show.artnet_ip, show.artnet_port);
                 refresh = Duration::from_secs_f32(1.0 / show.refresh_hz);
@@ -158,6 +160,12 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         usb.set_paused(!enabled);
         shared.expire_test();
         shared.clear_group_overrides();
+        // monitor in the background: keep its listener alive (about once a second); costs nothing when off
+        let bg_mon = crate::monitor::background();
+        if bg_mon && now.duration_since(mon_keep).as_secs_f32() >= 1.0 {
+            mon_keep = now;
+            let _ = crate::monitor::touch();
+        }
         if enabled {
             let master = if params.blackout.value() {
                 0.0
@@ -173,6 +181,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                     *out = shared.output_value(b, a, master);
                 }
                 let uni = shared.buf_universe[b].load(Relaxed);
+                if bg_mon {
+                    crate::monitor::note_internal(uni, &frame);
+                }
                 let kinds = config::outputs_for(&outputs, uni);
 
                 // USB: hand over the latest frame, the adapter thread does the timing

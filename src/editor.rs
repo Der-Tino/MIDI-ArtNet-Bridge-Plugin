@@ -275,6 +275,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             let master = master_value(&params);
 
             HELP.store(st.prefs.help, Relaxed);
+            crate::monitor::set_background(st.prefs.monitor_background);
             egui::CentralPanel::default().show(ctx, |ui| {
                 if st.prefs.header_full {
                     header(ui, &params, &shared, setter, show.as_deref(), st);
@@ -1678,7 +1679,21 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         .filter(|&&u| config::outputs_for(&show.outputs, u).iter().any(|k| matches!(k, OutKind::ArtNet(_))))
         .count()
         .max(1);
-    section(ui, t("Art-Net im Netz", "Art-Net on the network"), |ui| {
+    let mut bg = st.prefs.monitor_background;
+    section_with(
+        ui,
+        t("Art-Net im Netz", "Art-Net on the network"),
+        |ui| {
+            ui.checkbox(&mut bg, t("Im Hintergrund laufen", "Run in background")).on_hover_text(t(
+                "An: der Monitor hört weiter zu und merkt sich (MEMORY), welche Kanäle benutzt wurden – auch wenn dieser Tab \
+                 oder das Plugin-Fenster zu ist. Zum Programmieren.\nAus: kostet nichts, wenn der Monitor nicht zu sehen ist – \
+                 richtig für den Bühnen-Laptop.",
+                "On: the monitor keeps listening and remembers (MEMORY) which channels were used – even with this tab or the \
+                 plugin window closed. For programming.\nOff: costs nothing while the monitor is not shown – right for the \
+                 stage laptop.",
+            ));
+        },
+        |ui| {
         ui.horizontal_wrapped(|ui| {
             let col = if err.is_some() { RED } else { GREEN };
             let now = ui.input(|i| i.time);
@@ -1787,7 +1802,13 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 ui.end_row();
             }
         });
-    });
+        },
+    );
+    if bg != st.prefs.monitor_background {
+        st.prefs.monitor_background = bg;
+        st.prefs_dirty = true;
+        crate::monitor::set_background(bg);
+    }
 
     // channel view of the selected sender
     let sel = shown_key.and_then(|(ip, u)| internal.iter().chain(sources.iter()).find(|s| s.ip == ip && s.universe == u));

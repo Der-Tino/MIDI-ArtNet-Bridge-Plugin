@@ -3977,6 +3977,80 @@ fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
     }
 }
 
+/// Devices of one patch line (amount > 1): each with its own name (e.g. Stage Left) and,
+/// if wanted, its own start address – kept in the patch
+fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize) {
+    let n = e.count.max(1);
+    let len = show.entry_channels(e).max(1);
+    // only grow the lists when something is actually set, so opening a row does not mark the
+    // patch as changed
+    let label_of = |e: &PatchEntry, k: usize| e.labels.get(k).cloned().unwrap_or_default();
+    let addr_of = |e: &PatchEntry, k: usize| e.addresses.get(k).copied().flatten();
+    ui.label(RichText::new(t("Geräte dieser Zeile – Name und Adresse je Gerät", "Devices of this line – name and address of each")).strong());
+    egui::Grid::new(("instgrid", id)).striped(true).num_columns(4).show(ui, |ui| {
+        ui.label(RichText::new("#").strong());
+        ui.label(RichText::new(t("Name", "Name")).strong());
+        ui.label(RichText::new(t("Eigene Adresse", "Own address")).strong());
+        ui.label(RichText::new("DMX").strong());
+        ui.end_row();
+        for k in 0..n {
+            ui.label((k + 1).to_string());
+            let default = format!("{} {}", e.name, k + 1);
+            let mut label = label_of(e, k);
+            if ui.add(egui::TextEdit::singleline(&mut label).hint_text(default).desired_width(180.0)).changed() {
+                if e.labels.len() <= k {
+                    e.labels.resize(k + 1, String::new());
+                }
+                e.labels[k] = label;
+            }
+            ui.horizontal(|ui| {
+                let auto_addr = {
+                    let step = e.spacing.unwrap_or(len);
+                    // where it would sit without an own address
+                    let prev = (0..k).rev().find_map(|j| addr_of(e, j).map(|a| (j, a as usize)));
+                    match prev {
+                        Some((j, a)) => a + (k - j) * step,
+                        None => e.address as usize + k * step,
+                    }
+                };
+                let mut own = addr_of(e, k).is_some();
+                if ui
+                    .checkbox(&mut own, "")
+                    .on_hover_text(t(
+                        "An: dieses Gerät hat eine eigene Startadresse. Aus: es sitzt direkt hinter dem vorigen.",
+                        "On: this device has its own start address. Off: it sits right after the previous one.",
+                    ))
+                    .changed()
+                {
+                    if e.addresses.len() <= k {
+                        e.addresses.resize(k + 1, None);
+                    }
+                    e.addresses[k] = own.then(|| auto_addr.clamp(1, config::DMX_SIZE) as u16);
+                }
+                match addr_of(e, k) {
+                    Some(mut a) => {
+                        if ui.add(egui::DragValue::new(&mut a).range(1..=config::DMX_SIZE as u16)).changed() {
+                            e.addresses[k] = Some(a);
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(auto_addr.to_string()).weak());
+                    }
+                }
+            });
+            let (start, _) = show.instance_start(e, k);
+            let end = start + len;
+            let txt = format!("{}–{}", start + 1, end);
+            if end > config::DMX_SIZE {
+                ui.colored_label(RED, txt);
+            } else {
+                ui.label(RichText::new(txt).weak());
+            }
+            ui.end_row();
+        }
+    });
+}
+
 /// Channels of one patch line as a matrix (rows = channels, columns = devices) with the note
 /// that drives each of them – shown when a device row is expanded
 fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &PatchEntry, fmt: NoteFmt, id: usize) {
@@ -4027,7 +4101,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &PatchEntry, fmt: NoteFmt, 
             ui.label(RichText::new("#").strong());
             ui.label(RichText::new(t("Funktion", "Function")).strong());
             for k in 0..cols {
-                ui.label(RichText::new(tf!("Gerät {}", "Dev. {}", k + 1)).strong());
+                ui.label(RichText::new(e.instance_name(k)).strong());
             }
             ui.end_row();
             for (ci, name) in names.iter().enumerate() {
@@ -4783,6 +4857,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 });
                 if open {
                     ui.indent(("chind", i), |ui| {
+                        if st.patch[i].count > 1 {
+                            instance_editor(ui, show, &mut st.patch[i], i);
+                            ui.add_space(4.0);
+                        }
                         channel_matrix(ui, show, &st.patch[i], fmt, i);
                     });
                     ui.add_space(4.0);
@@ -4916,6 +4994,8 @@ fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                             count: 1,
                             spacing: None,
                             shared: Vec::new(),
+                            labels: Vec::new(),
+                            addresses: Vec::new(),
                         });
                         added = Some(tf!("„{}“ ab Adresse {address} hinzugefügt – Speichern nicht vergessen", "“{}” added at address {address} – don't forget to save", ti.ft.name));
                     }
@@ -5798,6 +5878,8 @@ fn library_detail(
                 count: st.lib_count.max(1),
                 spacing: None,
                 shared: Vec::new(),
+                labels: Vec::new(),
+                addresses: Vec::new(),
             });
             let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {

@@ -500,6 +500,21 @@ pub struct PatchEntry {
     pub spacing: Option<usize>,
     /// channels (1-based) shared by all `count` devices: instance 1's note drives them all
     pub shared: Vec<u16>,
+    /// own name per device of the line (e.g. "Stage Left"); empty = "<name> <n>"
+    pub labels: Vec<String>,
+    /// own start address per device of the line; None = in a row after the previous one
+    pub addresses: Vec<Option<u16>>,
+}
+
+impl PatchEntry {
+    /// Name of device `k` of this line
+    pub fn instance_name(&self, k: usize) -> String {
+        match self.labels.get(k).map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            Some(l) => l.to_string(),
+            None if self.count > 1 => format!("{} {}", self.name, k + 1),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// A group: one note on the group MIDI channel drives any set of channels
@@ -708,7 +723,10 @@ impl Show {
     pub fn instance_start(&self, e: &PatchEntry, k: usize) -> (usize, usize) {
         let len = self.entry_channels(e).max(1);
         let step = e.spacing.unwrap_or(len);
-        (e.address as usize - 1 + k * step, len)
+        match e.addresses.get(k).copied().flatten() {
+            Some(a) => (a as usize - 1, len),
+            None => (e.address as usize - 1 + k * step, len),
+        }
     }
 
     /// All linked channels: (target universe, target 0-based address, source)
@@ -1702,6 +1720,8 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut count = 1usize;
         let mut spacing: Option<usize> = None;
         let mut shared: Vec<u16> = Vec::new();
+        let mut labels: Vec<String> = Vec::new();
+        let mut addresses: Vec<Option<u16>> = Vec::new();
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -1715,6 +1735,15 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                         Ok(n) if (1..=DMX_SIZE).contains(&n) => spacing = Some(n),
                         _ => show.msg(Level::Error, tf!("patch.txt Zeile {ln}: abstand '{v}' ungültig", "patch.txt line {ln}: spacing '{v}' invalid")),
                     },
+                    "namen" | "names" => {
+                        labels = v.split(',').map(|x| x.trim().to_string()).collect();
+                    }
+                    "adressen" | "addresses" => {
+                        addresses = v
+                            .split(',')
+                            .map(|x| x.trim().parse::<u16>().ok().filter(|a| (1..=DMX_SIZE as u16).contains(a)))
+                            .collect();
+                    }
                     "gemeinsam" | "shared" => {
                         shared = v
                             .split([',', ' ', '+'])
@@ -1743,6 +1772,8 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             count,
             spacing,
             shared,
+            labels: labels.clone(),
+            addresses: addresses.clone(),
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -1792,14 +1823,11 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let len = mode.channels.len();
         let step = spacing.unwrap_or(len);
         let has_dimmer = mode.channels.iter().any(|c| c.kind == ChanKind::Dimmer);
+        let entry = show.patch.last().cloned();
         for i in 0..count {
-            let addr = address + i * step;
+            let addr = addresses.get(i).copied().flatten().map_or(address + i * step, |a| a as usize);
             let last = addr + len - 1;
-            let name = if count > 1 {
-                format!("{} {}", parts[0], i + 1)
-            } else {
-                parts[0].to_string()
-            };
+            let name = entry.as_ref().map_or_else(|| parts[0].to_string(), |e| e.instance_name(i));
             if last > DMX_SIZE {
                 show.msg(
                     Level::Error,
@@ -2071,6 +2099,16 @@ pub fn write_patch(path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Res
         }
         if let Some(sp) = e.spacing {
             line.push_str(&format!(" | {}={sp}", t("abstand", "spacing")));
+        }
+        // own names / addresses per device of the line (only as many as there are devices)
+        let labels: Vec<String> = e.labels.iter().take(e.count).map(|l| l.replace([',', '|'], ";").trim().to_string()).collect();
+        if labels.iter().any(|l| !l.is_empty()) {
+            line.push_str(&format!(" | {}={}", t("namen", "names"), labels.join(", ")));
+        }
+        let addrs: Vec<Option<u16>> = e.addresses.iter().take(e.count).copied().collect();
+        if addrs.iter().any(|a| a.is_some()) {
+            let txt: Vec<String> = addrs.iter().map(|a| a.map_or("-".to_string(), |a| a.to_string())).collect();
+            line.push_str(&format!(" | {}={}", t("adressen", "addresses"), txt.join(", ")));
         }
         out.push_str(line.trim_end());
         out.push('\n');

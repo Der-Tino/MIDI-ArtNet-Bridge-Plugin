@@ -295,9 +295,14 @@ pub fn is_own(m: &Monitor, ip: Ipv4Addr) -> bool {
 
 /// Universe as Net:Sub:Uni plus the plain number
 pub fn universe_label(u: u16) -> String {
+    u.to_string()
+}
+
+/// Net / sub-net / universe of an Art-Net port address – for the tooltip only
+pub fn universe_detail(u: u16) -> String {
     tf!(
-        "{u} (Net {} · Sub {} · Uni {})",
-        "{u} (net {} · sub {} · uni {})",
+        "Art-Net-Adresse: Net {} · Sub-Net {} · Universum {} (Port-Adresse {u})",
+        "Art-Net address: net {} · sub-net {} · universe {} (port address {u})",
         u >> 8,
         (u >> 4) & 0x0F,
         u & 0x0F

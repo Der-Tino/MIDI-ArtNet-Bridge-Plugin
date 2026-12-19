@@ -107,6 +107,10 @@ struct UiState {
     test_sel_dir: Option<std::path::PathBuf>,
     /// Art-Net monitor: selected (sender, universe)
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
+    /// monitor shows this instance's output instead of what arrives from the network
+    mon_show_output: bool,
+    /// since when (ui time) the monitor has been listening without any packet from the network
+    mon_quiet_since: f64,
     /// monitor: highlight channels that were used (memory)
     /// memory is on unless switched off (MEMORY button latched by default)
     mon_memory_off: bool,
@@ -1756,10 +1760,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     let err = m.error.lock().ok().and_then(|g| g.clone());
     // what the scope below shows: the picked row if it still exists, else this bridge's first
     // universe – the list always marks that row, so no extra heading is needed above the scope
+    // input (what arrives from the network) and output (this instance) are separate views
+    let view: &[crate::monitor::Source] = if st.mon_show_output { &internal } else { &sources };
     let shown_key = st
         .mon_sel
-        .filter(|&(ip, u)| internal.iter().chain(sources.iter()).any(|x| x.ip == ip && x.universe == u))
-        .or_else(|| internal.first().map(|x| (x.ip, x.universe)));
+        .filter(|&(ip, u)| view.iter().any(|x| x.ip == ip && x.universe == u))
+        .or_else(|| view.first().map(|x| (x.ip, x.universe)));
 
     // this bridge's send rate per Art-Net universe (it sends every universe each cycle)
     let art_unis = own_unis
@@ -1795,6 +1801,18 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                     st.mon_rx.4 = 0.0;
                 }
             }
+            // input or output
+            for (out, lbl) in [
+                (false, t("Eingang · aus dem Netz", "Input · from the network")),
+                (true, t("Ausgang · diese Instanz", "Output · this instance")),
+            ] {
+                let b = egui::Button::new(lbl).selected(st.mon_show_output == out).corner_radius(4.0);
+                if ui.add(b).clicked() && st.mon_show_output != out {
+                    st.mon_show_output = out;
+                    st.mon_sel = None;
+                }
+            }
+            ui.separator();
             ui.colored_label(col, crate::monitor::listening_text(&m, st.mon_rx.3, st.mon_rx.4));
             ui.label("·");
             ui.label(tf!("{} Sender", "{} senders", sources.iter().filter(|s| s.active()).count()));
@@ -1803,6 +1821,37 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 st.mon_sel = None;
             }
         });
+
+        // nothing at all from the network for a while: say what usually causes it
+        let now = ui.input(|i| i.time);
+        if m.rx_packets.load(Relaxed) > 0 || err.is_some() {
+            st.mon_quiet_since = 0.0;
+        } else if st.mon_quiet_since == 0.0 {
+            st.mon_quiet_since = now;
+        }
+        if !st.mon_show_output && sources.is_empty() && st.mon_quiet_since > 0.0 && now - st.mon_quiet_since > 15.0 {
+            egui::Frame::group(ui.style()).fill(YELLOW.gamma_multiply(0.12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.colored_label(YELLOW, t("Seit 15 Sekunden kommt kein einziges Paket aus dem Netz an.", "Not a single packet has arrived from the network for 15 seconds."));
+                ui.label(t(
+                    "• Windows-Firewall: REAPER muss eingehende Verbindungen annehmen dürfen. Windows-Sicherheit → Firewall → \
+                     „Zugriff von App durch Firewall zulassen“ → REAPER (Privat). Hat Windows früher gefragt und es wurde abgelehnt, \
+                     steht unter „Erweiterte Einstellungen → Eingehende Regeln“ eine rote Block-Regel für REAPER – die löschen und \
+                     REAPER neu starten. Läuft das Plugin in einer Bridge (reaper_host64.exe), gilt das für diese.\n\
+                     • Netzwerk als „Öffentlich“ eingestuft? Auf „Privat“ stellen.\n\
+                     • Der Sender schickt gezielt an ein anderes Gerät (z. B. den Node)? Dann kommt hier nichts an – auf Broadcast \
+                     oder die IP dieses PCs stellen.\n\
+                     • Gast-WLAN / Client-Isolation am Router trennt die Geräte voneinander.",
+                    "• Windows firewall: REAPER must be allowed to accept incoming connections. Windows Security → Firewall → \
+                     “Allow an app through firewall” → REAPER (Private). If Windows asked once and it was declined, “Advanced \
+                     settings → Inbound rules” holds a red block rule for REAPER – delete it and restart REAPER. If the plugin runs \
+                     in a bridge (reaper_host64.exe), the same goes for that.\n\
+                     • Network set to “Public”? Switch it to “Private”.\n\
+                     • The sender aims at another device (e.g. the node)? Then nothing arrives here – use broadcast or this PC's IP.\n\
+                     • Guest Wi-Fi / client isolation on the router keeps devices apart.",
+                ));
+            });
+        }
 
         // conflicts: one universe, several active senders
         let mut unis: Vec<u16> = sources.iter().filter(|s| s.active()).map(|s| s.universe).collect();
@@ -1831,7 +1880,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         ui.add_space(4.0);
         egui::Grid::new("mongrid").striped(true).num_columns(6).show(ui, |ui| {
             for h in [
-                "Uni.",
+                t("Universum", "Universe"),
                 t("Sender", "Sender"),
                 t("Pakete/s", "Packets/s"),
                 t("zuletzt", "last"),
@@ -1841,12 +1890,16 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();
-            for s in &internal {
+            for s in internal.iter().filter(|_| st.mon_show_output) {
                 let sel = shown_key == Some((s.ip, s.universe));
-                if ui.selectable_label(sel, crate::monitor::universe_label(s.universe)).clicked() {
+                if ui
+                    .selectable_label(sel, crate::monitor::universe_label(s.universe))
+                    .on_hover_text(crate::monitor::universe_detail(s.universe))
+                    .clicked()
+                {
                     st.mon_sel = Some((s.ip, s.universe));
                 }
-                ui.label(t("diese Bridge (Ausgabe)", "this bridge (output)"));
+                ui.label(t("diese Instanz", "this instance"));
                 let art = config::outputs_for(&show.outputs, s.universe).iter().any(|k| matches!(k, OutKind::ArtNet(_)));
                 if art && own_live(s.universe) {
                     ui.label(format!("{:.0}", out_rate / art_unis as f32));
@@ -1864,11 +1917,16 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 ui.label("");
                 ui.end_row();
             }
-            for s in &sources {
+            if !st.mon_show_output && sources.is_empty() {
+                ui.label(RichText::new(t("– noch nichts empfangen –", "– nothing received yet –")).weak());
+                ui.end_row();
+            }
+            for s in sources.iter().filter(|_| !st.mon_show_output) {
                 let sel = shown_key == Some((s.ip, s.universe));
                 let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
                 if ui
                     .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
+                    .on_hover_text(crate::monitor::universe_detail(s.universe))
                     .clicked()
                 {
                     st.mon_sel = Some((s.ip, s.universe));
@@ -1899,7 +1957,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     }
 
     // channel view of the selected sender
-    let sel = shown_key.and_then(|(ip, u)| internal.iter().chain(sources.iter()).find(|s| s.ip == ip && s.universe == u));
+    let sel = shown_key.and_then(|(ip, u)| view.iter().find(|s| s.ip == ip && s.universe == u));
     let Some(s) = sel else { return };
     let phosphor = st.prefs.phosphor;
     // afterglow: shown value = max(now, previous · decay) – about a second to fade out
@@ -1917,9 +1975,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         if phosphor {
             // the scope's SOURCE button steps through these; LINK lights when the source is alive
             // the sender is picked in the list above; the SOURCE knob steps through its universes
-            let keys: Vec<(std::net::Ipv4Addr, u16)> = internal
+            let keys: Vec<(std::net::Ipv4Addr, u16)> = view
                 .iter()
-                .chain(sources.iter())
                 .filter(|x| x.ip == s.ip)
                 .map(|x| (x.ip, x.universe))
                 .collect();

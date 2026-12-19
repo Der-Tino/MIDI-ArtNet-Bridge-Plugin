@@ -1,0 +1,5 @@
+# Hazer with two DMX channels: haze output and fan
+name = Generic Hazer 2ch
+
+1 | fog   | Haze
+2 | speed | Fan

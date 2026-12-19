@@ -1,0 +1,5 @@
+# Two-cell blinder (2-lite): one dimmer channel per cell
+name = Generic Blinder 2ch
+
+1 | dimmer | Cell 1
+2 | dimmer | Cell 2

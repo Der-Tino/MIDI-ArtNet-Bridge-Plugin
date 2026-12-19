@@ -1,0 +1,8 @@
+# LED bar in its simplest mode: the whole bar as one RGBW light
+name = Generic LED Bar RGBW 5ch
+
+1 | dimmer | Dimmer | 255
+2 | red    | Red
+3 | green  | Green
+4 | blue   | Blue
+5 | white  | White

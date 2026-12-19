@@ -1,0 +1,8 @@
+# LED strobe with two channels: intensity and flash rate
+# Check the threshold (here 10) and the rate on the device!
+name = Generic Strobe 2ch
+
+1 | dimmer | Intensity
+2 | strobe | Flash rate
+  0-9    | open        | constant light
+  10-255 | strobe 1-25 | slow – fast

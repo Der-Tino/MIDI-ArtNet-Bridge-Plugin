@@ -1,0 +1,4 @@
+# Fog machine with one DMX channel: 0 = off, higher = more fog
+name = Generic Fog Machine 1ch
+
+1 | fog | Fog

@@ -787,9 +787,10 @@ fn note_range(fmt: NoteFmt, n1: u8, n2: u8) -> String {
 
 fn midi_range_text(show: &Show, f: &PatchedFixture, fmt: NoteFmt) -> String {
     let last = f.channels.len() - 1;
-    match (
-        show.midi_for(f.universe, f.slot(0)),
-        show.midi_for(f.universe, f.slot(last)),
+    let own = (0..f.channels.len()).filter(|&c| show.slot_note.contains_key(&(f.universe, f.slot(c)))).count();
+    let base = match (
+        show.default_midi_for(f.universe, f.slot(0)),
+        show.default_midi_for(f.universe, f.slot(last)),
     ) {
         (Some((c1, n1)), Some((c2, n2))) if c1 == c2 => {
             tf!("MIDI {} · Noten {}", "MIDI {} · notes {}", c1 + 1, note_range(fmt, n1, n2))
@@ -803,6 +804,11 @@ fn midi_range_text(show: &Show, f: &PatchedFixture, fmt: NoteFmt) -> String {
             config::note_text(n2, fmt)
         ),
         _ => t("MIDI: teilweise/keine Zuordnung", "MIDI: partly/not mapped").into(),
+    };
+    if own > 0 {
+        tf!("{base} (+{own} eigene)", "{base} (+{own} custom)")
+    } else {
+        base
     }
 }
 
@@ -1508,6 +1514,18 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Fader").strong());
                 ui.add_space(8.0);
+                // how the values are shown
+                for (k, lbl) in [(0u8, "DEC"), (1, "%"), (2, "HEX")] {
+                    if ui
+                        .add(egui::Button::new(RichText::new(lbl).small()).selected(st.prefs.value_fmt == k).corner_radius(4.0))
+                        .on_hover_text(t("Fader-Werte als Zahl 0–255, in Prozent oder hexadezimal", "Fader values as 0–255, in percent or hexadecimal"))
+                        .clicked()
+                    {
+                        st.prefs.value_fmt = k;
+                        st.prefs_dirty = true;
+                    }
+                }
+                ui.separator();
                 if ui
                     .add_enabled(any_ovr, egui::Button::new(t("Fader zurücksetzen", "Reset faders")))
                     .on_hover_text(t(
@@ -1587,6 +1605,25 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             };
             ui.label(RichText::new(hint).weak().small());
             ui.separator();
+            if !show.fixtures.is_empty() {
+                ui.horizontal(|ui| {
+                    // room for the ▸ of the device lines
+                    ui.add_space(ui.spacing().indent);
+                    for (h, w) in [
+                        t("Gerät", "Device"),
+                        t("Fixture · Modus", "Fixture · mode"),
+                        t("Universum · DMX", "Universe · DMX"),
+                        t("MIDI-Kanal · Noten", "MIDI channel · notes"),
+                    ]
+                    .into_iter()
+                    .zip(LIVE_COLS)
+                    {
+                        fixed_cell(ui, w, |ui| {
+                            ui.label(RichText::new(h).strong());
+                        });
+                    }
+                });
+            }
             for (i, (f, vals)) in show.fixtures.iter().zip(&all_vals).enumerate() {
                 fader_block(ui, show, shared, st, i, f, vals, bpm, fmt, &mut held, &mut sel_changed);
             }
@@ -3720,6 +3757,37 @@ fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: C
     p.circle_stroke(c, r - 0.3, egui::Stroke::new(0.9_f32, dark));
 }
 
+/// Live tab: column widths of the device lines (name | fixture · mode | DMX | MIDI)
+const LIVE_COLS: [f32; 4] = [190.0, 250.0, 170.0, 220.0];
+
+/// A cell of exactly this width; longer text is cut off
+fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let h = ui.spacing().interact_size.y;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        add(ui);
+    });
+}
+
+/// Fader value as DEC (0–255), % or HEX
+fn value_text(v: u8, fmt: u8) -> String {
+    match fmt {
+        1 => format!("{:.0} %", v as f32 / 2.55),
+        2 => format!("{v:02X}"),
+        _ => v.to_string(),
+    }
+}
+
+fn value_parse(s: &str, fmt: u8) -> Option<f64> {
+    let s = s.trim();
+    match fmt {
+        1 => s.trim_end_matches('%').trim().parse::<f64>().ok().map(|p| (p.clamp(0.0, 100.0) * 2.55).round()),
+        2 => u8::from_str_radix(s.trim_start_matches("0x").trim_start_matches('$'), 16).ok().map(f64::from),
+        _ => s.parse::<f64>().ok(),
+    }
+}
+
 fn fader_block(
     ui: &mut egui::Ui,
     show: &Show,
@@ -3735,29 +3803,40 @@ fn fader_block(
 ) {
     let buf = shared.buffer_for_universe(f.universe);
     let dev_ovr = buf.is_some_and(|b| (0..f.channels.len()).any(|c| shared.has_override(b, f.slot(c))));
-    let title = format!(
-        "{}   ·   {} ({})   ·   Uni. {} · DMX {}–{}   ·   {}",
-        f.name,
-        f.type_name,
-        f.mode_name,
-        f.universe,
-        f.address,
-        f.address as usize + f.channels.len() - 1,
-        midi_range_text(show, f, fmt)
-    );
+    // the same columns as the heading above the list: name | fixture · mode | DMX | MIDI
+    let fixture_txt = if show.type_info(&f.type_id).is_some_and(|ti| ti.ft.modes.len() > 1) {
+        format!("{} · {}", f.type_name, f.mode_name)
+    } else {
+        f.type_name.clone()
+    };
+    let cols: [String; 4] = [
+        f.name.clone(),
+        fixture_txt,
+        format!("Uni. {} · DMX {}–{}", f.universe, f.address, f.address as usize + f.channels.len() - 1),
+        midi_range_text(show, f, fmt),
+    ];
     ui.push_id(i, |ui| {
         let id = ui.make_persistent_id("fxblock");
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2)
             .show_header(ui, |ui| {
                 let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
-                let txt = RichText::new(title);
-                ui.label(if dev_test {
-                    txt.color(RED)
-                } else if dev_ovr {
-                    txt.color(YELLOW)
-                } else {
-                    txt
-                });
+                for (k, (txt, w)) in cols.iter().zip(LIVE_COLS).enumerate() {
+                    let mut rt = RichText::new(txt.as_str());
+                    rt = if dev_test {
+                        rt.color(RED)
+                    } else if dev_ovr {
+                        rt.color(YELLOW)
+                    } else if k >= 2 {
+                        rt.color(BLUE)
+                    } else if k == 0 {
+                        rt.strong()
+                    } else {
+                        rt
+                    };
+                    fixed_cell(ui, w, |ui| {
+                        ui.label(rt).on_hover_text(txt.as_str());
+                    });
+                }
                 if st.test_armed {
                     // the device's test button sits at the right end of its line
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3775,12 +3854,34 @@ fn fader_block(
                         ),
                     );
                 }
+                let vfmt = st.prefs.value_fmt;
                 egui::Grid::new("chans").striped(true).show(ui, |ui| {
+                    let mut heads = vec![
+                        "DMX",
+                        t("Name", "Name"),
+                        t("Typ", "Type"),
+                        t("Fader · Wert · Sperre", "Fader · value · lock"),
+                        t("Aktiver Bereich", "Active range"),
+                        t("MIDI-Note", "MIDI note"),
+                    ];
+                    if st.test_armed {
+                        heads.extend(["", "", "Test"]);
+                    }
+                    for h in heads {
+                        ui.label(RichText::new(h).small().strong());
+                    }
+                    ui.end_row();
                     for (c, ch) in f.channels.iter().enumerate() {
                         let slot = f.slot(c);
-                        ui.label(format!("{}", slot + 1));
+                        ui.label(RichText::new(format!("{}", slot + 1)).monospace());
                         ui.label(ch.label.as_str());
-                        ui.label(RichText::new(ch.kind.label()).weak());
+                        // the type only when the name doesn't already say it
+                        let kind = ch.kind.label();
+                        if ch.label.trim().eq_ignore_ascii_case(kind) {
+                            ui.label("");
+                        } else {
+                            ui.label(RichText::new(kind).weak());
+                        }
                         match buf {
                             Some(b) => {
                                 let ovr = shared.has_override(b, slot);
@@ -3806,7 +3907,11 @@ fn fader_block(
                                         vis.widgets.active.bg_fill = col.gamma_multiply(0.75);
                                         vis.widgets.inactive.fg_stroke.color = Color32::WHITE;
                                     }
-                                    if ui.add(egui::Slider::new(&mut v, 0..=255u8).trailing_fill(true)).changed() {
+                                    let slider = egui::Slider::new(&mut v, 0..=255u8)
+                                        .trailing_fill(true)
+                                        .custom_formatter(move |x, _| value_text(x as u8, vfmt))
+                                        .custom_parser(move |txt| value_parse(txt, vfmt));
+                                    if ui.add(slider).changed() {
                                         if st.test_armed {
                                             st.test_set.insert((i, c), v);
                                         } else {
@@ -3834,18 +3939,17 @@ fn fader_block(
                         }
                         let out = vals[c];
                         ui.label(ch.cap_at(out).map(|cap| describe_cap(cap, out, bpm)).unwrap_or_default());
-                        ui.label(
-                            RichText::new(match show.midi_for(f.universe, slot) {
-                                Some((mc, n)) => format!(
-                                    "MIDI {} · {} {}",
-                                    mc + 1,
-                                    t("Note", "note"),
-                                    config::note_text(n, fmt)
-                                ),
-                                None => t("keine MIDI-Zuordnung", "no MIDI mapping").into(),
-                            })
-                            .weak(),
-                        );
+                        let own_note = show.slot_note.contains_key(&(f.universe, slot));
+                        let midi = RichText::new(match show.midi_for(f.universe, slot) {
+                            Some((mc, n)) => format!("MIDI {} · {}", mc + 1, config::note_text(n, fmt)),
+                            None => t("keine", "none").into(),
+                        });
+                        ui.label(if own_note { midi.color(YELLOW) } else { midi.weak() })
+                            .on_hover_text(if own_note {
+                                t("Eigene Note (im Patch festgelegt)", "Custom note (set in the patch)")
+                            } else {
+                                t("MIDI-Kanal · Note", "MIDI channel · note")
+                            });
                         if st.test_armed {
                             // test columns at the right: 0, Max, and the tick for the device's test button
                             for (lbl, val) in [("0", 0u8), ("Max", 255u8)] {
@@ -4824,8 +4928,55 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                 ui.ctx().copy_text(plan_text(&rows));
             }
             if ui
-                .button(t("Drucken / PDF", "Print / PDF"))
-                .on_hover_text(t("Öffnet den Plan im Browser zum Drucken (A4)", "Opens the plan in the browser for printing (A4)"))
+                .button(t("Als PDF speichern", "Save as PDF"))
+                .on_hover_text(t(
+                    "Legt den Plan als PDF (A4) im Ordner export/ ab und zeigt den Ordner – zum Weiterschicken, ohne Druckfenster.",
+                    "Puts the plan as a PDF (A4) into the export/ folder and shows the folder – to pass on, no print dialog.",
+                ))
+                .clicked()
+            {
+                let lines: Vec<crate::pdf::PlanLine> = rows
+                    .iter()
+                    .map(|r| crate::pdf::PlanLine {
+                        name: r.name.clone(),
+                        uni_out: format!("{} · {}", r.universe, r.output),
+                        address: r.address,
+                        len: r.len,
+                        midi: r.midi.clone(),
+                        problem: r.problem,
+                    })
+                    .collect();
+                let bytes = crate::pdf::address_plan(
+                    t("Adress-Plan", "Address plan"),
+                    &tf!("Patch: {} ({})", "Patch: {} ({})", patch_display_name(&show.patch_name), show.patch_file),
+                    t(
+                        "Große Zahl = Startadresse, die du am Display der Lampe einstellst. Lampen mit DIP-Schaltern: \
+                         schwarzer Hebel oben = ON, Schalter 1 links; Schalter 10 (falls vorhanden) bleibt aus, außer die Anleitung sagt etwas anderes.",
+                        "Big number = start address to set on the fixture's display. Fixtures with DIP switches: black lever up = ON, \
+                         switch 1 on the left; switch 10 (if present) stays off unless the manual says otherwise.",
+                    ),
+                    [t("Gerät", "Device"), t("Uni. · Ausgang", "Uni. · output"), t("Adresse", "Address"), t("DIP-Schalter", "DIP switches"), "MIDI"],
+                    &lines,
+                    concat!("MIDI ArtNet Bridge v", env!("CARGO_PKG_VERSION")),
+                );
+                let d = show.dir.join("export");
+                let label = if show.patch_name.is_empty() { "patch".to_string() } else { config::file_slug(&show.patch_name) };
+                let file = format!("{}-{label}.pdf", t("Adress-Plan", "Address-plan"));
+                let r = std::fs::create_dir_all(&d)
+                    .and_then(|_| std::fs::write(d.join(&file), bytes))
+                    .map(|_| {
+                        open_path(&d);
+                        tf!("export/{file} gespeichert", "export/{file} saved")
+                    })
+                    .map_err(|e| e.to_string());
+                st.info = Some(match r {
+                    Ok(m) => (true, m),
+                    Err(e) => (false, tf!("Fehler: {e}", "Error: {e}")),
+                });
+            }
+            if ui
+                .button(t("Drucken …", "Print …"))
+                .on_hover_text(t("Öffnet den Plan im Browser mit dem Druckfenster (A4)", "Opens the plan in the browser with the print dialog (A4)"))
                 .clicked()
             {
                 let path = show.dir.join("adress-plan.html");
@@ -4837,6 +4988,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                 ui.colored_label(YELLOW, t("zeigt den gespeicherten Stand", "shows the saved state"));
             }
         });
+        info_line(ui, st);
         if rows.is_empty() {
             ui.label(RichText::new(t("Noch keine Geräte gepatcht.", "No devices patched yet.")).weak());
             return;
@@ -4863,7 +5015,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                             .monospace()
                             .strong()
                             .size(15.0)
-                            .color(if r.problem { RED } else { YELLOW }),
+                            .color(if r.problem { RED } else { BLUE }),
                     )
                     .on_hover_text(t("Diese Startadresse an der Lampe einstellen", "Set this start address on the fixture"));
                     ui.label(
@@ -5766,11 +5918,9 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 .selected_text(t("Aus Vorlage …", "From template …"))
                 .width(200.0)
                 .show_ui(ui, |ui| {
+                    // the names already say how many channels
                     for ti in show.types.iter().filter(|ti| ti.template) {
-                        let chans = ti.ft.modes.first().map_or(0, |m| m.channels.len());
-                        if ui
-                            .selectable_label(false, format!("{}  ·  {}", ti.ft.name, tf!("{chans} Kan.", "{chans} ch.")))
-                            .clicked()
+                        if ui.selectable_label(false, ti.ft.name.as_str()).clicked()
                         {
                             from_tpl = Some(ti);
                         }
@@ -5931,11 +6081,15 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
         t("Kanäle", "Channels"),
         |ui| {
             toggle_all.set(
-                ui.small_button(if all_open {
-                    t("⏶ alle Bereiche zu", "⏶ collapse all ranges")
+                ui.button(if all_open {
+                    t("⏶ Alle Bereiche zuklappen", "⏶ Collapse all ranges")
                 } else {
-                    t("⏷ alle Bereiche auf", "⏷ expand all ranges")
+                    t("⏷ Alle Bereiche aufklappen", "⏷ Expand all ranges")
                 })
+                .on_hover_text(t(
+                    "Zeigt bei jedem Kanal die Wertebereiche (z. B. Farbrad: 0–9 weiß, 10–19 rot …).",
+                    "Shows the value ranges of every channel (e.g. colour wheel: 0–9 white, 10–19 red …).",
+                ))
                 .clicked(),
             );
         },
@@ -6090,8 +6244,21 @@ fn effect_names() -> [&'static str; 7] {
         "Strobe",
         t("Zufalls-Strobe", "Random strobe"),
         t("Farbe", "Colour"),
-        "Text",
+        t("Eigene Beschriftung", "Custom label"),
     ]
+}
+
+/// What each kind of range does – shown on hover in the list
+fn effect_help(i: usize) -> &'static str {
+    match i {
+        0 => t("Der Kanal tut in diesem Bereich nichts (z. B. „kein Prisma“).", "The channel does nothing in this range (e.g. “no prism”)."),
+        1 => t("Licht an – z. B. Shutter offen.", "Light on – e.g. shutter open."),
+        2 => t("Licht aus – z. B. Shutter zu.", "Light off – e.g. shutter closed."),
+        3 => t("Blitzt, von langsam bis schnell über den Bereich.", "Flashes, from slow to fast across the range."),
+        4 => t("Blitzt unregelmäßig.", "Flashes at random."),
+        5 => t("Das Licht hat diese Farbe – z. B. ein Farbrad. Die Vorschau im Live-Tab zeigt sie.", "The light has this colour – e.g. a colour wheel. The preview in the Live tab shows it."),
+        _ => t("Nur ein Name für den Bereich, z. B. „Gobo 3“ – steht im Live-Tab neben dem Fader.", "Just a name for the range, e.g. “Gobo 3” – shown next to the fader in the Live tab."),
+    }
 }
 
 fn effect_index(e: &Effect) -> usize {
@@ -6125,7 +6292,23 @@ fn effect_from_index(i: usize, old: &Effect) -> Effect {
 fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
     let names = effect_names();
     let mut remove: Option<usize> = None;
+    ui.label(
+        RichText::new(t(
+            "Bereiche geben Werten dieses Kanals eine Bedeutung, z. B. 0–9 = weiß, 10–19 = rot. Der Live-Tab zeigt dann neben \
+             dem Fader, was gerade aktiv ist; Farbe, Offen, Zu und Strobe nutzt auch die Vorschau.",
+            "Ranges give values of this channel a meaning, e.g. 0–9 = white, 10–19 = red. The Live tab then shows next to the \
+             fader what is active right now; colour, open, closed and strobe are also used by the preview.",
+        ))
+        .weak()
+        .small(),
+    );
     egui::Grid::new("capsgrid").striped(true).show(ui, |ui| {
+        if !ch.caps.is_empty() {
+            for h in [t("Von – bis", "From – to"), t("Wirkung", "Effect"), "", t("Beschriftung", "Label"), ""] {
+                ui.label(RichText::new(h).strong().small());
+            }
+            ui.end_row();
+        }
         for (k, cap) in ch.caps.iter_mut().enumerate() {
             ui.push_id(("cap", k), |ui| {
                 ui.horizontal(|ui| {
@@ -6139,9 +6322,11 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
                 .selected_text(names[idx])
                 .show_ui(ui, |ui| {
                     for (i, name) in names.iter().enumerate() {
-                        ui.selectable_value(&mut idx, i, *name);
+                        ui.selectable_value(&mut idx, i, *name).on_hover_text(effect_help(i));
                     }
-                });
+                })
+                .response
+                .on_hover_text(effect_help(idx));
             if idx != effect_index(&cap.effect) {
                 cap.effect = effect_from_index(idx, &cap.effect);
             }

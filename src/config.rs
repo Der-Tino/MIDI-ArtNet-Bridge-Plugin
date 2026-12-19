@@ -54,6 +54,29 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "fixtures/generic_moving_head.txt",
         include_str!("../example-config/fixtures/generic_moving_head.txt"),
+    ),    (
+        "fixtures/generic_par_rgb.txt",
+        include_str!("../example-config/fixtures/generic_par_rgb.txt"),
+    ),
+    (
+        "fixtures/generic_led_bar_rgbw.txt",
+        include_str!("../example-config/fixtures/generic_led_bar_rgbw.txt"),
+    ),
+    (
+        "fixtures/generic_blinder.txt",
+        include_str!("../example-config/fixtures/generic_blinder.txt"),
+    ),
+    (
+        "fixtures/generic_strobe.txt",
+        include_str!("../example-config/fixtures/generic_strobe.txt"),
+    ),
+    (
+        "fixtures/generic_fog_machine.txt",
+        include_str!("../example-config/fixtures/generic_fog_machine.txt"),
+    ),
+    (
+        "fixtures/generic_hazer.txt",
+        include_str!("../example-config/fixtures/generic_hazer.txt"),
     ),
 ];
 

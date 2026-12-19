@@ -1,0 +1,6 @@
+# Generic RGB PAR, 3 channels (no dimmer channel)
+name = Generic PAR RGB 3ch
+
+1 | red   | Red
+2 | green | Green
+3 | blue  | Blue

@@ -47,6 +47,8 @@ pub fn allow_host_resize(params: &BridgeParams, scale: f32) {
 const RED: Color32 = Color32::from_rgb(235, 90, 80);
 const YELLOW: Color32 = Color32::from_rgb(235, 195, 70);
 const GREEN: Color32 = Color32::from_rgb(100, 205, 120);
+/// Plain information (DMX range, MIDI notes) – yellow stays for changes and overrides
+const BLUE: Color32 = Color32::from_rgb(110, 175, 240);
 /// slightly lighter background for the stage
 const STAGE_BG: Color32 = Color32::from_rgb(44, 44, 48);
 
@@ -107,8 +109,11 @@ struct UiState {
     test_sel_dir: Option<std::path::PathBuf>,
     /// Art-Net monitor: selected (sender, universe)
     mon_sel: Option<(std::net::Ipv4Addr, u16)>,
-    /// monitor shows this instance's output instead of what arrives from the network
-    mon_show_output: bool,
+    /// fixture editor works on an own copy made from patch line .0 (fixture .1); once saved
+    /// as .2 the line uses the copy
+    fx_retarget: Option<(usize, String, String)>,
+    /// last removed patch line (patch name, index, line) – for “Undo”
+    patch_removed: Option<(String, usize, PatchEntry)>,
     /// since when (ui time) the monitor has been listening without any packet from the network
     mon_quiet_since: f64,
     /// monitor: highlight channels that were used (memory)
@@ -611,6 +616,20 @@ fn text_on(bg: Color32) -> Color32 {
     }
 }
 
+/// Colour the widgets in this scope (slider fill and rail, value box, ticked checkbox) –
+/// used for the master (yellow/red) and the blackout switch (red)
+fn tint_widgets(ui: &mut egui::Ui, c: Color32) {
+    let v = ui.visuals_mut();
+    v.selection.bg_fill = c;
+    // also the text colour of a ticked checkbox's label – keep it readable
+    v.selection.stroke = egui::Stroke::new(1.5, Color32::WHITE);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+        w.bg_fill = c.gamma_multiply(0.55);
+        w.weak_bg_fill = c.gamma_multiply(0.55);
+        w.fg_stroke.color = Color32::WHITE;
+    }
+}
+
 fn master_value(shared: &Shared) -> f32 {
     shared.effective_master()
 }
@@ -869,24 +888,48 @@ fn header_rows(
             ui.with_layout(
                 egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
-                    helped(ui.label("Master"), "Gesamthelligkeit aller Dimmer-Kanäle.", "Overall level of all dimmer channels.");
                     // the switches act at once (shared); the host parameter follows for saving/automation
                     let mut m = shared.master();
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut m, 0.0..=1.0)
-                                .show_value(true)
-                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                                .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)),
-                        )
-                        .changed()
-                    {
+                    // not at 100 %: yellow, at 0 %: red – a dimmed show must stand out
+                    let tint = if m <= 0.001 {
+                        Some(RED)
+                    } else if m < 0.999 {
+                        Some(YELLOW)
+                    } else {
+                        None
+                    };
+                    let lbl = match tint {
+                        Some(c) => ui.label(RichText::new("Master").strong().color(c)),
+                        None => ui.label("Master"),
+                    };
+                    helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
+                    let changed = ui
+                        .scope(|ui| {
+                            if let Some(c) = tint {
+                                tint_widgets(ui, c);
+                            }
+                            ui.add(
+                                egui::Slider::new(&mut m, 0.0..=1.0)
+                                    .show_value(true)
+                                    .trailing_fill(true)
+                                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                                    .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)),
+                            )
+                            .changed()
+                        })
+                        .inner;
+                    if changed {
                         shared.set_master(m);
                         setter.begin_set_parameter(&params.master);
                         setter.set_parameter(&params.master, m);
                         setter.end_set_parameter(&params.master);
                     }
-                    live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
+                    ui.scope(|ui| {
+                        if shared.blackout_on.load(Relaxed) {
+                            tint_widgets(ui, RED);
+                        }
+                        live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
+                    });
                     live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
                     // short notice right next to the switch – no extra header line
                     if shared.bypassed.load(Relaxed) {
@@ -912,7 +955,7 @@ fn header_rows(
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
         if let Some(s) = show {
-            ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", patch_display_name(&s.patch_name))).strong());
+            ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
             ui.label("·");
         }
         ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
@@ -1144,12 +1187,16 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
                     "Art-Net packets this bridge is sending right now",
                 ));
             }
+            let m = shared.master();
+            if m < 0.999 {
+                ui.colored_label(if m <= 0.001 { RED } else { YELLOW }, format!("Master {:.0} %", m * 100.0));
+            }
             if show.is_some_and(|s| s.error_count() > 0) {
                 ui.colored_label(RED, "⚠");
             }
             live_alerts(ui, shared);
             if let Some(s) = show {
-                ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", patch_display_name(&s.patch_name))).strong());
+                ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 tab_buttons(ui, shared, st);
@@ -1788,12 +1835,15 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     let err = m.error.lock().ok().and_then(|g| g.clone());
     // what the scope below shows: the picked row if it still exists, else this bridge's first
     // universe – the list always marks that row, so no extra heading is needed above the scope
-    // input (what arrives from the network) and output (this instance) are separate views
-    let view: &[crate::monitor::Source] = if st.mon_show_output { &internal } else { &sources };
+    // input (what arrives from the network) and output (this instance) stand side by side;
+    // the channel view below shows the row picked in either list
+    let all: Vec<&crate::monitor::Source> = sources.iter().chain(internal.iter()).collect();
     let shown_key = st
         .mon_sel
-        .filter(|&(ip, u)| view.iter().any(|x| x.ip == ip && x.universe == u))
-        .or_else(|| view.first().map(|x| (x.ip, x.universe)));
+        .filter(|&(ip, u)| all.iter().any(|x| x.ip == ip && x.universe == u))
+        .or_else(|| sources.first().or(internal.first()).map(|x| (x.ip, x.universe)));
+    let shown_internal = shown_key.is_some_and(|(ip, _)| ip == crate::monitor::INTERNAL_IP);
+    let view: &[crate::monitor::Source] = if shown_internal { &internal } else { &sources };
 
     // this bridge's send rate per Art-Net universe (it sends every universe each cycle)
     let art_unis = own_unis
@@ -1829,18 +1879,6 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                     st.mon_rx.4 = 0.0;
                 }
             }
-            // input or output
-            for (out, lbl) in [
-                (false, t("Eingang · aus dem Netz", "Input · from the network")),
-                (true, t("Ausgang · diese Instanz", "Output · this instance")),
-            ] {
-                let b = egui::Button::new(lbl).selected(st.mon_show_output == out).corner_radius(4.0);
-                if ui.add(b).clicked() && st.mon_show_output != out {
-                    st.mon_show_output = out;
-                    st.mon_sel = None;
-                }
-            }
-            ui.separator();
             ui.colored_label(col, crate::monitor::listening_text(&m, st.mon_rx.3, st.mon_rx.4));
             ui.label("·");
             ui.label(tf!("{} Sender", "{} senders", sources.iter().filter(|s| s.active()).count()));
@@ -1857,7 +1895,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         } else if st.mon_quiet_since == 0.0 {
             st.mon_quiet_since = now;
         }
-        if !st.mon_show_output && sources.is_empty() && st.mon_quiet_since > 0.0 && now - st.mon_quiet_since > 15.0 {
+        if sources.is_empty() && st.mon_quiet_since > 0.0 && now - st.mon_quiet_since > 15.0 {
             egui::Frame::group(ui.style()).fill(YELLOW.gamma_multiply(0.12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.colored_label(YELLOW, t("Seit 15 Sekunden kommt kein einziges Paket aus dem Netz an.", "Not a single packet has arrived from the network for 15 seconds."));
@@ -1906,75 +1944,98 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         let mine: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
 
         ui.add_space(4.0);
-        egui::Grid::new("mongrid").striped(true).num_columns(6).show(ui, |ui| {
-            for h in [
-                t("Universum", "Universe"),
-                t("Sender", "Sender"),
-                t("Pakete/s", "Packets/s"),
-                t("zuletzt", "last"),
-                t("Kanäle > 0", "Channels > 0"),
-                "",
-            ] {
-                ui.label(RichText::new(h).strong());
-            }
-            ui.end_row();
-            for s in internal.iter().filter(|_| st.mon_show_output) {
-                let sel = shown_key == Some((s.ip, s.universe));
-                if ui
-                    .selectable_label(sel, crate::monitor::universe_label(s.universe))
-                    .on_hover_text(crate::monitor::universe_detail(s.universe))
-                    .clicked()
-                {
-                    st.mon_sel = Some((s.ip, s.universe));
-                }
-                ui.label(t("diese Instanz", "this instance"));
-                let art = config::outputs_for(&show.outputs, s.universe).iter().any(|k| matches!(k, OutKind::ArtNet(_)));
-                if art && own_live(s.universe) {
-                    ui.label(format!("{:.0}", out_rate / art_unis as f32));
-                } else {
-                    ui.label("–");
-                }
-                if own_live(s.universe) {
-                    ui.colored_label(GREEN, t("sendet", "sending"));
-                } else if !output_on {
-                    ui.colored_label(YELLOW, t("Ausgabe aus", "output off"));
-                } else {
-                    ui.colored_label(RED, t("kein Ausgang", "no output"));
-                }
-                ui.label(s.data.iter().filter(|v| **v > 0).count().to_string());
-                ui.label("");
-                ui.end_row();
-            }
-            if !st.mon_show_output && sources.is_empty() {
-                ui.label(RichText::new(t("– noch nichts empfangen –", "– nothing received yet –")).weak());
-                ui.end_row();
-            }
-            for s in sources.iter().filter(|_| !st.mon_show_output) {
-                let sel = shown_key == Some((s.ip, s.universe));
-                let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
-                if ui
-                    .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
-                    .on_hover_text(crate::monitor::universe_detail(s.universe))
-                    .clicked()
-                {
-                    st.mon_sel = Some((s.ip, s.universe));
-                }
-                let mut who = s.ip.to_string();
-                if crate::monitor::is_own(&m, s.ip) {
-                    who.push_str(t("  (dieser PC)", "  (this PC)"));
-                }
-                ui.colored_label(col, who);
-                ui.colored_label(col, format!("{:.0}", s.rate));
-                let ago = s.last.elapsed().as_secs_f32();
-                ui.colored_label(col, if ago < 1.0 { t("jetzt", "now").to_string() } else { format!("{ago:.0} s") });
-                ui.colored_label(col, s.data[..s.len].iter().filter(|v| **v > 0).count().to_string());
-                if mine.contains(&s.universe) && !crate::monitor::is_own(&m, s.ip) && s.active() {
-                    ui.colored_label(YELLOW, t("nutzt auch diese Bridge", "also used by this bridge"));
-                } else {
-                    ui.label("");
-                }
-                ui.end_row();
-            }
+        ui.columns(2, |cols| {
+            // left: what arrives from the network
+            egui::CollapsingHeader::new(RichText::new(t("Eingang · aus dem Netz", "Input · from the network")).strong())
+                .id_salt("mon-in")
+                .default_open(true)
+                .show(&mut cols[0], |ui| {
+                    egui::Grid::new("mongrid-in").striped(true).num_columns(6).show(ui, |ui| {
+                        for h in [
+                            t("Universum", "Universe"),
+                            t("Sender", "Sender"),
+                            t("Pakete/s", "Packets/s"),
+                            t("zuletzt", "last"),
+                            t("Kanäle > 0", "Channels > 0"),
+                            "",
+                        ] {
+                            ui.label(RichText::new(h).strong());
+                        }
+                        ui.end_row();
+                        if sources.is_empty() {
+                            ui.label(RichText::new(t("– noch nichts empfangen –", "– nothing received yet –")).weak());
+                            ui.end_row();
+                        }
+                        for s in &sources {
+                            let sel = shown_key == Some((s.ip, s.universe));
+                            let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
+                            if ui
+                                .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
+                                .on_hover_text(crate::monitor::universe_detail(s.universe))
+                                .clicked()
+                            {
+                                st.mon_sel = Some((s.ip, s.universe));
+                            }
+                            let mut who = s.ip.to_string();
+                            if crate::monitor::is_own(&m, s.ip) {
+                                who.push_str(t("  (dieser PC)", "  (this PC)"));
+                            }
+                            ui.colored_label(col, who);
+                            ui.colored_label(col, format!("{:.0}", s.rate));
+                            let ago = s.last.elapsed().as_secs_f32();
+                            ui.colored_label(col, if ago < 1.0 { t("jetzt", "now").to_string() } else { format!("{ago:.0} s") });
+                            ui.colored_label(col, s.data[..s.len].iter().filter(|v| **v > 0).count().to_string());
+                            if mine.contains(&s.universe) && !crate::monitor::is_own(&m, s.ip) && s.active() {
+                                ui.colored_label(YELLOW, t("nutzt auch diese Bridge", "also used by this bridge"));
+                            } else {
+                                ui.label("");
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            // right: what this instance sends
+            egui::CollapsingHeader::new(RichText::new(t("Ausgang · diese Instanz", "Output · this instance")).strong())
+                .id_salt("mon-out")
+                .default_open(true)
+                .show(&mut cols[1], |ui| {
+                    egui::Grid::new("mongrid-out").striped(true).num_columns(4).show(ui, |ui| {
+                        for h in [
+                            t("Universum", "Universe"),
+                            t("Pakete/s", "Packets/s"),
+                            t("Status", "Status"),
+                            t("Kanäle > 0", "Channels > 0"),
+                        ] {
+                            ui.label(RichText::new(h).strong());
+                        }
+                        ui.end_row();
+                        for s in &internal {
+                            let sel = shown_key == Some((s.ip, s.universe));
+                            if ui
+                                .selectable_label(sel, crate::monitor::universe_label(s.universe))
+                                .on_hover_text(crate::monitor::universe_detail(s.universe))
+                                .clicked()
+                            {
+                                st.mon_sel = Some((s.ip, s.universe));
+                            }
+                            let art = config::outputs_for(&show.outputs, s.universe).iter().any(|k| matches!(k, OutKind::ArtNet(_)));
+                            if art && own_live(s.universe) {
+                                ui.label(format!("{:.0}", out_rate / art_unis as f32));
+                            } else {
+                                ui.label("–");
+                            }
+                            if own_live(s.universe) {
+                                ui.colored_label(GREEN, t("sendet", "sending"));
+                            } else if !output_on {
+                                ui.colored_label(YELLOW, t("Ausgabe aus", "output off"));
+                            } else {
+                                ui.colored_label(RED, t("kein Ausgang", "no output"));
+                            }
+                            ui.label(s.data.iter().filter(|v| **v > 0).count().to_string());
+                            ui.end_row();
+                        }
+                    });
+                });
         });
         },
     );
@@ -3913,7 +3974,9 @@ enum RowAction {
 
 /// Short source tag for a fixture type in lists
 fn type_src(ti: &TypeInfo) -> &'static str {
-    if ti.from_library {
+    if ti.embedded {
+        t("Kopie im Patch", "copy in patch")
+    } else if ti.from_library {
         t("Bibliothek", "Library")
     } else if ti.template {
         t("Vorlage", "Template")
@@ -3994,7 +4057,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             };
             if ui.add_enabled(dirty, save_btn).clicked() {
                 let file = show.patch_file.clone();
-                let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
+                let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
                     .map(|_| tf!("{file} gespeichert", "{file} saved"));
                 if r.is_ok() {
                     st.patch_base = st.patch.clone();
@@ -4877,8 +4940,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         |ui| {
             open_add = helped(
                 ui.button(RichText::new(t("+ Gerät hinzufügen …", "+ Add device …")).strong()),
-                "Ein Fenster mit Suche: deine Fixtures, die Vorlagen und die große Bibliothek.",
-                "One window with search: your fixtures, the templates and the big library.",
+                "Ein Fenster mit Suche: deine Fixtures und die große Bibliothek.",
+                "One window with search: your fixtures and the big library.",
             )
             .clicked();
             ui.separator();
@@ -4895,8 +4958,27 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         }
 
         let mut action: Option<RowAction> = None;
-        let n = st.patch.len();
+        let mut edit_line: Option<usize> = None;
+        let mut adopt_msg: Option<Result<String, String>> = None;
         let fmt = st.prefs.notes;
+        // undo the last „Remove“ (button or Ctrl+Z while no text field has the focus)
+        if let Some((_, idx, e)) = st.patch_removed.clone().filter(|(p, _, _)| *p == show.patch_name) {
+            let ctrl_z = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) && ui.memory(|m| m.focused().is_none());
+            let mut undo = ctrl_z;
+            ui.horizontal(|ui| {
+                ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
+                undo |= ui.button(t("Rückgängig", "Undo")).on_hover_text("Ctrl+Z").clicked();
+                if ui.small_button("×").clicked() {
+                    st.patch_removed = None;
+                }
+            });
+            if undo {
+                let at = idx.min(st.patch.len());
+                st.patch.insert(at, e);
+                st.patch_removed = None;
+            }
+        }
+        let n = st.patch.len();
         // fixed column widths: header and rows line up without a grid, so a row can open below
         const W: [f32; 9] = [18.0, 190.0, 190.0, 110.0, 78.0, 96.0, 62.0, 110.0, 160.0];
         // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
@@ -4936,12 +5018,17 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             })
             .collect();
         let h = ui.spacing().interact_size.y;
+        // every cell takes exactly its width – a long fixture name is cut off instead of pushing
+        // the rest of the row to the right
         let cell = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
-            ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.set_min_width(w);
-                ui.set_max_width(w);
-                add(ui);
-            });
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(rect.expand2(egui::vec2(0.0, 2.0)).intersect(ui.clip_rect()));
+                    add(ui);
+                },
+            );
         };
         ui.horizontal(|ui| {
             let heads = [
@@ -4951,7 +5038,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 t("Kanal-Modus", "Channel mode"),
                 t("Universum", "Universe"),
                 t("Startadresse", "Start address"),
-                t("Anzahl", "Qty"),
+                t("Anz.", "Qty."),
                 "DMX",
                 "MIDI",
             ];
@@ -4990,7 +5077,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             .selected_text(fx_label)
                             .width(W[2] - 8.0)
                             .show_ui(ui, |ui| {
-                                for ti in &show.types {
+                                // templates are starting points for own fixtures, not devices
+                                for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == e.fixture) {
                                     if ui
                                         .selectable_label(e.fixture == ti.ft.id, format!("{}  ({})", ti.ft.name, type_src(ti)))
                                         .clicked()
@@ -5060,7 +5148,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 .monospace()
                                 .strong()
                                 .size(15.0)
-                                .color(if bad { RED } else { YELLOW }),
+                                .color(if bad { RED } else { BLUE }),
                         );
                         let end_col = if bad { RED } else { ui.visuals().weak_text_color() };
                         let r = ui.label(RichText::new(format!("–{last}")).monospace().color(end_col));
@@ -5087,10 +5175,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
                         match (show.midi_for(e.universe, first_slot), show.midi_for(e.universe, last_slot)) {
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
-                                ui.label(RichText::new(tf!("CH {} · Noten {n0}–{n1}", "CH {} · notes {n0}–{n1}", c0 + 1)).color(YELLOW));
+                                ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(BLUE))
+                                    .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}", "MIDI channel {}, notes {n0} to {n1}", c0 + 1));
                             }
                             (Some((c0, n0)), Some((c1, n1))) => {
-                                ui.label(RichText::new(format!("CH {}·{n0} – CH {}·{n1}", c0 + 1, c1 + 1)).color(YELLOW))
+                                ui.label(RichText::new(format!("MIDI {}·{n0} – MIDI {}·{n1}", c0 + 1, c1 + 1)).color(BLUE))
                                     .on_hover_text(t("Die Zeile geht über zwei MIDI-Kanäle.", "This line spans two MIDI channels."));
                             }
                             _ => {
@@ -5107,11 +5196,43 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     if ui.add_enabled(i + 1 < n, egui::Button::new("⏷")).clicked() {
                         action = Some(RowAction::Down(i));
                     }
+                    let own = tinfo.is_some_and(|ti| !ti.template && !ti.from_library && !ti.is_qxf && !ti.embedded);
+                    if ui
+                        .add_enabled(tinfo.is_some(), egui::Button::new(t("Bearbeiten", "Edit")))
+                        .on_hover_text(if own {
+                            t("Öffnet die Fixture in „Meine Fixtures“.", "Opens the fixture in “My Fixtures”.")
+                        } else {
+                            t(
+                                "Legt in „Meine Fixtures“ eine eigene Kopie an. Sobald die gespeichert ist, nutzt diese Zeile die Kopie.",
+                                "Makes an own copy in “My Fixtures”. Once it is saved, this line uses the copy.",
+                            )
+                        })
+                        .clicked()
+                    {
+                        edit_line = Some(i);
+                    }
                     if ui.button(t("Entfernen", "Remove")).clicked() {
                         action = Some(RowAction::Remove(i));
                     }
                 });
                 if open {
+                    if let Some(ti) = show.type_info(&st.patch[i].fixture).filter(|ti| ti.embedded) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(
+                                BLUE,
+                                tf!(
+                                    "„{}“ fehlt in „Meine Fixtures“ – benutzt wird die Kopie, die im Patch gespeichert ist.",
+                                    "“{}” is missing from “My Fixtures” – the copy stored in the patch is used.",
+                                    ti.ft.name
+                                ),
+                            );
+                            if ui.button(t("In „Meine Fixtures“ übernehmen", "Add to “My Fixtures”")).clicked() {
+                                let r = config::adopt_embedded(&show.dir, &show.patch_name, &ti.ft.id)
+                                    .map(|f| tf!("fixtures/{f} angelegt", "fixtures/{f} created"));
+                                adopt_msg = Some(r);
+                            }
+                        });
+                    }
                     ui.indent(("chind", i), |ui| {
                         if st.patch[i].count > 1 {
                             instance_editor(ui, show, &mut st.patch[i], i);
@@ -5134,9 +5255,16 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             Some(RowAction::Up(i)) => st.patch.swap(i, i - 1),
             Some(RowAction::Down(i)) => st.patch.swap(i, i + 1),
             Some(RowAction::Remove(i)) => {
-                st.patch.remove(i);
+                let e = st.patch.remove(i);
+                st.patch_removed = Some((show.patch_name.clone(), i, e));
             }
             None => {}
+        }
+        if let Some(i) = edit_line {
+            edit_line_fixture(show, st, i);
+        }
+        if let Some(r) = adopt_msg {
+            report(st, shared, r);
         }
     },
     );
@@ -5172,6 +5300,56 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     }
 }
 
+/// „Bearbeiten“ of a patch line: open its fixture in My Fixtures. An own fixture opens as it
+/// is; a template, library or QLC+ fixture becomes an own copy, and the line switches to the
+/// copy once it is saved. A copy that only lives in the patch keeps its ID.
+fn edit_line_fixture(show: &Show, st: &mut UiState, line: usize) {
+    let Some(e) = st.patch.get(line) else { return };
+    let Some(ti) = show.type_info(&e.fixture) else { return };
+    st.tab = Tab::Fixtures;
+    if st.fx_edit.as_ref().is_some_and(|f| f.dirty()) {
+        st.info = Some((false, t("Erst die Änderungen an der offenen Fixture speichern oder verwerfen.", "Save or discard the changes to the open fixture first.").into()));
+        return;
+    }
+    st.fx_confirm_delete = None;
+    st.qxf_copy_mode = 0;
+    st.info = None;
+    if !ti.template && !ti.from_library && !ti.is_qxf && !ti.embedded {
+        st.fx_edit = load_fx_edit(show, &ti.ft.id);
+        st.fx_sel = Some(ti.ft.id.clone());
+        st.add_fx = Some(ti.ft.id.clone());
+        st.fx_folder = ti.folder.clone();
+        st.fx_retarget = None;
+        return;
+    }
+    let Some(m) = config::pick_mode(&ti.ft, e.mode.as_deref()) else { return };
+    let name = if ti.ft.modes.len() > 1 { format!("{} ({})", ti.ft.name, m.name) } else { ti.ft.name.clone() };
+    let (id, retarget) = if ti.embedded && !ti.is_qxf {
+        (ti.ft.id.clone(), None)
+    } else {
+        let id = config::unique_fixture_id(&show.dir, &name);
+        (id.clone(), Some((line, e.fixture.clone(), id)))
+    };
+    st.fx_edit = Some(FxEdit {
+        id: id.clone(),
+        name,
+        open_caps: vec![false; m.channels.len()],
+        channels: m.channels.clone(),
+        base: None,
+    });
+    st.fx_sel = Some(id);
+    st.fx_folder.clear();
+    st.fx_retarget = retarget;
+    st.info = Some((
+        true,
+        t(
+            "Eigene Kopie angelegt – nach dem Speichern nutzt die Patch-Zeile diese Kopie (dann den Patch speichern).",
+            "Own copy made – once saved, the patch line uses it (then save the patch).",
+        )
+        .into(),
+    ));
+}
+
 /// "+ Custom device …": pick one of your own fixtures or a template (searchable) – each click
 /// adds one device to the patch at the next free address; the window stays open for more
 fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut UiState) {
@@ -5188,11 +5366,11 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
         .show(ctx, |ui| {
             // where it comes from: yours, a template, or the library
             ui.horizontal(|ui| {
-                for (k, lbl) in [
-                    (0u8, t("Meine", "Mine")),
-                    (1, t("Vorlagen", "Templates")),
-                    (2, t("Bibliothek", "Library")),
-                ] {
+                // templates are no devices of their own – they are starting points in My Fixtures
+                if st.add_tab == 1 {
+                    st.add_tab = 0;
+                }
+                for (k, lbl) in [(0u8, t("Meine Fixtures", "My Fixtures")), (2, t("Fixture-Bibliothek", "Fixture Library"))] {
                     let b = egui::Button::new(lbl).selected(st.add_tab == k).corner_radius(4.0);
                     if ui.add(b).clicked() {
                         st.add_tab = k;
@@ -5228,9 +5406,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(340.0).show(ui, |ui| {
                 let mut any = false;
                 // yours (by folder) or the templates
-                let want_tpl = st.add_tab == 1;
-                let mut list: Vec<&TypeInfo> =
-                    show.types.iter().filter(|ti| !ti.from_library && ti.template == want_tpl).collect();
+                let mut list: Vec<&TypeInfo> = show.types.iter().filter(|ti| !ti.from_library && !ti.template).collect();
                 list.sort_by_key(|ti| (ti.template, ti.folder.to_lowercase(), ti.ft.name.to_lowercase()));
                 for ti in list {
                     let label = if ti.folder.is_empty() {
@@ -5265,10 +5441,10 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                     }
                 }
                 if !any {
-                    ui.label(RichText::new(if want_tpl || !q.is_empty() {
+                    ui.label(RichText::new(if !q.is_empty() {
                         t("Nichts gefunden.", "Nothing found.")
                     } else {
-                        t("Noch keine eigenen Fixtures – nimm eine Vorlage oder die Bibliothek, oder lege eine unter „Meine Fixtures“ an.", "No fixtures of your own yet – take a template or the library, or create one under “My Fixtures”.")
+                        t("Noch keine eigenen Fixtures – nimm die Fixture-Bibliothek, oder lege unter „Meine Fixtures“ eine an (auch aus einer Vorlage).", "No fixtures of your own yet – use the Fixture Library, or create one under “My Fixtures” (also from a template).")
                     })
                     .weak());
                 }
@@ -5298,6 +5474,12 @@ fn load_fx_edit(show: &Show, id: &str) -> Option<FxEdit> {
 
 fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState) {
     let bpm = st.prefs.bpm;
+    // unsaved changes: no switching to another fixture until saved or discarded
+    let fx_dirty = st.fx_edit.as_ref().is_some_and(|f| f.dirty());
+    let busy_tip = t(
+        "Die offene Fixture hat ungespeicherte Änderungen – erst speichern oder verwerfen.",
+        "The open fixture has unsaved changes – save or discard them first.",
+    );
     section(ui, t("Fixture wählen oder anlegen", "Choose or create a fixture"), |ui| {
         // own fixtures only – templates and the library are separate
         let mut own: Vec<&TypeInfo> = show.types.iter().filter(|ti| !ti.from_library && !ti.template).collect();
@@ -5321,6 +5503,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 });
             let mut picked: Option<String> = None;
             let q = st.fx_query.trim().to_lowercase();
+            let r = ui.add_enabled_ui(!fx_dirty, |ui| {
             egui::ComboBox::from_id_salt("fxsel")
                 .selected_text(sel_label)
                 .width(300.0)
@@ -5357,6 +5540,10 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         }
                     }
                 });
+            });
+            if fx_dirty {
+                r.response.on_hover_text(busy_tip);
+            }
             if let Some(id) = picked {
                 st.fx_edit = load_fx_edit(show, &id);
                 st.add_fx = Some(id.clone());
@@ -5466,8 +5653,8 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                     .desired_width(200.0),
             );
             if ui
-                .add_enabled(!st.new_fx_name.trim().is_empty(), egui::Button::new(t("Leer anlegen", "Create empty")))
-                .on_disabled_hover_text(t("Erst links einen Namen eingeben.", "Type a name on the left first."))
+                .add_enabled(!fx_dirty && !st.new_fx_name.trim().is_empty(), egui::Button::new(t("Leer anlegen", "Create empty")))
+                .on_disabled_hover_text(if fx_dirty { busy_tip } else { t("Erst links einen Namen eingeben.", "Type a name on the left first.") })
                 .clicked()
             {
                 let name = st.new_fx_name.trim().to_string();
@@ -5489,6 +5676,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             }
             // create from a shipped template: the copy is yours, the template stays built in
             let mut from_tpl: Option<&TypeInfo> = None;
+            let r = ui.add_enabled_ui(!fx_dirty, |ui| {
             egui::ComboBox::from_id_salt("fxtpl")
                 .selected_text(t("Aus Vorlage …", "From template …"))
                 .width(200.0)
@@ -5503,6 +5691,10 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         }
                     }
                 });
+            });
+            if fx_dirty {
+                r.response.on_hover_text(busy_tip);
+            }
             if let Some(ti) = from_tpl {
                 if let Some(m) = ti.ft.modes.first() {
                     let name = if st.new_fx_name.trim().is_empty() { ti.ft.name.clone() } else { st.new_fx_name.trim().to_string() };
@@ -5764,6 +5956,17 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             fx.base = Some((fx.name.clone(), fx.channels.clone()));
         }
         let id = fx.id.clone();
+        // a copy made from a patch line: the line uses it from now on
+        if r.is_ok() {
+            if let Some((line, old, new)) = st.fx_retarget.take() {
+                if new == id {
+                    if let Some(e) = st.patch.get_mut(line).filter(|e| e.fixture == old) {
+                        e.fixture = new;
+                        e.mode = None;
+                    }
+                }
+            }
+        }
         report(st, shared, r.map(|_| tf!("„{id}“ gespeichert", "“{id}” saved")));
     }
     if let Some(r) = export_msg {
@@ -6177,7 +6380,7 @@ fn library_detail(
                 labels: Vec::new(),
                 addresses: Vec::new(),
             });
-            let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
+            let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {
                 st.patch_base = st.patch.clone();
                 st.groups_base = st.groups.clone();
@@ -6781,9 +6984,9 @@ const KOFI_URL: &str = "https://ko-fi.com/dertino";
 
 fn update_mode_label(m: config::UpdateMode) -> &'static str {
     match m {
-        config::UpdateMode::Off => t("Nicht nach Updates suchen", "Don't check for updates"),
-        config::UpdateMode::Stable => t("Nach Updates suchen", "Check for updates"),
-        config::UpdateMode::Beta => t("Nach Updates suchen, auch Beta-Versionen", "Check for updates, including betas"),
+        config::UpdateMode::Off => t("Beim Start nicht nach Updates suchen", "Don't check for updates on startup"),
+        config::UpdateMode::Stable => t("Beim Start nach Updates suchen", "Check for updates on startup"),
+        config::UpdateMode::Beta => t("Beim Start nach Updates suchen, auch Beta-Versionen", "Check for updates on startup, including betas"),
     }
 }
 
@@ -6795,7 +6998,7 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
         let mut mode = st.prefs.updates;
         egui::ComboBox::from_id_salt("updmode")
             .selected_text(update_mode_label(mode))
-            .width(260.0)
+            .width(330.0)
             .show_ui(ui, |ui| {
                 for m in [config::UpdateMode::Stable, config::UpdateMode::Beta, config::UpdateMode::Off] {
                     ui.selectable_value(&mut mode, m, update_mode_label(m));

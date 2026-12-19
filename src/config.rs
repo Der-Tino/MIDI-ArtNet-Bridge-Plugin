@@ -591,6 +591,8 @@ pub struct TypeInfo {
     pub template: bool,
     /// sub-folder inside fixtures/ ("" = top level), for sorting own fixtures, e.g. per band
     pub folder: String,
+    /// not in fixtures/ – the copy stored inside the patch file is used
+    pub embedded: bool,
 }
 
 /// File endings: own patches and own fixtures (older versions used .txt for both)
@@ -949,8 +951,10 @@ pub fn load_show(dir: &Path, patch_name: &str) -> Show {
     let first_msg = show.messages.len();
     match read_text(&patch_path(dir, &show.patch_name)) {
         Ok(t) => {
-            add_library_types(&mut show, &t, &mut types);
-            parse_patch(&mut show, &t, &types)
+            let (body, embeds) = split_embedded(&t);
+            add_embedded_types(&mut show, &embeds, &mut types);
+            add_library_types(&mut show, &body, &mut types);
+            parse_patch(&mut show, &body, &types)
         }
         Err(e) => show.msg(Level::Warn, tf!("{}: {e} – nichts gepatcht", "{}: {e} – nothing patched", show.patch_file)),
     }
@@ -1221,7 +1225,7 @@ pub fn create_patch(dir: &Path, name: &str, entries: &[PatchEntry], groups: &[Gr
         return Err(tf!("Patch „{name}“ gibt es schon.", "Patch “{name}” already exists."));
     }
     fs::create_dir_all(dir.join(PATCH_DIR)).map_err(|e| e.to_string())?;
-    write_patch(&p, entries, groups)?;
+    write_patch(dir, &p, entries, groups)?;
     Ok(name)
 }
 
@@ -1246,6 +1250,100 @@ pub fn delete_patch(dir: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Fixture types the patch uses directly from the built-in library (`lib:<slug>`)
+/// Copies of the own fixtures a patch uses are stored at the end of the patch file, so the
+/// patch still works when a fixture file is missing (deleted, or the patch was shared).
+/// A file in fixtures/ always wins over the copy.
+const EMBED_BEGIN: &str = "@@fixture ";
+const EMBED_END: &str = "@@end";
+
+/// Patch text without the stored fixture copies, and the copies as (file name, content)
+pub fn split_embedded(text: &str) -> (String, Vec<(String, String)>) {
+    let mut body = String::new();
+    let mut embeds: Vec<(String, String)> = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    for line in text.lines() {
+        if let Some((name, content)) = cur.as_mut() {
+            if line.trim_end() == EMBED_END {
+                embeds.push((std::mem::take(name), std::mem::take(content)));
+                cur = None;
+            } else {
+                content.push_str(line);
+                content.push('\n');
+            }
+        } else if let Some(name) = line.strip_prefix(EMBED_BEGIN) {
+            cur = Some((name.trim().to_string(), String::new()));
+        } else {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    // a copy without its end line: take it anyway
+    if let Some(c) = cur {
+        embeds.push(c);
+    }
+    (body, embeds)
+}
+
+/// ID of a stored copy: file name without folder and ending, lower case
+fn embed_id(fname: &str) -> String {
+    let base = fname.rsplit('/').next().unwrap_or(fname);
+    base.rsplit_once('.').map_or(base, |(s, _)| s).to_lowercase()
+}
+
+fn add_embedded_types(show: &mut Show, embeds: &[(String, String)], types: &mut HashMap<String, TypeInfo>) {
+    for (fname, content) in embeds {
+        let id = embed_id(fname);
+        if id.is_empty() || types.contains_key(&id) {
+            continue;
+        }
+        let qxf = fname.to_lowercase().ends_with(".qxf");
+        let ft = if qxf {
+            match qxf::parse_qxf(&id, content) {
+                Ok((ft, _)) => Some(ft),
+                Err(e) => {
+                    show.msg(Level::Error, format!("{fname}: {e}"));
+                    None
+                }
+            }
+        } else {
+            parse_fixture(show, &id, fname, content)
+        };
+        if let Some(ft) = ft {
+            show.msg(
+                Level::Info,
+                tf!(
+                    "Fixture „{}“ fehlt in fixtures/ – die Kopie aus dem Patch wird benutzt",
+                    "Fixture “{}” is missing from fixtures/ – using the copy stored in the patch",
+                    ft.name
+                ),
+            );
+            types.insert(
+                id,
+                TypeInfo { ft, file: String::new(), is_qxf: qxf, from_library: false, template: false, folder: String::new(), embedded: true },
+            );
+        }
+    }
+}
+
+/// Write the copy of fixture `id` stored in the patch back into fixtures/ (as an own fixture again)
+pub fn adopt_embedded(dir: &Path, patch_name: &str, id: &str) -> Result<String, String> {
+    let text = read_text(&patch_path(dir, patch_name))?;
+    let (_, embeds) = split_embedded(&text);
+    let (fname, content) = embeds
+        .into_iter()
+        .find(|(f, _)| embed_id(f) == id.to_lowercase())
+        .ok_or_else(|| t("Keine Kopie dieser Fixture im Patch gefunden.", "No copy of this fixture found in the patch.").to_string())?;
+    let base = fname.rsplit('/').next().unwrap_or(&fname).to_string();
+    let base = if base.contains('.') { base } else { format!("{base}.{FIXTURE_EXT}") };
+    let path = dir.join("fixtures").join(&base);
+    if path.exists() {
+        return Err(tf!("fixtures/{base} gibt es schon.", "fixtures/{base} already exists."));
+    }
+    fs::create_dir_all(dir.join("fixtures")).map_err(|e| e.to_string())?;
+    write_atomic(&path, &content)?;
+    Ok(base)
+}
+
 fn add_library_types(show: &mut Show, patch_text: &str, types: &mut HashMap<String, TypeInfo>) {
     for (ln, line) in clean_lines(patch_text) {
         let Some(col) = line.split('|').nth(1) else { continue };
@@ -1286,6 +1384,7 @@ fn add_library_types(show: &mut Show, patch_text: &str, types: &mut HashMap<Stri
                         from_library: true,
                         template: false,
                         folder: String::new(),
+                        embedded: false,
                     },
                 );
             }
@@ -1496,12 +1595,12 @@ fn load_fixture_types(show: &mut Show, dir: &Path) -> HashMap<String, TypeInfo> 
                     for w in warnings {
                         show.msg(Level::Warn, format!("fixtures/{rel}: {w}"));
                     }
-                    map.insert(id, TypeInfo { ft, file: rel, is_qxf: true, from_library: false, template: false, folder });
+                    map.insert(id, TypeInfo { ft, file: rel, is_qxf: true, from_library: false, template: false, folder, embedded: false });
                 }
                 Err(e) => show.msg(Level::Error, format!("fixtures/{rel}: {e}")),
             }
         } else if let Some(ft) = parse_fixture(show, &id, &rel, &text) {
-            map.insert(id, TypeInfo { ft, file: rel, is_qxf: false, from_library: false, template: false, folder });
+            map.insert(id, TypeInfo { ft, file: rel, is_qxf: false, from_library: false, template: false, folder, embedded: false });
         }
     }
     // built-in templates (an own fixture with the same ID wins)
@@ -1512,7 +1611,7 @@ fn load_fixture_types(show: &mut Show, dir: &Path) -> HashMap<String, TypeInfo> 
         if let Some(ft) = parse_fixture(show, id, id, text) {
             map.insert(
                 id.to_string(),
-                TypeInfo { ft, file: String::new(), is_qxf: false, from_library: false, template: true, folder: String::new() },
+                TypeInfo { ft, file: String::new(), is_qxf: false, from_library: false, template: true, folder: String::new(), embedded: false },
             );
         }
     }
@@ -2076,7 +2175,7 @@ pub fn file_slug(name: &str) -> String {
     }
 }
 
-pub fn write_patch(path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Result<(), String> {
+pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Result<(), String> {
     let mut out = String::from(t(
         "# Patch-Liste – gespeichert vom DMX-Bridge-Editor (Handbearbeitung weiterhin möglich)\n\
          # Name | Fixture | Universum | Startadresse | [modus=…] [anzahl=n] [abstand=n]\n\n",
@@ -2128,6 +2227,53 @@ pub fn write_patch(path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Res
                 g.name.replace('=', "-"),
                 m.join(", ")
             ));
+        }
+    }
+    // copies of the own fixtures this patch uses: from fixtures/, or kept from the file as it was
+    let old: Vec<(String, String)> = fs::read_to_string(path).map(|t| split_embedded(&t).1).unwrap_or_default();
+    let files = fixture_files(dir);
+    let mut ids: Vec<String> = entries.iter().map(|e| e.fixture.to_lowercase()).collect();
+    ids.sort();
+    ids.dedup();
+    let mut copies: Vec<(String, String)> = Vec::new();
+    for id in ids {
+        if id.starts_with(LIB_PREFIX) {
+            continue;
+        }
+        let on_disk = files
+            .iter()
+            .find(|(_, p)| p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(&id)));
+        if let Some((rel, p)) = on_disk {
+            if let Ok(text) = fs::read_to_string(p) {
+                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                copies.push((name, text));
+            }
+        } else if let Some(c) = old.iter().find(|(f, _)| embed_id(f) == id) {
+            copies.push(c.clone());
+        }
+        // built-in templates need no copy
+    }
+    if !copies.is_empty() {
+        out.push_str(t(
+            "\n# Kopien der benutzten eigenen Fixtures – damit der Patch auch ohne die Dateien in fixtures/ läuft\n\
+             # (z. B. weitergegeben). Liegt die Datei in fixtures/, gilt die. Wird beim Speichern erneuert.\n",
+            "\n# Copies of the own fixtures in use – so the patch also works without the files in fixtures/\n\
+             # (e.g. when shared). If the file is in fixtures/, that one counts. Renewed on every save.\n",
+        ));
+        for (name, text) in copies {
+            out.push_str(EMBED_BEGIN);
+            out.push_str(&name);
+            out.push('\n');
+            for l in text.lines() {
+                // a line that looks like our end marker would cut the copy short
+                if l.trim_end() == EMBED_END {
+                    continue;
+                }
+                out.push_str(l);
+                out.push('\n');
+            }
+            out.push_str(EMBED_END);
+            out.push('\n');
         }
     }
     write_atomic(path, &out)

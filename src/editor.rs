@@ -133,10 +133,13 @@ struct UiState {
     /// Patch tab windows: add a custom device, add from the library, address plan
     add_win: bool,
     add_query: String,
-    lib_win: bool,
     plan_open: bool,
     /// search in the Custom Fixtures picker
     fx_query: String,
+    /// QLC+ import window open
+    qlc_win: bool,
+    /// add-device window: 0 mine, 1 templates, 2 library
+    add_tab: u8,
     /// folder field for the selected own fixture
     fx_folder: String,
     /// phosphor afterglow per (sender, universe)
@@ -3809,9 +3812,10 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
     let active = show.patch_name.clone();
     let mut result: Option<Result<String, String>> = None;
 
-    section(ui, t("Patches", "Patches"), |ui| {
+    egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.label(t("Aktiv:", "Active:"));
+            ui.label(RichText::new(t("Patch:", "Patch:")).strong());
             let mut pick: Option<String> = None;
             let r = ui.add_enabled_ui(!dirty, |ui| {
                 egui::ComboBox::from_id_salt("patchsel")
@@ -3843,7 +3847,13 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             ui.label(RichText::new(show.patch_file.as_str()).weak().monospace());
             // saving belongs right next to the active patch
             ui.separator();
-            if ui.add_enabled(dirty, egui::Button::new(t("Speichern", "Save"))).clicked() {
+            // unsaved changes make the save button stand out
+            let save_btn = if dirty {
+                egui::Button::new(RichText::new(t("Speichern", "Save")).strong().color(Color32::BLACK)).fill(YELLOW)
+            } else {
+                egui::Button::new(t("Speichern", "Save"))
+            };
+            if ui.add_enabled(dirty, save_btn).clicked() {
                 let file = show.patch_file.clone();
                 let r = config::write_patch(&config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
                     .map(|_| tf!("{file} gespeichert", "{file} saved"));
@@ -3865,9 +3875,9 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             if dirty {
                 ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
             }
-        });
-
-        ui.horizontal_wrapped(|ui| {
+            // everything else about the patch file sits behind ⋯
+            ui.menu_button(t("⋯ Patch-Datei", "⋯ Patch file"), |ui| {
+                ui.set_min_width(240.0);
             ui.add(
                 egui::TextEdit::singleline(&mut st.patch_new_name)
                     .hint_text(t("Name, z. B. „Tour 2027“", "name, e.g. “Tour 2027”"))
@@ -3958,17 +3968,37 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 let _ = std::fs::create_dir_all(&d);
                 open_path(&d);
             }
+                if result.is_some() {
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .button(t("Aus QLC+ importieren …", "Import from QLC+ …"))
+                    .on_hover_text(t(
+                        "Liest ein QLC+-Projekt (.qxw) und legt daraus einen neuen eigenen Patch an. Die .qxw bleibt unverändert.",
+                        "Reads a QLC+ project (.qxw) and makes a new patch of your own from it. The .qxw stays untouched.",
+                    ))
+                    .clicked()
+                {
+                    st.qlc_win = true;
+                    ui.close_menu();
+                }
+            });
         });
         hint(ui, t("Welcher Patch aktiv ist, speichert jede Plugin-Instanz im DAW-Projekt.", "Each plugin instance remembers its active patch in the DAW project."));
-
-        ui.add_space(4.0);
-        ui.separator();
-        egui::CollapsingHeader::new(t("Aus QLC+ importieren – als neuer eigener Patch", "Import from QLC+ – as a new patch of your own"))
-            .id_salt("qlcimport")
-            .show(ui, |ui| {
+    });
+    if st.qlc_win {
+        let mut open = true;
+        egui::Window::new(t("Aus QLC+ importieren – als neuer eigener Patch", "Import from QLC+ – as a new patch of your own"))
+            .id(egui::Id::new("qlcwin"))
+            .open(&mut open)
+            .default_size([640.0, 420.0])
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
                 qlc_import_ui(ui, show, params, shared, st, dirty, &mut result);
             });
-    });
+        st.qlc_win = open;
+    }
 
     if let Some(r) = result {
         if r.is_ok() {
@@ -4701,21 +4731,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     info_line(ui, st);
     ui.add_space(4.0);
 
-    let (mut open_add, mut open_lib, mut open_plan) = (false, false, false);
+    let (mut open_add, mut open_plan) = (false, false);
     section_with(
         ui,
         t("Geräte", "Devices"),
         |ui| {
             open_add = helped(
-                ui.button(t("+ Eigenes Gerät …", "+ Custom device …")),
-                "Fügt ein Gerät aus deinen eigenen Fixtures und den Vorlagen hinzu (mit Suche).",
-                "Adds a device from your own fixtures and the templates (with search).",
-            )
-            .clicked();
-            open_lib = helped(
-                ui.button(t("+ Aus der Fixture-Bibliothek …", "+ From the Fixture Library …")),
-                "Sucht in der großen Bibliothek (Hersteller, Modell) und patcht das Gerät direkt.",
-                "Searches the big library (manufacturer, model) and patches the device right away.",
+                ui.button(RichText::new(t("+ Gerät hinzufügen …", "+ Add device …")).strong()),
+                "Ein Fenster mit Suche: deine Fixtures, die Vorlagen und die große Bibliothek.",
+                "One window with search: your fixtures, the templates and the big library.",
             )
             .clicked();
             ui.separator();
@@ -4735,7 +4759,43 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         let n = st.patch.len();
         let fmt = st.prefs.notes;
         // fixed column widths: header and rows line up without a grid, so a row can open below
-        const W: [f32; 8] = [18.0, 200.0, 200.0, 110.0, 52.0, 52.0, 56.0, 120.0];
+        const W: [f32; 9] = [18.0, 190.0, 190.0, 110.0, 78.0, 96.0, 62.0, 110.0, 160.0];
+        // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
+        let ranges: Vec<Vec<(u16, usize, usize)>> = st
+            .patch
+            .iter()
+            .map(|e| {
+                let len = show.entry_channels(e).max(1);
+                (0..e.count.max(1))
+                    .map(|k| {
+                        let (start, _) = show.instance_start(e, k);
+                        (e.universe, start, start + len)
+                    })
+                    .collect()
+            })
+            .collect();
+        let overlaps: Vec<Vec<String>> = (0..st.patch.len())
+            .map(|i| {
+                let mut v: Vec<String> = Vec::new();
+                for j in 0..st.patch.len() {
+                    if i == j {
+                        continue;
+                    }
+                    let hit = ranges[i].iter().any(|&(u, a0, a1)| {
+                        ranges[j].iter().any(|&(u2, b0, b1)| u == u2 && a0 < b1 && b0 < a1)
+                    });
+                    if hit && !v.contains(&st.patch[j].name) {
+                        v.push(st.patch[j].name.clone());
+                    }
+                }
+                // devices of the same line overlapping each other (spacing too small)
+                let r = &ranges[i];
+                if r.iter().enumerate().any(|(k, &(_, a0, a1))| r.iter().skip(k + 1).any(|&(_, b0, b1)| a0 < b1 && b0 < a1)) {
+                    v.push(t("(Geräte dieser Zeile untereinander)", "(devices of this line with each other)").into());
+                }
+                v
+            })
+            .collect();
         let h = ui.spacing().interact_size.y;
         let cell = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
             ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -4750,10 +4810,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 t("Name", "Name"),
                 "Fixture",
                 t("Kanal-Modus", "Channel mode"),
-                "Uni.",
-                t("Adr.", "Add."),
-                t("Anzahl", "Amount"),
+                t("Universum", "Universe"),
+                t("Startadresse", "Start address"),
+                t("Anzahl", "Qty"),
                 "DMX",
+                "MIDI",
             ];
             for (w, hd) in W.iter().zip(heads) {
                 cell(ui, *w, &mut |ui| {
@@ -4852,7 +4913,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         let cnt = e.count.max(1);
                         let step = e.spacing.unwrap_or(len.max(1));
                         let last = e.address as usize + (cnt - 1) * step + len.max(1) - 1;
-                        let bad = last > 512;
+                        let over = &overlaps[i];
+                        let bad = last > 512 || !over.is_empty();
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.label(
                             RichText::new(e.address.to_string())
@@ -4868,10 +4930,36 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         } else {
                             tf!("{len} Kanäle", "{len} channels")
                         };
-                        if bad {
+                        if !over.is_empty() {
+                            r.on_hover_text(tf!(
+                                "{tip} – überschneidet sich mit: {}",
+                                "{tip} – overlaps with: {}",
+                                over.join(", ")
+                            ));
+                        } else if bad {
                             r.on_hover_text(tf!("{tip} – endet nach Kanal 512", "{tip} – ends after channel 512"));
                         } else {
                             r.on_hover_text(tip);
+                        }
+                    });
+                    // which notes play this line – the key question while programming
+                    cell(ui, W[8], &mut |ui| {
+                        let last_slot = ranges[i].iter().map(|r| r.2).max().unwrap_or(1).saturating_sub(1);
+                        let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
+                        match (show.midi_for(e.universe, first_slot), show.midi_for(e.universe, last_slot)) {
+                            (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
+                                ui.label(RichText::new(tf!("CH {} · Noten {n0}–{n1}", "CH {} · notes {n0}–{n1}", c0 + 1)).color(YELLOW));
+                            }
+                            (Some((c0, n0)), Some((c1, n1))) => {
+                                ui.label(RichText::new(format!("CH {}·{n0} – CH {}·{n1}", c0 + 1, c1 + 1)).color(YELLOW))
+                                    .on_hover_text(t("Die Zeile geht über zwei MIDI-Kanäle.", "This line spans two MIDI channels."));
+                            }
+                            _ => {
+                                ui.label(RichText::new(t("kein MIDI", "no MIDI")).weak()).on_hover_text(t(
+                                    "Dieser Bereich ist keinem MIDI-Kanal zugeordnet – Einstellungen → MIDI-Kanal → Universum / Block.",
+                                    "This range is not mapped to a MIDI channel – Settings → MIDI channel → universe / block.",
+                                ));
+                            }
                         }
                     });
                     if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
@@ -4914,25 +5002,13 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     },
     );
     st.add_win |= open_add;
-    st.lib_win |= open_lib;
     st.plan_open |= open_plan;
 
     // groups last: a pro feature
     ui.add_space(6.0);
     groups_section(ui, show, st);
 
-    add_device_window(ui.ctx(), show, st);
-    if st.lib_win {
-        let mut open = true;
-        egui::Window::new(t("Fixture-Bibliothek", "Fixture Library"))
-            .id(egui::Id::new("libwin"))
-            .open(&mut open)
-            .default_size([920.0, 620.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ui.ctx(), |ui| library_tab(ui, show, shared, st));
-        st.lib_win = open;
-    }
+    add_device_window(ui.ctx(), show, shared, st);
     address_plan(ui, show, params, st);
 
     let msgs: Vec<_> = show
@@ -4959,18 +5035,36 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
 
 /// "+ Custom device …": pick one of your own fixtures or a template (searchable) – each click
 /// adds one device to the patch at the next free address; the window stays open for more
-fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
+fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut UiState) {
     if !st.add_win {
         return;
     }
     let mut open = true;
     let mut added: Option<String> = None;
-    egui::Window::new(t("Eigenes Gerät hinzufügen", "Add a custom device"))
+    egui::Window::new(t("Gerät hinzufügen", "Add device"))
         .id(egui::Id::new("addwin"))
         .open(&mut open)
-        .default_size([520.0, 460.0])
+        .default_size([760.0, 560.0])
         .collapsible(false)
         .show(ctx, |ui| {
+            // where it comes from: yours, a template, or the library
+            ui.horizontal(|ui| {
+                for (k, lbl) in [
+                    (0u8, t("Meine", "Mine")),
+                    (1, t("Vorlagen", "Templates")),
+                    (2, t("Bibliothek", "Library")),
+                ] {
+                    let b = egui::Button::new(lbl).selected(st.add_tab == k).corner_radius(4.0);
+                    if ui.add(b).clicked() {
+                        st.add_tab = k;
+                    }
+                }
+            });
+            ui.separator();
+            if st.add_tab == 2 {
+                library_tab(ui, show, shared, st);
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.label(t("Suche:", "Search:"));
                 let r = ui.add(
@@ -4984,8 +5078,8 @@ fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
             });
             ui.label(
                 RichText::new(t(
-                    "Klick fügt ein Gerät an der nächsten freien Adresse ein (Universum 0). Mehr Geräte: „+ Aus der Fixture-Bibliothek …“ oder im Tab „Eigene Fixtures“ selbst anlegen.",
-                    "A click adds a device at the next free address (universe 0). More types: “+ From the Fixture Library …” or create your own in the “Custom Fixtures” tab.",
+                    "Klick fügt ein Gerät an der nächsten freien Adresse ein (Universum 0) – das Fenster bleibt offen für mehr.",
+                    "A click adds a device at the next free address (universe 0) – the window stays open for more.",
                 ))
                 .weak()
                 .small(),
@@ -4994,8 +5088,10 @@ fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
             let q = st.add_query.trim().to_lowercase();
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(340.0).show(ui, |ui| {
                 let mut any = false;
-                // yours first (by folder), then the templates
-                let mut list: Vec<&TypeInfo> = show.types.iter().filter(|ti| !ti.from_library).collect();
+                // yours (by folder) or the templates
+                let want_tpl = st.add_tab == 1;
+                let mut list: Vec<&TypeInfo> =
+                    show.types.iter().filter(|ti| !ti.from_library && ti.template == want_tpl).collect();
                 list.sort_by_key(|ti| (ti.template, ti.folder.to_lowercase(), ti.ft.name.to_lowercase()));
                 for ti in list {
                     let label = if ti.folder.is_empty() {
@@ -5030,7 +5126,12 @@ fn add_device_window(ctx: &egui::Context, show: &Show, st: &mut UiState) {
                     }
                 }
                 if !any {
-                    ui.label(RichText::new(t("Nichts gefunden.", "Nothing found.")).weak());
+                    ui.label(RichText::new(if want_tpl || !q.is_empty() {
+                        t("Nichts gefunden.", "Nothing found.")
+                    } else {
+                        t("Noch keine eigenen Fixtures – nimm eine Vorlage oder die Bibliothek, oder lege eine unter „Meine Fixtures“ an.", "No fixtures of your own yet – take a template or the library, or create one under “My Fixtures”.")
+                    })
+                    .weak());
                 }
             });
         });

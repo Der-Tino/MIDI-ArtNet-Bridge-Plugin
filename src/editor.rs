@@ -312,8 +312,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     .auto_shrink([false, false])
                     .enable_scrolling(!wheel_lock)
                     .show(ui, |ui| match st.tab {
-                        Tab::Live => live_tab(ui, show, &shared, master, shared.out_on.load(Relaxed), st),
-                        Tab::Monitor => monitor_tab(ui, show, &shared, master, shared.out_on.load(Relaxed), st),
+                        Tab::Live => live_tab(ui, show, &shared, master, shared.sending(), st),
+                        Tab::Monitor => monitor_tab(ui, show, &shared, master, shared.sending(), st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
@@ -889,7 +889,9 @@ fn header_rows(
                     live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
                     live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
                     // short notice right next to the switch – no extra header line
-                    if !shared.out_on.load(Relaxed) {
+                    if shared.bypassed.load(Relaxed) {
+                        ui.colored_label(RED, t("BYPASS – nichts wird gesendet", "BYPASS – nothing is sent"));
+                    } else if !shared.out_on.load(Relaxed) {
                         ui.colored_label(YELLOW, t("aus – nichts wird gesendet", "off – nothing is sent"));
                     } else if shared.blackout_on.load(Relaxed) {
                         ui.colored_label(RED, t("BLACKOUT aktiv", "BLACKOUT active"));
@@ -1125,7 +1127,9 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             let out_on = shared.out_on.load(Relaxed);
             let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
             let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
-            if !out_on {
+            if shared.bypassed.load(Relaxed) {
+                ui.colored_label(RED, "BYPASS");
+            } else if !out_on {
                 ui.colored_label(YELLOW, t("Ausgabe aus", "Output off"));
             } else {
                 if shared.blackout_on.load(Relaxed) {

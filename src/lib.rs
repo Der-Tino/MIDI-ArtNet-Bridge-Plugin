@@ -60,6 +60,10 @@ pub struct BridgeParams {
     /// aus = gar nichts senden (z. B. wenn ein Lichtpult übernimmt)
     #[id = "output"]
     pub output_enabled: BoolParam,
+
+    /// the host's bypass: while on, nothing is sent (like Output off)
+    #[id = "bypass"]
+    pub bypass: BoolParam,
 }
 
 impl Default for BridgeParams {
@@ -77,6 +81,7 @@ impl Default for BridgeParams {
                 .with_string_to_value(formatters::s2v_f32_percentage()),
             blackout: BoolParam::new("Blackout", false),
             output_enabled: BoolParam::new("Art-Net Ausgabe", true),
+            bypass: BoolParam::new("Bypass", false).make_bypass(),
         }
     }
 }
@@ -160,6 +165,7 @@ impl Plugin for DmxBridge {
         self.shared.out_on.store(self.seen.0, std::sync::atomic::Ordering::Relaxed);
         self.shared.blackout_on.store(self.seen.1, std::sync::atomic::Ordering::Relaxed);
         self.shared.set_master(self.seen.2);
+        self.shared.bypassed.store(self.params.bypass.value(), std::sync::atomic::Ordering::Relaxed);
         // Projekt-State (Konfig-Ordner) ist jetzt geladen → neu einlesen
         self.shared
             .reload_request
@@ -194,6 +200,8 @@ impl Plugin for DmxBridge {
                 self.shared.set_master(now.2);
             }
             self.seen = now;
+            // bypass straight from the host: nothing goes out while it is on
+            self.shared.bypassed.store(self.params.bypass.value(), Relaxed);
         }
         if context.transport().playing {
             if let Some(r) = self.shared.reaper.get() {

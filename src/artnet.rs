@@ -174,7 +174,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
 
         // ---- Senden ----
         let mut failed = false;
-        let enabled = shared.out_on.load(Relaxed);
+        let enabled = shared.sending();
         usb.set_paused(!enabled);
         shared.expire_test();
         shared.clear_group_overrides();

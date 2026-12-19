@@ -95,6 +95,8 @@ pub struct Shared {
     /// click works even while the host lets the plugin sleep and doesn't apply parameter changes);
     /// host automation comes in through process(). The sender reads these, not the parameters.
     pub out_on: AtomicBool,
+    /// the plugin is bypassed in the host: nothing is sent
+    pub bypassed: AtomicBool,
     pub blackout_on: AtomicBool,
     pub master_bits: AtomicU32,
     /// how often the sender thread had to be restarted after a crash (0 = never)
@@ -139,6 +141,7 @@ impl Default for Shared {
             discovery_running: AtomicBool::new(false),
             stale_config: AtomicBool::new(false),
             out_on: AtomicBool::new(true),
+            bypassed: AtomicBool::new(false),
             blackout_on: AtomicBool::new(false),
             master_bits: AtomicU32::new(1.0f32.to_bits()),
             sender_restarts: AtomicU32::new(0),
@@ -154,6 +157,11 @@ pub fn to_dmx(x: f32) -> u8 {
 }
 
 impl Shared {
+    /// is anything sent at all: Output on and not bypassed
+    pub fn sending(&self) -> bool {
+        self.out_on.load(Relaxed) && !self.bypassed.load(Relaxed)
+    }
+
     pub fn master(&self) -> f32 {
         f32::from_bits(self.master_bits.load(Relaxed)).clamp(0.0, 1.0)
     }

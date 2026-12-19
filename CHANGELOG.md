@@ -2,7 +2,22 @@
 
 Only what changed for users – beta-to-beta back-and-forth is left out.
 
-## 1.2.0 (in beta)
+## 1.2.0 (release candidate)
+
+### Built for the stage
+- Saving during a show no longer drops the light: a reload keeps every channel whose assignment
+  didn't change – value, override, lock and group levels.
+- If the config folder or patch can't be read for a moment (USB stick, network/cloud folder),
+  the last show keeps running; the header says so in red.
+- Should the sending ever crash, it restarts itself at once (shown in the header).
+- Removing the plugin no longer waits long for an update check on an offline laptop.
+
+### Easier
+- **Patch:** the patch file in one line (*Save* turns yellow when there are changes; the rest sits
+  behind *⋯*); one *+ Add device* window with search (*Mine · Templates · Library*); every line
+  shows its MIDI notes; clear column names; overlapping addresses in red naming the other device.
+- **Quick start** on the Live tab until devices and MIDI are set up; the active patch is always
+  shown at the top; *Custom Fixtures* is now *My Fixtures*; more help texts in help mode.
 
 ### New
 - **USB DMX adapters** next to Art-Net: Enttec DMX USB Pro and compatibles, Open DMX (FTDI),

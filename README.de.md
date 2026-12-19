@@ -92,6 +92,9 @@ Reaper funktioniert ohne Umbauten:
    Moment raus, in dem es gerechnet wird, das Licht käme also zu früh. Mit der **VST3**-Version
    von Hand: Rechtsklick auf die Spur → *Track performance options* → **Prevent anticipative FX**.
 
+Neu eingerichtet? Der Tab *Live* zeigt einen **Schnellstart** mit den drei Schritten (Ausgang,
+Geräte, MIDI-Zuordnung) und Knöpfen, die dorthin führen – bis alles eingerichtet ist.
+
 Tipps:
 
 - Tippen in Eingabefelder geht nicht? Im FX-Fenster **„Send all keyboard input to plugin“** einschalten.
@@ -114,9 +117,9 @@ kann nie antworten) oder nicht verbunden (rot).
 
 ## Import aus QLC+
 
-*Patch → Patches → Aus QLC+ importieren*: Workspace (`.qxw`) auswählen – das Plugin listet die,
-die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. Der Import legt einen
-**neuen benannten Patch** mit allen Geräten an, übernimmt die **Ausgänge je Universum** (Art-Net-IP,
+*Patch → ⋯ Patch-Datei → Aus QLC+ importieren …*: ein QLC+-Projekt (`.qxw`) auswählen – das Plugin
+listet die, die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. Die `.qxw`
+wird nur gelesen, nie geschrieben. Der Import legt einen **neuen eigenen Patch** mit allen Geräten an, übernimmt die **Ausgänge je Universum** (Art-Net-IP,
 DMX USB, uDMX), ordnet Universen ohne MIDI-Kanal freie Kanäle zu und kopiert **deine eigenen
 QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
 
@@ -124,12 +127,14 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
 
 - **Kanäle** (*Patch*, ▸ vor einer Gerätezeile): alle Kanäle der Zeile mit der Note, die sie bei jedem
   Gerät steuert.
-- **Gruppen** (*Patch → Gruppen*): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
+- **Geräte einer Zeile** (▸ bei Anzahl über 1): jedes Gerät kann einen eigenen Namen bekommen
+  (z. B. *Stage Left* / *Stage Right*) und eine eigene Startadresse.
+- **Gruppen** (*Patch → Gruppen*, ganz unten – eine Profi-Funktion): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
   einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
   *MIDI-Kanal für Gruppen* (Standard 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
   `gruppe Farbe Rot = Washer:2, Strobe:1` (`@1+8` = nur Gerät 1 und 8 der Zeile).
 - Einzelne Noten funktionieren weiter: **der höhere Wert gewinnt** (HTP, wie am Lichtpult).
-- **Adress-Plan** (*Patch → Adress-Plan*): eine Zeile pro Lampe mit Startadresse (fürs Display) und
+- **Adress-Plan** (*Patch → Geräte → Adress-Plan …*, öffnet ein eigenes Fenster): eine Zeile pro Lampe mit Startadresse (fürs Display) und
   DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren oder auf A4 drucken.
 
 ## Lampentest und Art-Net-Monitor
@@ -142,6 +147,10 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   damit du zur Lampe laufen und prüfen kannst. Aufgeklappt legt pro Kanal ein *Test*-Häkchen fest, was auf
   255 geht (Standard: Dimmer und Farben – kein Strobe, kein Nebel; gespeichert in `test.txt`); alles
   andere geht auf den Ruhewert. Der Test überschreibt MIDI, Master und Blackout.
+- **Testwerte:** Im Testmodus setzen ein Fader, *0* oder *Max* einen reinen Testwert (der Fader wird
+  rot) – z. B. um einen Dimmer festzunageln, während du Farben prüfst. Testmodus aus = Testwerte weg;
+  deine normalen Overrides darunter sind wieder wie vorher. Fader zeigen ihren Zustand: gelb =
+  Override oder gesperrt, rot = Testwert.
 - **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen
   pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
   *Memory* markiert jeden Kanal, der schon einmal über 0 war – praktisch, wenn
@@ -150,6 +159,21 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   (schwache Spur bis überstrahlt), *FOCUS* (scharf in der Mitte), *SCALE ILLUM* (Rasterbeleuchtung),
   Tasten *MEMORY* / *CLEAR* und ein *CHANNEL*-Drehknopf, der rastend durch die Kanäle geht und Kanal
   und Wert im Fenster zeigt (Regler ziehen, Doppelklick = Standard; Hover oder Klick aufs Feld geht auch).
+  *DISPLAY* zeigt die Werte als DEC, % oder HEX – oder **TRACE**: alle Kanäle als eine Strahl-Kurve,
+  mit *CH / DIV* als Zoom (512 bis 16 Kanäle) und *POSITION* für den Block.
+- **Im Hintergrund laufen** (Monitor): hört weiter zu und merkt sich (*Memory*), auch wenn der Monitor
+  zu ist – zum Programmieren. Standardmäßig aus: dann kostet der Monitor auf dem Show-Laptop nichts.
+  Unter Windows kann ein anderes Art-Net-Programm auf demselben PC Unicast-Pakete verpassen,
+  solange der Monitor zuhört.
+
+## Für die Bühne gebaut
+
+- **Speichern während der Show lässt das Licht stehen:** Beim Neuladen (Patch, Fixture oder
+  Einstellungen gespeichert) behält jeder Kanal, dessen Zuordnung gleich bleibt, Wert, Override und Sperre.
+- **Konfig-Ordner kurz weg** (USB-Stick, Netz- oder Cloud-Ordner synchronisiert gerade): die letzte Show
+  läuft weiter, oben steht es rot, Änderungen kommen an, sobald die Dateien wieder da sind.
+- **Ausgabe heilt sich selbst:** Sollte das Senden je abstürzen, startet es sofort neu, und oben steht es.
+- MIDI läuft im Audio-Thread ohne Sperren; dort kann nichts die DAW blockieren oder ausbremsen.
 
 ## Das Prinzip
 
@@ -178,14 +202,16 @@ Es gilt immer das letzte Event.
 | Tab | Was |
 |---|---|
 | **Live** | Lampentest, Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
-| **Patch** | mehrere benannte Patches; Geräte hinzufügen, entfernen, umsortieren; Modus, Universum, Adresse, Anzahl |
-| **Meine Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche) |
+| **Patch** | mehrere benannte Patches; *+ Gerät hinzufügen* (eigene, Vorlagen, Bibliothek – ein Fenster mit Suche); jede Zeile zeigt ihre MIDI-Noten; Adress-Überschneidungen rot; Namen und Adressen pro Gerät |
+| **Meine Fixtures** | eigene Fixtures (Kanäle, Typen, Ruhewerte, Wertebereiche): neu, aus Vorlage, in Ordnern (z. B. pro Band), löschen, als QLC+-`.qxf` exportieren |
 | **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
 | **Art-Net-Monitor** | wer im Netz Art-Net sendet, je Universum, mit allen Kanalwerten |
 | **Einstellungen** | Node-IP und Node-Suche, MIDI-Kanal → Universum/Block, Anzeige, Konfig-Ordner |
 
 Größe (50–200 %) und Sprache stellst du oben rechts ein; die Fenstergröße am Griff unten
-rechts oder am Rand des Reaper-FX-Fensters.
+rechts oder am Rand des Reaper-FX-Fensters. **▲** klappt den Kopfbereich auf eine Zeile ein (Tabs,
+aktiver Patch, Pakete/s) – mehr Platz für den Monitor. **?** schaltet den Hilfe-Modus ein: Bereiche
+und Bedienelemente erklären sich beim Drüberfahren.
 
 ## Unterstützen
 
@@ -208,9 +234,11 @@ vorherige Version als `.bak` liegen. Zum Umziehen auf ein anderes Gerät den gan
 ```
 DMX-Bridge/
 ├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block, Ausgänge
-├── patch.dmxpatch             Standard-Patch: Name | Fixture | Universum | Startadresse
-├── patches/              weitere benannte Patches (Tour.txt, Club.txt, …)
-├── fixtures/             ein Gerätetyp pro Datei (.txt oder QLC+ .qxf)
+├── patch.dmxpatch        Standard-Patch: Name | Fixture | Universum | Startadresse
+├── patches/              weitere benannte Patches (Tour.dmxpatch, Club.dmxpatch, …)
+├── fixtures/             eigene Gerätetypen, einer pro Datei (.fixture oder QLC+ .qxf),
+│                         gern in Unterordnern (z. B. fixtures/Band XY/)
+├── export/               als QLC+-.qxf exportierte Fixtures
 ├── ui.txt                Größe, Sprache, Hz/BPM, Notenanzeige, Update-Prüfung (alle Projekte)
 ├── update-check.txt      Ergebnis der letzten Update-Prüfung
 └── reaper-notennamen/    Notennamen-Dateien für Reaper (per Knopf erzeugt)
@@ -218,7 +246,8 @@ DMX-Bridge/
 
 ### Fixtures – eigenes Textformat
 
-`fixtures/meinpar.txt` (Dateiname = Name im Patch):
+`fixtures/meinpar.fixture` (Dateiname = Name im Patch; ältere Versionen nutzten `.txt`, die werden
+einmal umbenannt):
 
 ```
 name = Mein PAR
@@ -271,7 +300,8 @@ Washer Q | meine_washer    | 0 | 105 | modus=8 Channel   ← Modus einer .qxf
 ```
 
 Optionale Spalten: `modus=…` (oder einfach der Modusname), `anzahl=n` (oder `x12`),
-`abstand=n` (Adressabstand, Standard = Kanalanzahl).
+`abstand=n` (Adressabstand, Standard = Kanalanzahl), `namen=Stage Left, Stage Right` und
+`adressen=1, 40` (eigener Name / eigene Startadresse je Gerät der Zeile, `-` = am Stück).
 
 Ein Fixture der Form `lib:<hersteller_modell>` (z. B. `lib:eurolite_led_par_56`) kommt
 direkt aus der eingebauten Bibliothek – *Fixture-Bibliothek → Zum Patch hinzufügen*
@@ -279,12 +309,12 @@ macht das für dich, Bibliotheks-Fixtures müssen also nicht nach `fixtures/` ko
 werden. In *Meine Fixtures* kopieren lohnt sich nur, wenn du sie ändern willst.
 
 **Mehrere Patches:** Neben `patch.dmxpatch` kannst du benannte Patches in `patches/` anlegen
-(*Patch → Patches*: neu, speichern unter, umbenennen, löschen). Jede Plugin-Instanz merkt
+(*Patch → ⋯ Patch-Datei*: neu, speichern unter, umbenennen, löschen). Jede Plugin-Instanz merkt
 sich ihren aktiven Patch im DAW-Projekt – verschiedene Songs oder Projekte können also
 verschiedene Patches nutzen.
 
-Die `generic_*`-Vorlagen in `fixtures/` installiert und aktualisiert das Plugin selbst;
-zum Ändern eine Kopie speichern (der Editor macht das automatisch).
+Die Generic-Vorlagen (Dimmer, PARs, Wall Washer, Moving Head) sind eingebaut und keine Dateien in
+`fixtures/`; *Meine Fixtures → Aus Vorlage …* macht eine eigene Kopie, die du ändern kannst.
 
 Fehler (Tippfehler, Überschneidungen, Geräte ohne MIDI-Zuordnung) zeigt das Plugin
 gelb/rot an. Es stürzt deswegen nicht ab, und die restliche Konfiguration läuft weiter.

@@ -374,6 +374,7 @@ const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
     ("Hinweise zur Konfiguration", "Configuration notes", "Was beim Laden der Dateien aufgefallen ist: Fehler (rot), Warnungen (gelb), Infos.", "What came up while loading the files: errors (red), warnings (yellow), info."),
     ("Stand der gespeicherten Datei", "Saved file status", "Was gerade gespeichert ist und gilt – ungespeicherte Änderungen oben noch nicht.", "What is saved and in effect right now – unsaved changes above not yet."),
     ("Über", "About", "Version, Lizenz und Links.", "Version, licence and links."),
+    ("Schnellstart", "Quick start", "Die drei Schritte bis zum ersten Licht. Verschwindet, sobald alles eingerichtet ist.", "The three steps to the first light. Goes away once everything is set up."),
 ];
 
 fn section_help_text(title: &str) -> Option<&'static str> {
@@ -880,6 +881,10 @@ fn header_rows(
     let errors = shared.send_errors.load(Relaxed);
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
+        if let Some(s) = show {
+            ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", patch_display_name(&s.patch_name))).strong());
+            ui.label("·");
+        }
         ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
         ui.label("·");
         ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
@@ -1014,6 +1019,50 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     }
 }
 
+/// For newcomers: until devices are patched and a MIDI channel is mapped, the Live tab shows
+/// the three steps with buttons that lead there
+fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
+    let has_devices = !show.patch.is_empty();
+    let has_midi = show.midi.iter().any(|m| m.is_some());
+    if has_devices && has_midi {
+        return;
+    }
+    // Art-Net to broadcast is the default, so an output is always there – say where it goes
+    let out = if show.outputs.is_empty() {
+        tf!("Art-Net an {}", "Art-Net to {}", show.artnet_ip)
+    } else {
+        tf!("{} Ausgang/Ausgänge eingerichtet", "{} output(s) set up", show.outputs.len())
+    };
+    section(ui, t("Schnellstart", "Quick start"), |ui| {
+        let step = |ui: &mut egui::Ui, done: bool, n: u8, text: &str| {
+            let mark = if done { "✔" } else { "○" };
+            let col = if done { GREEN } else { YELLOW };
+            ui.label(RichText::new(format!("{mark} {n}.")).strong().color(col));
+            ui.label(text);
+        };
+        egui::Grid::new("quickstart").num_columns(3).spacing([10.0, 8.0]).show(ui, |ui| {
+            step(ui, true, 1, &tf!("Ausgang: {out} – ändern unter Einstellungen", "Output: {out} – change it in Settings"));
+            if ui.button(t("Einstellungen …", "Settings …")).clicked() {
+                st.tab = Tab::Settings;
+            }
+            ui.end_row();
+            step(ui, has_devices, 2, t("Geräte hinzufügen: welche Lampen wo hängen", "Add devices: which fixtures hang where"));
+            if ui.button(t("+ Gerät hinzufügen …", "+ Add device …")).clicked() {
+                st.tab = Tab::Patch;
+                st.add_win = true;
+            }
+            ui.end_row();
+            step(ui, has_midi, 3, t("MIDI-Kanal einem Universum zuordnen: dann spielen Noten das Licht", "Map a MIDI channel to a universe: then notes play the light"));
+            if ui.button(t("MIDI-Zuordnung …", "MIDI mapping …")).clicked() {
+                st.tab = Tab::Settings;
+            }
+            ui.end_row();
+        });
+        hint(ui, t("Verschwindet von selbst, sobald Geräte und MIDI eingerichtet sind.", "Goes away by itself once devices and MIDI are set up."));
+    });
+    ui.add_space(6.0);
+}
+
 /// Things that must be seen during a show: config not readable (old show keeps running),
 /// sender restarted after a crash
 fn live_alerts(ui: &mut egui::Ui, shared: &Shared) {
@@ -1067,6 +1116,9 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
                 ui.colored_label(RED, "⚠");
             }
             live_alerts(ui, shared);
+            if let Some(s) = show {
+                ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", patch_display_name(&s.patch_name))).strong());
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 tab_buttons(ui, shared, st);
             });
@@ -1233,7 +1285,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     let tabs = [
         (Tab::Live, "Live", false),
         (Tab::Patch, "Patch", patch_dirty),
-        (Tab::Fixtures, t("Eigene Fixtures", "Custom Fixtures"), fx_dirty),
+        (Tab::Fixtures, t("Meine Fixtures", "My Fixtures"), fx_dirty),
         (Tab::Library, t("Fixture-Bibliothek", "Fixture Library"), false),
         (Tab::Monitor, t("Art-Net-Monitor", "Art-Net Monitor"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
@@ -1256,7 +1308,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
             let tip = match tab {
                 Tab::Live => t("Live: was gerade rausgeht, Fader zum Übersteuern, Gerätetest.", "Live: what goes out right now, faders to override, fixture test."),
                 Tab::Patch => t("Patch: welche Geräte wo hängen – und welche Note was steuert.", "Patch: which fixtures hang where – and which note drives what."),
-                Tab::Fixtures => t("Eigene Fixtures: eigene Gerätetypen anlegen und bearbeiten.", "Custom Fixtures: create and edit your own fixture types."),
+                Tab::Fixtures => t("Meine Fixtures: eigene Gerätetypen anlegen, aus Vorlagen ableiten, in Ordner sortieren.", "My Fixtures: create your own fixture types, derive them from templates, sort them into folders."),
                 Tab::Library => t("Fixture-Bibliothek: fertige Gerätetypen suchen und übernehmen.", "Fixture Library: find ready-made fixture types and take them over."),
                 Tab::Monitor => t("Art-Net-Monitor: was im Netz gesendet wird, als Oszilloskop.", "Art-Net Monitor: what is sent on the network, as an oscilloscope."),
                 Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
@@ -1276,6 +1328,8 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
 fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output_on: bool, st: &mut UiState) {
     let bpm = st.prefs.bpm;
     let fmt = st.prefs.notes;
+
+    quick_start(ui, show, st);
 
     let problems: Vec<_> = show.messages.iter().filter(|m| m.level != Level::Info).collect();
     if !problems.is_empty() {
@@ -4218,7 +4272,7 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                         _ => "–".into(),
                     };
                     ui.label(RichText::new(note).monospace().color(YELLOW));
-                    if ui.button(t("Gruppe entfernen", "Remove group")).clicked() {
+                    if helped(ui.button(t("Gruppe entfernen", "Remove group")), "Löscht diese Gruppe (die Kanäle selbst bleiben).", "Deletes this group (the channels themselves stay).").clicked() {
                         remove = Some(gi);
                     }
                 });
@@ -4324,7 +4378,7 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                     .desired_width(200.0),
             );
             let ok = !st.grp_new_name.trim().is_empty() && st.groups.len() < BLOCK_SIZE;
-            if ui.add_enabled(ok, egui::Button::new(t("+ Neue Gruppe", "+ New group"))).clicked() {
+            if helped(ui.add_enabled(ok, egui::Button::new(t("+ Neue Gruppe", "+ New group"))), "Legt eine Gruppe an: eine Note auf dem Gruppen-Kanal steuert alle ihre Kanäle.", "Creates a group: one note on the group channel drives all its channels.").clicked() {
                 st.groups.push(config::Group {
                     name: st.grp_new_name.trim().to_string(),
                     members: Vec::new(),
@@ -4548,7 +4602,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
     .show(ui.ctx(), |ui| {
         let rows = plan_rows(show);
         ui.horizontal_wrapped(|ui| {
-            if ui.button(t("Als Text kopieren", "Copy as text")).clicked() {
+            if helped(ui.button(t("Als Text kopieren", "Copy as text")), "Kopiert den Adress-Plan als Text in die Zwischenablage.", "Copies the address plan as text to the clipboard.").clicked() {
                 ui.ctx().copy_text(plan_text(&rows));
             }
             if ui
@@ -5575,7 +5629,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 });
             });
         }
-        if ui.button(t("+ Kanal", "+ Channel")).clicked() {
+        if helped(ui.button(t("+ Kanal", "+ Channel")), "Hängt einen Kanal hinten an.", "Adds a channel at the end.").clicked() {
             fx.channels.push(FixtureChannel {
                 kind: ChanKind::Other,
                 label: tf!("Kanal {}", "Channel {}", fx.channels.len() + 1),
@@ -5752,7 +5806,7 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
     if let Some(k) = remove {
         ch.caps.remove(k);
     }
-    if ui.button(t("+ Bereich", "+ Range")).clicked() {
+    if helped(ui.button(t("+ Bereich", "+ Range")), "Ein Wertebereich mit Bedeutung, z. B. 0–9 = weiß, 10–19 = rot.", "A value range with a meaning, e.g. 0–9 = white, 10–19 = red.").clicked() {
         let start = ch.caps.iter().map(|c| c.max as u16 + 1).max().unwrap_or(0).min(255) as u8;
         ch.caps.push(Capability {
             min: start,
@@ -5991,7 +6045,7 @@ fn library_detail(
         ui.label(t("Startadresse", "Start address"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512));
-            if ui.button(t("nächste freie", "next free")).clicked() {
+            if helped(ui.button(t("nächste freie", "next free")), "Setzt die erste freie Adresse im Universum, an der das Gerät Platz hat.", "Sets the first free address in the universe where the device fits.").clicked() {
                 st.lib_address = show.next_free_address(&st.patch, st.lib_universe, len).unwrap_or(1);
             }
         });
@@ -6059,7 +6113,7 @@ fn library_detail(
             );
         }
         if ui
-            .button(t("In Eigene Fixtures kopieren", "Copy to Custom Fixtures"))
+            .button(t("In Meine Fixtures kopieren", "Copy to My Fixtures"))
             .on_hover_text(t(
                 "Nur nötig, wenn du das Fixture anpassen willst.",
                 "Only needed if you want to modify the fixture.",
@@ -6321,7 +6375,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.checkbox(&mut s.cc_input, t("als Werte annehmen (Fades)", "accept as values (fades)"));
                     ui.end_row();
                 });
-                if ui.button(t("Alles auf Standard", "Reset all to default")).clicked() {
+                if helped(ui.button(t("Alles auf Standard", "Reset all to default")), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
                     *ip_text = "255.255.255.255".into();
                     s.artnet_port = 6454;
                     s.refresh_hz = 40.0;
@@ -6345,7 +6399,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     if let Some(s) = st.settings.as_mut() {
         section(ui, t("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block"), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(t("Standard-Zuordnung", "Default mapping")).clicked() {
+                if helped(ui.button(t("Standard-Zuordnung", "Default mapping")), "MIDI-Kanal 1–4 → Universum 0, Blöcke 1–4 usw.", "MIDI channels 1–4 → universe 0, blocks 1–4 and so on.").clicked() {
                     s.midi = config::default_midi_map();
                 }
                 ui.separator();
@@ -6442,7 +6496,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 report(st, shared, r);
             }
         }
-        if ui.add_enabled(dirty, egui::Button::new(t("Verwerfen", "Discard"))).clicked() {
+        if ui.add_enabled(dirty, egui::Button::new(t("Änderungen verwerfen", "Discard changes"))).clicked() {
             let s = show.settings();
             st.ip_text = s.artnet_ip.to_string();
             st.settings = Some(s.clone());
@@ -6527,7 +6581,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
         section(&mut cols[1], t("Konfig-Ordner", "Config folder"), |ui| {
             ui.add(egui::TextEdit::singleline(dir_edit).desired_width(f32::INFINITY));
             ui.horizontal_wrapped(|ui| {
-                if ui.button(t("Übernehmen", "Apply")).clicked() {
+                if helped(ui.button(t("Übernehmen", "Apply")), "Benutzt diesen Ordner für Konfiguration, Patches und Fixtures.", "Uses this folder for configuration, patches and fixtures.").clicked() {
                     dir_action = Some(1);
                 }
                 if ui.button(t("Standard", "Default")).clicked() {
@@ -6536,12 +6590,12 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 if ui.button(t("Ordner öffnen", "Open folder")).clicked() {
                     dir_action = Some(3);
                 }
-                if ui.button(t("Neu laden", "Reload")).clicked() {
+                if helped(ui.button(t("Neu laden", "Reload")), "Liest alle Dateien neu ein (das Licht bleibt stehen).", "Reads all files again (the light stays as it is).").clicked() {
                     dir_action = Some(4);
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.button(t("Alle auf Ruhewert", "All to rest value")).clicked() {
+                if helped(ui.button(t("Alle auf Ruhewert", "All to rest value")), "Setzt alle Kanäle sofort auf ihren Ruhewert – wie Note-Off für alles.", "Puts every channel to its resting value at once – like note-off for everything.").clicked() {
                     dir_action = Some(5);
                 }
                 if ui

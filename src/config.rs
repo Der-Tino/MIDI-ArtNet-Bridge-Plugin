@@ -1053,8 +1053,8 @@ pub fn migrate_files(dir: &Path) -> Vec<String> {
     }
     if removed > 0 {
         msgs.push(tf!(
-            "{removed} unveränderte Vorlage(n) aus fixtures/ entfernt – sie sind jetzt eingebaut (Eigene Fixtures → „Aus Vorlage …“)",
-            "{removed} unchanged template(s) removed from fixtures/ – they are built in now (Custom Fixtures → “From template …”)"
+            "{removed} unveränderte Vorlage(n) aus fixtures/ entfernt – sie sind jetzt eingebaut (Meine Fixtures → „Aus Vorlage …“)",
+            "{removed} unchanged template(s) removed from fixtures/ – they are built in now (My Fixtures → “From template …”)"
         ));
     }
     for (_, p) in fixture_files(dir) {

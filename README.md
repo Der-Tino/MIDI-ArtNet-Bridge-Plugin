@@ -118,7 +118,7 @@ answer) or not connected (red).
 finds in Documents, Desktop and Downloads) or paste its path. The import creates a **new named
 patch** with all devices, takes over the **outputs per universe** (Art-Net IP, DMX USB, uDMX),
 maps free MIDI channels to universes that have none yet and copies **your own QLC+ fixtures**
-into *Custom Fixtures*. Scenes and chasers have no counterpart – the show lives as MIDI in your DAW.
+into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as MIDI in your DAW.
 
 ## Groups and the address plan
 
@@ -178,7 +178,7 @@ each block). Poly aftertouch changes a held note. The latest event wins.
 |---|---|
 | **Live** | fixture test, stage view with live colours and strobe, a fader per channel, strobe calculator (Hz/BPM) |
 | **Patch** | several named patches; add, remove and reorder devices; mode, universe, address, count |
-| **Custom Fixtures** | create and edit your own fixtures (channels, types, rest values, value ranges) |
+| **My Fixtures** | create and edit your own fixtures (channels, types, rest values, value ranges) |
 | **Fixture Library** | ~1800 fixtures by manufacturer, searchable; add straight to the patch |
 | **Art-Net Monitor** | who sends Art-Net on the network, per universe, with all channel values |
 | **Settings** | node IP and node search, MIDI channel → universe/block, display, config folder |

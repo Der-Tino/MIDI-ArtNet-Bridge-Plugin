@@ -118,7 +118,7 @@ kann nie antworten) oder nicht verbunden (rot).
 die es in Dokumente, Desktop und Downloads findet – oder den Pfad einfügen. Der Import legt einen
 **neuen benannten Patch** mit allen Geräten an, übernimmt die **Ausgänge je Universum** (Art-Net-IP,
 DMX USB, uDMX), ordnet Universen ohne MIDI-Kanal freie Kanäle zu und kopiert **deine eigenen
-QLC+-Fixtures** nach *Eigene Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
+QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – die Show liegt als MIDI in der DAW.
 
 ## Gruppen und Adress-Plan
 
@@ -179,7 +179,7 @@ Es gilt immer das letzte Event.
 |---|---|
 | **Live** | Lampentest, Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
 | **Patch** | mehrere benannte Patches; Geräte hinzufügen, entfernen, umsortieren; Modus, Universum, Adresse, Anzahl |
-| **Eigene Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche) |
+| **Meine Fixtures** | eigene Fixtures anlegen und bearbeiten (Kanäle, Typen, Ruhewerte, Wertebereiche) |
 | **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
 | **Art-Net-Monitor** | wer im Netz Art-Net sendet, je Universum, mit allen Kanalwerten |
 | **Einstellungen** | Node-IP und Node-Suche, MIDI-Kanal → Universum/Block, Anzeige, Konfig-Ordner |
@@ -276,7 +276,7 @@ Optionale Spalten: `modus=…` (oder einfach der Modusname), `anzahl=n` (oder `x
 Ein Fixture der Form `lib:<hersteller_modell>` (z. B. `lib:eurolite_led_par_56`) kommt
 direkt aus der eingebauten Bibliothek – *Fixture-Bibliothek → Zum Patch hinzufügen*
 macht das für dich, Bibliotheks-Fixtures müssen also nicht nach `fixtures/` kopiert
-werden. In *Eigene Fixtures* kopieren lohnt sich nur, wenn du sie ändern willst.
+werden. In *Meine Fixtures* kopieren lohnt sich nur, wenn du sie ändern willst.
 
 **Mehrere Patches:** Neben `patch.dmxpatch` kannst du benannte Patches in `patches/` anlegen
 (*Patch → Patches*: neu, speichern unter, umbenennen, löschen). Jede Plugin-Instanz merkt

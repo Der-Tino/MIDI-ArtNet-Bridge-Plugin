@@ -4342,14 +4342,6 @@ fn line_channels(show: &Show, e: &PatchEntry) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// "K1 · N2" for a slot
-fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
-    match show.midi_for(universe, slot) {
-        Some((ch, n)) => format!("MIDI {} · N{}", ch + 1, n),
-        None => "–".into(),
-    }
-}
-
 /// Devices of one patch line (amount > 1): each with its own name (e.g. Stage Left) and,
 /// if wanted, its own start address – kept in the patch
 fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize) {

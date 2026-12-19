@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self, Color32, RichText};
-use nih_plug_egui::{create_egui_editor, widgets::ParamSlider};
+use nih_plug_egui::create_egui_editor;
 
 use crate::artnet;
 use crate::config::{
@@ -281,7 +281,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             if let Some(s) = &show {
                 sync_with_show(st, s);
             }
-            let master = master_value(&params);
+            let master = master_value(&shared);
 
             HELP.store(st.prefs.help, Relaxed);
             crate::monitor::set_background(st.prefs.monitor_background);
@@ -312,8 +312,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     .auto_shrink([false, false])
                     .enable_scrolling(!wheel_lock)
                     .show(ui, |ui| match st.tab {
-                        Tab::Live => live_tab(ui, show, &shared, master, params.output_enabled.value(), st),
-                        Tab::Monitor => monitor_tab(ui, show, &shared, master, params.output_enabled.value(), st),
+                        Tab::Live => live_tab(ui, show, &shared, master, shared.out_on.load(Relaxed), st),
+                        Tab::Monitor => monitor_tab(ui, show, &shared, master, shared.out_on.load(Relaxed), st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
@@ -611,14 +611,23 @@ fn text_on(bg: Color32) -> Color32 {
     }
 }
 
-fn master_value(params: &BridgeParams) -> f32 {
-    if params.blackout.value() {
-        0.0
-    } else {
-        params.master.value().clamp(0.0, 1.0)
+fn master_value(shared: &Shared) -> f32 {
+    shared.effective_master()
+}
+
+/// A switch that acts at once through `shared` and also sets the host parameter (for saving
+/// and automation) – works even while the host isn't applying parameter changes
+fn live_toggle(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, live: &std::sync::atomic::AtomicBool, label: &str) {
+    let mut v = live.load(Relaxed);
+    if ui.checkbox(&mut v, label).changed() {
+        live.store(v, Relaxed);
+        setter.begin_set_parameter(p);
+        setter.set_parameter(p, v);
+        setter.end_set_parameter(p);
     }
 }
 
+#[allow(dead_code)]
 fn toggle(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, label: &str) {
     let mut v = p.value();
     if ui.checkbox(&mut v, label).changed() {
@@ -861,13 +870,28 @@ fn header_rows(
                 egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
                     helped(ui.label("Master"), "Gesamthelligkeit aller Dimmer-Kanäle.", "Overall level of all dimmer channels.");
-                    ui.add(ParamSlider::for_param(&params.master, setter).with_width(110.0));
-                    toggle(ui, setter, &params.blackout, "Blackout");
-                    toggle(ui, setter, &params.output_enabled, t("Ausgabe", "Output"));
+                    // the switches act at once (shared); the host parameter follows for saving/automation
+                    let mut m = shared.master();
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut m, 0.0..=1.0)
+                                .show_value(true)
+                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                                .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)),
+                        )
+                        .changed()
+                    {
+                        shared.set_master(m);
+                        setter.begin_set_parameter(&params.master);
+                        setter.set_parameter(&params.master, m);
+                        setter.end_set_parameter(&params.master);
+                    }
+                    live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
+                    live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
                     // short notice right next to the switch – no extra header line
-                    if !params.output_enabled.value() {
+                    if !shared.out_on.load(Relaxed) {
                         ui.colored_label(YELLOW, t("aus – nichts wird gesendet", "off – nothing is sent"));
-                    } else if params.blackout.value() {
+                    } else if shared.blackout_on.load(Relaxed) {
                         ui.colored_label(RED, t("BLACKOUT aktiv", "BLACKOUT active"));
                     }
                 },
@@ -1098,13 +1122,13 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             top_right_controls(ui, params, shared, st);
             ui.add_space(12.0);
             // what goes out
-            let out_on = params.output_enabled.value();
+            let out_on = shared.out_on.load(Relaxed);
             let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
             let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
             if !out_on {
                 ui.colored_label(YELLOW, t("Ausgabe aus", "Output off"));
             } else {
-                if params.blackout.value() {
+                if shared.blackout_on.load(Relaxed) {
                     ui.colored_label(RED, "BLACKOUT");
                 }
                 if usb_ok {

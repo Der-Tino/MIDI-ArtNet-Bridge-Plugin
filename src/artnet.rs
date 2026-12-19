@@ -174,7 +174,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
 
         // ---- Senden ----
         let mut failed = false;
-        let enabled = params.output_enabled.value();
+        let enabled = shared.out_on.load(Relaxed);
         usb.set_paused(!enabled);
         shared.expire_test();
         shared.clear_group_overrides();
@@ -185,11 +185,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             let _ = crate::monitor::touch();
         }
         if enabled {
-            let master = if params.blackout.value() {
-                0.0
-            } else {
-                params.master.value().clamp(0.0, 1.0)
-            };
+            let master = shared.effective_master();
 
             for b in 0..MAX_BUFS {
                 if !shared.buf_active[b].load(Relaxed) {

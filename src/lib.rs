@@ -33,6 +33,8 @@ pub struct DmxBridge {
     params: Arc<BridgeParams>,
     shared: Arc<Shared>,
     sender: Option<artnet::Sender>,
+    /// parameter values last passed on to `shared` (output, blackout, master)
+    seen: (bool, bool, f32),
 }
 
 #[derive(Params)]
@@ -86,6 +88,7 @@ impl Default for DmxBridge {
             params: Arc::new(BridgeParams::default()),
             shared: Arc::new(Shared::default()),
             sender: None,
+            seen: (true, false, 1.0),
         }
     }
 }
@@ -152,6 +155,11 @@ impl Plugin for DmxBridge {
                 let _ = r.prevent_anticipative();
             }
         }
+        // the project's saved switch positions are loaded now: take them over
+        self.seen = (self.params.output_enabled.value(), self.params.blackout.value(), self.params.master.value());
+        self.shared.out_on.store(self.seen.0, std::sync::atomic::Ordering::Relaxed);
+        self.shared.blackout_on.store(self.seen.1, std::sync::atomic::Ordering::Relaxed);
+        self.shared.set_master(self.seen.2);
         // Projekt-State (Konfig-Ordner) ist jetzt geladen → neu einlesen
         self.shared
             .reload_request
@@ -171,6 +179,22 @@ impl Plugin for DmxBridge {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        // host automation / parameter changes → the live switches (only when they really change,
+        // so a click in the window isn't undone by a stale parameter)
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let now = (self.params.output_enabled.value(), self.params.blackout.value(), self.params.master.value());
+            if now.0 != self.seen.0 {
+                self.shared.out_on.store(now.0, Relaxed);
+            }
+            if now.1 != self.seen.1 {
+                self.shared.blackout_on.store(now.1, Relaxed);
+            }
+            if now.2 != self.seen.2 {
+                self.shared.set_master(now.2);
+            }
+            self.seen = now;
+        }
         if context.transport().playing {
             if let Some(r) = self.shared.reaper.get() {
                 r.check_live();

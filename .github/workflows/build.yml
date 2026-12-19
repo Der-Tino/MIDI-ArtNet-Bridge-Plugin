@@ -103,12 +103,11 @@ jobs:
           - name: macos-intel
             os: macos-15-intel
     name: ${{ matrix.name }}
-    # macOS only for full releases (a release tag without alpha/beta/rc), not for every push or beta
+    # macOS only for release candidates and full releases, not for every push or beta
     if: >-
       (github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/v')) &&
       !contains(github.event.inputs.release_tag || github.ref_name, 'alpha') &&
-      !contains(github.event.inputs.release_tag || github.ref_name, 'beta') &&
-      !contains(github.event.inputs.release_tag || github.ref_name, 'rc')
+      !contains(github.event.inputs.release_tag || github.ref_name, 'beta')
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     env:

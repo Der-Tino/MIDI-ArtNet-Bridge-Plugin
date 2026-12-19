@@ -486,6 +486,9 @@ pub struct Show {
     pub types: Vec<TypeInfo>,
     /// Universum → 512 Slots → (Fixture-Index, Kanal-Index)
     slots: HashMap<u16, Vec<Option<(usize, usize)>>>,
+    /// own notes from the patch: (MIDI channel, note) → (universe, slot) and back
+    pub note_slot: HashMap<(u8, u8), (u16, usize)>,
+    pub slot_note: HashMap<(u16, usize), (u8, u8)>,
 }
 
 /// Eine Zeile aus patch.txt
@@ -504,6 +507,30 @@ pub struct PatchEntry {
     pub labels: Vec<String>,
     /// own start address per device of the line; None = in a row after the previous one
     pub addresses: Vec<Option<u16>>,
+    /// own MIDI notes for single channels (instead of the note that follows from the address)
+    pub notes: Vec<NoteOverride>,
+}
+
+/// One channel of one device of a patch line, played by a chosen MIDI note
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteOverride {
+    /// device of the line, 0-based
+    pub device: u16,
+    /// channel of the fixture mode, 0-based
+    pub channel: u16,
+    /// MIDI channel, 0-based
+    pub midi_ch: u8,
+    pub note: u8,
+}
+
+impl PatchEntry {
+    /// Own note for channel `c` of device `k`, if one is set
+    pub fn note_override(&self, k: usize, c: usize) -> Option<(u8, u8)> {
+        self.notes
+            .iter()
+            .find(|o| o.device as usize == k && o.channel as usize == c)
+            .map(|o| (o.midi_ch, o.note))
+    }
 }
 
 impl PatchEntry {
@@ -841,6 +868,8 @@ impl Show {
             patch_file: "patch.txt".into(),
             types: Vec::new(),
             slots: HashMap::new(),
+            note_slot: HashMap::new(),
+            slot_note: HashMap::new(),
         }
     }
 
@@ -873,7 +902,17 @@ impl Show {
     }
 
     /// Welche MIDI-Kanal/Note-Kombination steuert diesen Slot? (Kanal 0-basiert)
+    /// An own note from the patch wins; a note taken by another slot no longer drives its
+    /// own one.
     pub fn midi_for(&self, universe: u16, slot: usize) -> Option<(u8, u8)> {
+        if let Some(&x) = self.slot_note.get(&(universe, slot)) {
+            return Some(x);
+        }
+        self.default_midi_for(universe, slot).filter(|d| !self.note_slot.contains_key(d))
+    }
+
+    /// The note that follows from the MIDI mapping alone (no own notes)
+    pub fn default_midi_for(&self, universe: u16, slot: usize) -> Option<(u8, u8)> {
         self.midi.iter().enumerate().find_map(|(ch, t)| match t {
             Some(t) if t.universe == universe && t.block as usize == slot / BLOCK_SIZE => {
                 Some((ch as u8, (slot % BLOCK_SIZE) as u8))
@@ -974,6 +1013,20 @@ pub fn load_show(dir: &Path, patch_name: &str) -> Show {
 
     validate(&mut show);
     validate_groups(&mut show);
+    // own notes only work in universes that have a MIDI channel (that is where the buffers are)
+    let mapped: Vec<u16> = show.midi.iter().flatten().map(|m| m.universe).collect();
+    let mut lost: Vec<u16> = show.slot_note.keys().map(|k| k.0).filter(|u| !mapped.contains(u)).collect();
+    lost.sort_unstable();
+    lost.dedup();
+    for u in lost {
+        show.msg(
+            Level::Warn,
+            tf!(
+                "Eigene MIDI-Noten in Universum {u} wirken nicht – diesem Universum ist kein MIDI-Kanal zugeordnet (Einstellungen)",
+                "Own MIDI notes in universe {u} have no effect – no MIDI channel is mapped to that universe (Settings)"
+            ),
+        );
+    }
     let info = tf!(
         "{n_types} Fixture-Typen, {} Geräte gepatcht",
         "{n_types} fixture types, {} devices patched",
@@ -1821,6 +1874,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut shared: Vec<u16> = Vec::new();
         let mut labels: Vec<String> = Vec::new();
         let mut addresses: Vec<Option<u16>> = Vec::new();
+        let mut notes: Vec<NoteOverride> = Vec::new();
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -1842,6 +1896,30 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                             .split(',')
                             .map(|x| x.trim().parse::<u16>().ok().filter(|a| (1..=DMX_SIZE as u16).contains(a)))
                             .collect();
+                    }
+                    // own notes: device.channel=MIDI channel:note, e.g. "1.2=1:40, 2.2=1:41"
+                    "noten" | "notes" => {
+                        for item in v.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                            let parsed = item.split_once('=').and_then(|(l, r)| {
+                                let (d, c) = l.trim().split_once('.')?;
+                                let (mc, n) = r.trim().split_once(':')?;
+                                let d = d.trim().parse::<u16>().ok().filter(|x| *x >= 1)?;
+                                let c = c.trim().parse::<u16>().ok().filter(|x| *x >= 1)?;
+                                let mc = mc.trim().parse::<u8>().ok().filter(|x| (1..=16).contains(x))?;
+                                let n = n.trim().parse::<u8>().ok().filter(|x| *x < 128)?;
+                                Some(NoteOverride { device: d - 1, channel: c - 1, midi_ch: mc - 1, note: n })
+                            });
+                            match parsed {
+                                Some(o) => notes.push(o),
+                                None => show.msg(
+                                    Level::Error,
+                                    tf!(
+                                        "patch.txt Zeile {ln}: Note '{item}' ungültig (Gerät.Kanal=MIDI-Kanal:Note)",
+                                        "patch.txt line {ln}: note '{item}' invalid (device.channel=MIDI channel:note)"
+                                    ),
+                                ),
+                            }
+                        }
                     }
                     "gemeinsam" | "shared" => {
                         shared = v
@@ -1873,6 +1951,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             shared,
             labels: labels.clone(),
             addresses: addresses.clone(),
+            notes: notes.clone(),
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -1933,6 +2012,25 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                     tf!("patch.txt Zeile {ln}: '{name}' ({len} Kanäle ab {addr}) endet bei {last} > 512", "patch.txt line {ln}: '{name}' ({len} channels from {addr}) ends at {last} > 512"),
                 );
                 break;
+            }
+            for o in notes.iter().filter(|o| o.device as usize == i && (o.channel as usize) < len) {
+                let slot = addr - 1 + o.channel as usize;
+                let key = (o.midi_ch, o.note);
+                if let Some(&(u2, s2)) = show.note_slot.get(&key) {
+                    show.msg(
+                        Level::Error,
+                        tf!(
+                            "patch.txt Zeile {ln}: MIDI {}·Note {} ist schon vergeben (U{u2} DMX {})",
+                            "patch.txt line {ln}: MIDI {}·note {} is already taken (U{u2} DMX {})",
+                            o.midi_ch + 1,
+                            o.note,
+                            s2 + 1
+                        ),
+                    );
+                    continue;
+                }
+                show.note_slot.insert(key, (universe, slot));
+                show.slot_note.insert((universe, slot), key);
             }
             show.fixtures.push(PatchedFixture {
                 name,
@@ -2203,6 +2301,15 @@ pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Gr
         let labels: Vec<String> = e.labels.iter().take(e.count).map(|l| l.replace([',', '|'], ";").trim().to_string()).collect();
         if labels.iter().any(|l| !l.is_empty()) {
             line.push_str(&format!(" | {}={}", t("namen", "names"), labels.join(", ")));
+        }
+        let own_notes: Vec<String> = e
+            .notes
+            .iter()
+            .filter(|o| (o.device as usize) < e.count.max(1))
+            .map(|o| format!("{}.{}={}:{}", o.device + 1, o.channel + 1, o.midi_ch + 1, o.note))
+            .collect();
+        if !own_notes.is_empty() {
+            line.push_str(&format!(" | {}={}", t("noten", "notes"), own_notes.join(", ")));
         }
         let addrs: Vec<Option<u16>> = e.addresses.iter().take(e.count).copied().collect();
         if addrs.iter().any(|a| a.is_some()) {
@@ -2519,6 +2626,10 @@ pub struct UiPrefs {
     pub help: bool,
     /// Art-Net monitor keeps listening and remembering while not shown (off: costs nothing)
     pub monitor_background: bool,
+    /// show the pro features (groups)
+    pub advanced: bool,
+    /// fader values in the Live tab: 0 DEC, 1 %, 2 HEX
+    pub value_fmt: u8,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2566,6 +2677,8 @@ impl Default for UiPrefs {
             header_full: true,
             help: false,
             monitor_background: false,
+            advanced: false,
+            value_fmt: 0,
         }
     }
 }
@@ -2630,6 +2743,14 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 p.monitor_background = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true")
             }
             "help" | "hilfe" => p.help = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
+            "advanced" | "erweitert" => p.advanced = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
+            "values" | "werte" => {
+                p.value_fmt = match v.as_str() {
+                    "percent" | "prozent" => 1,
+                    "hex" => 2,
+                    _ => 0,
+                }
+            }
             "display" | "anzeige" => {
                 p.scope_display = match v.as_str() {
                     "percent" | "prozent" => 1,
@@ -2702,7 +2823,11 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          # help mode: on = hovering things explains them\n\
          help = {}\n\
          # Art-Net monitor keeps listening and remembering in the background: on / off\n\
-         monitor_background = {}\n",
+         monitor_background = {}\n\
+         # pro features (groups): on / off\n\
+         advanced = {}\n\
+         # fader values in the Live tab: dec, percent or hex\n\
+         values = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2745,6 +2870,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         if p.header_full { "full" } else { "compact" },
         if p.help { "on" } else { "off" },
         if p.monitor_background { "on" } else { "off" },
+        if p.advanced { "on" } else { "off" },
+        ["dec", "percent", "hex"][p.value_fmt.min(2) as usize],
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

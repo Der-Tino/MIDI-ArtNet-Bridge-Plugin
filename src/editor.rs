@@ -112,6 +112,8 @@ struct UiState {
     /// fixture editor works on an own copy made from patch line .0 (fixture .1); once saved
     /// as .2 the line uses the copy
     fx_retarget: Option<(usize, String, String)>,
+    /// patch lines (by name) whose note matrix is in „custom notes“ mode
+    notes_edit: std::collections::HashSet<String>,
     /// last removed patch line (patch name, index, line) – for “Undo”
     patch_removed: Option<(String, usize, PatchEntry)>,
     /// since when (ui time) the monitor has been listening without any packet from the network
@@ -790,7 +792,7 @@ fn midi_range_text(show: &Show, f: &PatchedFixture, fmt: NoteFmt) -> String {
         show.midi_for(f.universe, f.slot(last)),
     ) {
         (Some((c1, n1)), Some((c2, n2))) if c1 == c2 => {
-            tf!("CH {} · Noten {}", "CH {} · notes {}", c1 + 1, note_range(fmt, n1, n2))
+            tf!("MIDI {} · Noten {}", "MIDI {} · notes {}", c1 + 1, note_range(fmt, n1, n2))
         }
         (Some((c1, n1)), Some((c2, n2))) => tf!(
             "MIDI {}/{} … MIDI {}/{} (über Blockgrenze)",
@@ -1327,14 +1329,20 @@ fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String 
     }
     let dest = show
         .and_then(|s| {
-            let m = s.midi[ch as usize]?;
-            let slot = m.first_slot() + n as usize;
-            Some(match s.lookup(m.universe, slot) {
-                Some((f, c)) => format!("Uni. {} · DMX {} = {}: {}", m.universe, slot + 1, f.name, c.label),
+            // an own note from the patch goes elsewhere than the mapping says
+            let (universe, slot) = match s.note_slot.get(&(ch, n)) {
+                Some(&x) => x,
+                None => {
+                    let m = s.midi[ch as usize]?;
+                    (m.universe, m.first_slot() + n as usize)
+                }
+            };
+            Some(match s.lookup(universe, slot) {
+                Some((f, c)) => format!("Uni. {} · DMX {} = {}: {}", universe, slot + 1, f.name, c.label),
                 None => tf!(
                     "Uni. {} · DMX {} (nicht gepatcht)",
                     "Uni. {} · DMX {} (not patched)",
-                    m.universe,
+                    universe,
                     slot + 1
                 ),
             })
@@ -3829,7 +3837,7 @@ fn fader_block(
                         ui.label(
                             RichText::new(match show.midi_for(f.universe, slot) {
                                 Some((mc, n)) => format!(
-                                    "CH {} · {} {}",
+                                    "MIDI {} · {} {}",
                                     mc + 1,
                                     t("Note", "note"),
                                     config::note_text(n, fmt)
@@ -4233,7 +4241,7 @@ fn line_channels(show: &Show, e: &PatchEntry) -> Vec<String> {
 /// "K1 · N2" for a slot
 fn midi_text(show: &Show, universe: u16, slot: usize) -> String {
     match show.midi_for(universe, slot) {
-        Some((ch, n)) => format!("CH {} · N{}", ch + 1, n),
+        Some((ch, n)) => format!("MIDI {} · N{}", ch + 1, n),
         None => "–".into(),
     }
 }
@@ -4313,8 +4321,9 @@ fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize
 }
 
 /// Channels of one patch line as a matrix (rows = channels, columns = devices) with the note
-/// that drives each of them – shown when a device row is expanded
-fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &PatchEntry, fmt: NoteFmt, id: usize) {
+/// that drives each of them – shown when a device row is expanded. With „Eigene Belegung“ each
+/// note can be set by hand; own notes are yellow.
+fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteFmt, id: usize, editing: &mut bool) {
     let names = line_channels(show, e);
     if names.is_empty() {
         ui.label(RichText::new(t("Keine Kanäle (Fixture fehlt?)", "No channels (fixture missing?)")).weak());
@@ -4328,12 +4337,14 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &PatchEntry, fmt: NoteFmt, 
         NoteFmt::Name => config::note_name(nn),
         NoteFmt::Both => format!("{nn} {}", config::note_name(nn)),
     };
-    let midi_of = |k: usize, ci: usize| show.midi_for(e.universe, show.instance_start(e, k).0 + ci);
+    // the note that follows from the address and the MIDI mapping
+    let default_of = |e: &PatchEntry, k: usize, ci: usize| show.default_midi_for(e.universe, show.instance_start(e, k).0 + ci);
+    let midi_of = |e: &PatchEntry, k: usize, ci: usize| e.note_override(k, ci).or_else(|| default_of(e, k, ci));
     let mut chans: Vec<u8> = Vec::new();
     let mut unmapped = false;
     for k in 0..cols {
         for ci in 0..names.len() {
-            match midi_of(k, ci) {
+            match midi_of(e, k, ci) {
                 Some((c, _)) if !chans.contains(&c) => chans.push(c),
                 Some(_) => {}
                 None => unmapped = true,
@@ -4343,38 +4354,97 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &PatchEntry, fmt: NoteFmt, 
     let one = chans.len() == 1;
     let cell = |m: Option<(u8, u8)>| match m {
         Some((_, nn)) if one => note_txt(nn),
-        Some((c, nn)) => format!("CH {}·{}", c + 1, note_txt(nn)),
+        Some((c, nn)) => format!("MIDI {}·{}", c + 1, note_txt(nn)),
         None => "–".into(),
     };
     ui.horizontal_wrapped(|ui| {
         if one {
-            ui.label(RichText::new(format!("MIDI CH {}", chans[0] + 1)).strong().color(YELLOW));
-            ui.label(RichText::new(t("– Note je Kanal und Gerät", "– note per channel and device")).weak());
+            ui.label(RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1)).strong().color(BLUE));
+            ui.label(RichText::new(t("– MIDI-Note je Kanal und Gerät", "– MIDI note per channel and device")).weak());
         } else if !chans.is_empty() {
-            ui.label(RichText::new(t("Mehrere MIDI-Kanäle: CH = Kanal, dahinter die Note", "Several MIDI channels: CH = channel, then the note")).weak());
+            ui.label(RichText::new(t("Mehrere MIDI-Kanäle: „MIDI 2·40“ = MIDI-Kanal 2, Note 40", "Several MIDI channels: “MIDI 2·40” = MIDI channel 2, note 40")).weak());
         }
         if unmapped {
             ui.colored_label(YELLOW, t("„–“ = keinem MIDI-Kanal zugeordnet (Einstellungen)", "“–” = not mapped to a MIDI channel (Settings)"));
         }
+        ui.separator();
+        let b = egui::Button::new(t("Eigene Belegung", "Custom notes")).selected(*editing);
+        if helped(
+            ui.add(b),
+            "Noten einzelner Kanäle selbst festlegen. Eine Note, die du hier vergibst, steuert nur noch diesen Kanal.",
+            "Set the notes of single channels yourself. A note you give out here drives only this channel from then on.",
+        )
+        .clicked()
+        {
+            *editing = !*editing;
+        }
+        if !e.notes.is_empty() {
+            ui.colored_label(YELLOW, tf!("{} eigene Noten", "{} custom notes", e.notes.len()));
+            if ui.small_button(t("alle zurücksetzen", "reset all")).clicked() {
+                e.notes.clear();
+            }
+        }
     });
+    let mut set: Option<(usize, usize, Option<(u8, u8)>)> = None;
     egui::ScrollArea::horizontal().id_salt(("chm", id)).show(ui, |ui| {
         egui::Grid::new(("chgrid", id)).striped(true).num_columns(2 + cols).min_col_width(26.0).show(ui, |ui| {
             ui.label(RichText::new("#").strong());
             ui.label(RichText::new(t("Funktion", "Function")).strong());
             for k in 0..cols {
-                ui.label(RichText::new(e.instance_name(k)).strong());
+                // one device: the column holds its MIDI notes; several: one column per device
+                let head = if n == 1 { t("MIDI-Note", "MIDI note").to_string() } else { e.instance_name(k) };
+                ui.label(RichText::new(head).strong()).on_hover_text(t("MIDI-Note dieses Geräts je Kanal", "MIDI note of this device per channel"));
             }
             ui.end_row();
             for (ci, name) in names.iter().enumerate() {
                 ui.label((ci + 1).to_string());
                 ui.label(name.as_str());
                 for k in 0..cols {
-                    ui.label(RichText::new(cell(midi_of(k, ci))).monospace());
+                    let own = e.note_override(k, ci);
+                    let def = default_of(e, k, ci);
+                    if *editing {
+                        let (mut c, mut nn) = own.or(def).unwrap_or((0, 0));
+                        let mut c1 = c + 1;
+                        let changed = ui
+                            .scope(|ui| {
+                                if own.is_some() {
+                                    tint_widgets(ui, YELLOW);
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    let a = ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI ")).on_hover_text(t("MIDI-Kanal", "MIDI channel"));
+                                    let b = ui.add(egui::DragValue::new(&mut nn).range(0..=127)).on_hover_text(t("Note", "Note"));
+                                    a.changed() || b.changed()
+                                })
+                                .inner
+                            })
+                            .inner;
+                        if changed {
+                            c = c1 - 1;
+                            set = Some((k, ci, if Some((c, nn)) == def { None } else { Some((c, nn)) }));
+                        }
+                    } else {
+                        let txt = RichText::new(cell(own.or(def))).monospace();
+                        let r = ui.label(if own.is_some() { txt.color(YELLOW).strong() } else { txt });
+                        if own.is_some() {
+                            r.on_hover_text(match def {
+                                Some((dc, dn)) => tf!("Eigene Note – sonst wäre es MIDI {}·{}", "Custom note – otherwise MIDI {}·{}", dc + 1, dn),
+                                None => t("Eigene Note", "Custom note").to_string(),
+                            });
+                        }
+                    }
                 }
                 ui.end_row();
             }
         });
     });
+    if let Some((k, ci, v)) = set {
+        e.notes.retain(|o| !(o.device as usize == k && o.channel as usize == ci));
+        if let Some((c, nn)) = v {
+            e.notes.push(config::NoteOverride { device: k as u16, channel: ci as u16, midi_ch: c, note: nn });
+            e.notes.sort_by_key(|o| (o.device, o.channel));
+        }
+    }
     if n > MAX_COLS {
         ui.label(RichText::new(tf!("… und {} weitere Geräte (gleiches Muster)", "… and {} more devices (same pattern)", n - MAX_COLS)).weak());
     }
@@ -4394,11 +4464,11 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
             match gch {
                 Some(c) => ui.label(
                     RichText::new(tf!(
-                        "Gruppen spielst du auf MIDI CH {}: Note 0 = erste Gruppe, Note 1 = zweite …",
-                        "Groups are played on MIDI CH {}: note 0 = first group, note 1 = second …",
+                        "Gruppen spielst du auf MIDI-Kanal {}: Note 0 = erste Gruppe, Note 1 = zweite … (Kanal: Einstellungen)",
+                        "Groups are played on MIDI channel {}: note 0 = first group, note 1 = second … (channel: Settings)",
                         c + 1
                     ))
-                    .color(YELLOW),
+                    .color(BLUE),
                 ),
                 None => ui.colored_label(
                     YELLOW,
@@ -4416,10 +4486,10 @@ fn groups_section(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut st.groups[gi].name).desired_width(160.0));
                     let note = match gch {
-                        Some(c) if gi < BLOCK_SIZE => tf!("CH {} · Note {gi}", "CH {} · note {gi}", c + 1),
+                        Some(c) if gi < BLOCK_SIZE => tf!("MIDI {} · Note {gi}", "MIDI {} · note {gi}", c + 1),
                         _ => "–".into(),
                     };
-                    ui.label(RichText::new(note).monospace().color(YELLOW));
+                    ui.label(RichText::new(note).monospace().color(BLUE));
                     if helped(ui.button(t("Gruppe entfernen", "Remove group")), "Löscht diese Gruppe (die Kanäle selbst bleiben).", "Deletes this group (the channels themselves stay).").clicked() {
                         remove = Some(gi);
                     }
@@ -4562,8 +4632,8 @@ fn plan_rows(show: &Show) -> Vec<PlanRow> {
             let first = f.address as usize - 1;
             let overlap = (0..len).any(|c| used.get(&(f.universe, f.slot(c))).copied().unwrap_or(0) > 1);
             let midi = match (show.midi_for(f.universe, first), show.midi_for(f.universe, first + len.max(1) - 1)) {
-                (Some((ch, n)), Some((ch2, n2))) if ch == ch2 => format!("CH {} · N{n}–{n2}", ch + 1),
-                (Some((ch, n)), _) => tf!("CH {} · ab N{n} …", "CH {} · from N{n} …", ch + 1),
+                (Some((ch, n)), Some((ch2, n2))) if ch == ch2 => format!("MIDI {} · N{n}–{n2}", ch + 1),
+                (Some((ch, n)), _) => tf!("MIDI {} · ab N{n} …", "MIDI {} · from N{n} …", ch + 1),
                 _ => t("kein MIDI-Kanal", "no MIDI channel").into(),
             };
             PlanRow {
@@ -5078,7 +5148,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             .width(W[2] - 8.0)
                             .show_ui(ui, |ui| {
                                 // templates are starting points for own fixtures, not devices
-                                for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == e.fixture) {
+                                let cur = e.fixture.clone();
+                                for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == cur) {
                                     if ui
                                         .selectable_label(e.fixture == ti.ft.id, format!("{}  ({})", ti.ft.name, type_src(ti)))
                                         .clicked()
@@ -5173,7 +5244,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     cell(ui, W[8], &mut |ui| {
                         let last_slot = ranges[i].iter().map(|r| r.2).max().unwrap_or(1).saturating_sub(1);
                         let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
-                        match (show.midi_for(e.universe, first_slot), show.midi_for(e.universe, last_slot)) {
+                        if !e.notes.is_empty() {
+                            ui.label(RichText::new(format!("✎{}", e.notes.len())).color(YELLOW).strong())
+                                .on_hover_text(tf!("{} Kanäle mit eigener MIDI-Note (▸ aufklappen)", "{} channels with a custom MIDI note (▸ expand)", e.notes.len()));
+                        }
+                        match (show.default_midi_for(e.universe, first_slot), show.default_midi_for(e.universe, last_slot)) {
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
                                 ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(BLUE))
                                     .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}", "MIDI channel {}, notes {n0} to {n1}", c0 + 1));
@@ -5238,7 +5313,14 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             instance_editor(ui, show, &mut st.patch[i], i);
                             ui.add_space(4.0);
                         }
-                        channel_matrix(ui, show, &st.patch[i], fmt, i);
+                        let mut editing = st.notes_edit.contains(&st.patch[i].name);
+                        channel_matrix(ui, show, &mut st.patch[i], fmt, i, &mut editing);
+                        let name = st.patch[i].name.clone();
+                        if editing {
+                            st.notes_edit.insert(name);
+                        } else {
+                            st.notes_edit.remove(&name);
+                        }
                     });
                     ui.add_space(4.0);
                 }
@@ -5271,9 +5353,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     st.add_win |= open_add;
     st.plan_open |= open_plan;
 
-    // groups last: a pro feature
-    ui.add_space(6.0);
-    groups_section(ui, show, st);
+    // groups last: a pro feature, only shown when switched on (or when the patch has some)
+    if st.prefs.advanced || !st.groups.is_empty() {
+        ui.add_space(6.0);
+        groups_section(ui, show, st);
+    }
 
     add_device_window(ui.ctx(), show, shared, st);
     address_plan(ui, show, params, st);
@@ -5436,6 +5520,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                             shared: Vec::new(),
                             labels: Vec::new(),
                             addresses: Vec::new(),
+                            notes: Vec::new(),
                         });
                         added = Some(tf!("„{}“ ab Adresse {address} hinzugefügt – Speichern nicht vergessen", "“{}” added at address {address} – don't forget to save", ti.ft.name));
                     }
@@ -6379,6 +6464,7 @@ fn library_detail(
                 shared: Vec::new(),
                 labels: Vec::new(),
                 addresses: Vec::new(),
+                notes: Vec::new(),
             });
             let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {
@@ -6684,15 +6770,19 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     ui.add_space(6.0);
 
     // ---- row 2: MIDI mapping, 2 × 8 channels ----
+    let adv = st.prefs.advanced;
     if let Some(s) = st.settings.as_mut() {
         section(ui, t("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if helped(ui.button(t("Standard-Zuordnung", "Default mapping")), "MIDI-Kanal 1–4 → Universum 0, Blöcke 1–4 usw.", "MIDI channels 1–4 → universe 0, blocks 1–4 and so on.").clicked() {
                     s.midi = config::default_midi_map();
                 }
+                if !(adv || s.group_channel.is_some_and(|_| !show.groups.is_empty())) {
+                    return;
+                }
                 ui.separator();
                 ui.label(t("MIDI-Kanal für Gruppen:", "MIDI channel for groups:"));
-                let label = |c: Option<u8>| c.map_or_else(|| t("aus", "off").to_string(), |c| format!("CH {}", c + 1));
+                let label = |c: Option<u8>| c.map_or_else(|| t("aus", "off").to_string(), |c| format!("MIDI {}", c + 1));
                 egui::ComboBox::from_id_salt("grpch_set")
                     .selected_text(label(s.group_channel))
                     .width(90.0)
@@ -6859,6 +6949,21 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             ui.selectable_value(&mut prefs.tile, ti, tile_info_label(ti));
                         }
                     });
+                ui.end_row();
+                ui.label(t("Fader-Werte", "Fader values"));
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut prefs.value_fmt, 0, "DEC");
+                    ui.radio_value(&mut prefs.value_fmt, 1, "%");
+                    ui.radio_value(&mut prefs.value_fmt, 2, "HEX");
+                });
+                ui.end_row();
+                ui.label(t("Erweitert", "Advanced"));
+                ui.checkbox(&mut prefs.advanced, t("Gruppen zeigen (Profi-Funktion)", "Show groups (pro feature)")).on_hover_text(t(
+                    "Gruppen: eine Note steuert mehrere Kanäle gleichzeitig, z. B. alle Dimmer. Aus: der Bereich ist im Patch \
+                     ausgeblendet (vorhandene Gruppen bleiben sichtbar und wirken weiter).",
+                    "Groups: one note drives several channels at once, e.g. all dimmers. Off: the section is hidden in the patch \
+                     (existing groups stay visible and keep working).",
+                ));
                 ui.end_row();
             });
             hint(ui, t("Zoom oben rechts, Fenstergröße per Griff unten rechts oder am Reaper-Fensterrand. \

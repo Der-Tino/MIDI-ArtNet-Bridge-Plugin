@@ -52,6 +52,9 @@ pub struct Shared {
     pub buf_active: [AtomicBool; MAX_BUFS],
     /// pro MIDI-Kanal: -1 = aus, sonst (Puffer << 2) | Block
     pub midi_map: [AtomicI32; 16],
+    /// own notes from the patch, per MIDI channel and note: 0 = as the mapping says,
+    /// 1 = drives nothing (its slot got another note), else 2 + (buffer << 9 | slot)
+    note_remap: [[AtomicU32; BLOCK_SIZE]; 16],
     pub cc_enabled: AtomicBool,
 
     /// MIDI channel for groups (-1 = off) and one value per group (= note)
@@ -118,6 +121,7 @@ impl Default for Shared {
             buf_universe: std::array::from_fn(|_| AtomicU16::new(0)),
             buf_active: std::array::from_fn(|_| AtomicBool::new(false)),
             midi_map: std::array::from_fn(|_| AtomicI32::new(-1)),
+            note_remap: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0))),
             cc_enabled: AtomicBool::new(true),
             group_ch: AtomicI32::new(-1),
             group_vals: std::array::from_fn(|_| AtomicU8::new(0)),
@@ -185,6 +189,15 @@ impl Shared {
     fn slot(&self, ch: u8, n: u8) -> Option<(usize, usize)> {
         if n as usize >= BLOCK_SIZE {
             return None;
+        }
+        match self.note_remap[(ch & 0x0F) as usize][n as usize].load(Relaxed) {
+            0 => {}
+            1 => return None,
+            r => {
+                let v = (r - 2) as usize;
+                let (buf, slot) = (v >> 9, v & 511);
+                return (buf < MAX_BUFS).then_some((buf, slot));
+            }
         }
         let m = self.midi_map[(ch & 0x0F) as usize].load(Relaxed);
         if m < 0 {
@@ -286,6 +299,15 @@ impl Shared {
             self.group_touched.store(true, Relaxed);
             self.log(EV_RELEASE, ch, 0, 0);
             return;
+        }
+        // slots this channel drives through own notes
+        for n in 0..BLOCK_SIZE as u8 {
+            if self.note_remap[(ch & 0x0F) as usize][n as usize].load(Relaxed) >= 2 {
+                if let Some((b, a)) = self.slot(ch, n) {
+                    self.values[b][a].store(self.rest[b][a].load(Relaxed), Relaxed);
+                    self.midi_touch(b, a);
+                }
+            }
         }
         let m = self.midi_map[(ch & 0x0F) as usize].load(Relaxed);
         if m >= 0 {
@@ -544,6 +566,25 @@ impl Shared {
             }
         }
         self.cc_enabled.store(show.cc_input, Relaxed);
+
+        // own notes from the patch: the note goes to its slot; the slot's usual note drives nothing
+        for row in &self.note_remap {
+            for x in row {
+                x.store(0, Relaxed);
+            }
+        }
+        for (&(u, slot), &(ch, n)) in &show.slot_note {
+            if let Some(b) = unis.iter().position(|&x| x == u) {
+                if (n as usize) < BLOCK_SIZE && slot < DMX_SIZE {
+                    self.note_remap[(ch & 0x0F) as usize][n as usize].store(2 + ((b << 9) | slot) as u32, Relaxed);
+                }
+            }
+            if let Some((dc, dn)) = show.default_midi_for(u, slot) {
+                if !show.note_slot.contains_key(&(dc, dn)) && (dn as usize) < BLOCK_SIZE {
+                    self.note_remap[(dc & 0x0F) as usize][dn as usize].store(1, Relaxed);
+                }
+            }
+        }
 
         // groups and shared channels – group levels stay unless the group channel changed
         let has_groups = !show.groups.is_empty();

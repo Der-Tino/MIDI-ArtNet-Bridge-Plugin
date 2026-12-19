@@ -125,17 +125,21 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
 
 ## Gruppen und Adress-Plan
 
-- **Kanäle** (*Patch*, ▸ vor einer Gerätezeile): alle Kanäle der Zeile mit der Note, die sie bei jedem
-  Gerät steuert.
+- **Kanäle** (*Patch*, ▸ vor einer Gerätezeile): alle Kanäle der Zeile mit der MIDI-Note, die sie bei
+  jedem Gerät steuert. Mit *Eigene Belegung* gibst du einzelnen Kanälen einen beliebigen MIDI-Kanal und
+  eine beliebige Note (gelb); diese Note steuert dann nur noch diesen Kanal. In der Datei:
+  `noten=1.2=1:40` (Gerät 1, Kanal 2 → MIDI-Kanal 1, Note 40).
 - **Geräte einer Zeile** (▸ bei Anzahl über 1): jedes Gerät kann einen eigenen Namen bekommen
   (z. B. *Stage Left* / *Stage Right*) und eine eigene Startadresse.
-- **Gruppen** (*Patch → Gruppen*, ganz unten – eine Profi-Funktion): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
+- **Gruppen** (*Patch → Gruppen*, ganz unten – eine Profi-Funktion, sichtbar sobald *Einstellungen →
+  Darstellung → Erweitert* an ist): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
   einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
   *MIDI-Kanal für Gruppen* (Standard 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
   `gruppe Farbe Rot = Washer:2, Strobe:1` (`@1+8` = nur Gerät 1 und 8 der Zeile).
 - Einzelne Noten funktionieren weiter: **der höhere Wert gewinnt** (HTP, wie am Lichtpult).
 - **Adress-Plan** (*Patch → Geräte → Adress-Plan …*, öffnet ein eigenes Fenster): eine Zeile pro Lampe mit Startadresse (fürs Display) und
-  DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren oder auf A4 drucken.
+  DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren, *Als PDF speichern* (nach
+  `export/`, zum Weiterschicken) oder auf A4 *Drucken*.
 
 ## Lampentest und Art-Net-Monitor
 
@@ -202,7 +206,7 @@ Es gilt immer das letzte Event.
 | Tab | Was |
 |---|---|
 | **Live** | Lampentest, Bühnenansicht mit Live-Farben und Strobe, Fader pro Kanal, Strobe-Rechner (Hz/BPM) |
-| **Patch** | mehrere benannte Patches; *+ Gerät hinzufügen* (eigene, Vorlagen, Bibliothek – ein Fenster mit Suche); jede Zeile zeigt ihre MIDI-Noten; Adress-Überschneidungen rot; Namen und Adressen pro Gerät |
+| **Patch** | mehrere benannte Patches; *+ Gerät hinzufügen* (Meine Fixtures oder Bibliothek – ein Fenster mit Suche); jede Zeile zeigt ihre MIDI-Noten; *Bearbeiten* öffnet ihre Fixture; Adress-Überschneidungen rot; Namen, Adressen und eigene Noten pro Gerät |
 | **Meine Fixtures** | eigene Fixtures (Kanäle, Typen, Ruhewerte, Wertebereiche): neu, aus Vorlage, in Ordnern (z. B. pro Band), löschen, als QLC+-`.qxf` exportieren |
 | **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
 | **Art-Net-Monitor** | wer im Netz Art-Net sendet, je Universum, mit allen Kanalwerten |
@@ -313,8 +317,14 @@ werden. In *Meine Fixtures* kopieren lohnt sich nur, wenn du sie ändern willst.
 sich ihren aktiven Patch im DAW-Projekt – verschiedene Songs oder Projekte können also
 verschiedene Patches nutzen.
 
-Die Generic-Vorlagen (Dimmer, PARs, Wall Washer, Moving Head) sind eingebaut und keine Dateien in
-`fixtures/`; *Meine Fixtures → Aus Vorlage …* macht eine eigene Kopie, die du ändern kannst.
+Die Generic-Vorlagen (Dimmer, RGB-/RGBW-PARs, Wall Washer, LED-Bar, Blinder, Strobe, Nebelmaschine,
+Hazer, Moving Head) sind eingebaut und keine Dateien in `fixtures/`; *Meine Fixtures → Aus Vorlage …*
+macht eine eigene Kopie, die du ändern kannst.
+
+**Fixture-Kopien im Patch:** Beim Speichern legt ein Patch am Ende eine Kopie jeder eigenen Fixture
+ab, die er benutzt. Fehlt eine Fixture-Datei (gelöscht, oder der Patch kommt von jemand anderem),
+wird die Kopie benutzt; *In „Meine Fixtures“ übernehmen* in der aufgeklappten Zeile macht wieder eine
+Datei daraus. Eine Datei in `fixtures/` gilt immer vor der Kopie.
 
 Fehler (Tippfehler, Überschneidungen, Geräte ohne MIDI-Zuordnung) zeigt das Plugin
 gelb/rot an. Es stürzt deswegen nicht ab, und die restliche Konfiguration läuft weiter.

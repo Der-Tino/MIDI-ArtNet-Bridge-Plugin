@@ -5293,7 +5293,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     let tinfo = show.type_info(&e.fixture);
                     cell(ui, W[2], &mut |ui| {
                         let fx_label = tinfo
-                            .map(|ti| ti.ft.name.clone())
+                            .map(|ti| if ti.embedded { tf!("{} (Kopie im Patch)", "{} (copy in patch)", ti.ft.name) } else { ti.ft.name.clone() })
                             .unwrap_or_else(|| tf!("‹fehlt: {}›", "‹missing: {}›", e.fixture));
                         egui::ComboBox::from_id_salt(("fx", i))
                             .selected_text(fx_label)

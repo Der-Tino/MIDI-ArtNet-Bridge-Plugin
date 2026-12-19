@@ -15,13 +15,31 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   black for a moment, then nothing is sent; before, it kept sending the last state while bypassed.
 - Output / Blackout / Master act at once, even after the plugin sat idle for a long time (the
   Output switch could no longer be switched back on).
-- Art-Net Monitor: input (from the network) and output (this instance) as separate views, plain
-  universe numbers, and a hint with the usual causes when nothing arrives from the network.
+- Art-Net Monitor: input (from the network) and output (this instance) side by side, each
+  foldable; plain universe numbers, and a hint with the usual causes when nothing arrives from
+  the network.
+- The master lights up yellow when it isn't at 100 % and red at 0 %; the Blackout switch is red
+  while on – a dimmed or dark show can't go unnoticed.
+- **A patch carries copies of its own fixtures.** A deleted fixture or a patch handed to someone
+  else keeps working; *Add to “My Fixtures”* turns the copy into a file again.
 
 ### Easier
 - **Patch:** the patch file in one line (*Save* turns yellow when there are changes; the rest sits
-  behind *⋯*); one *+ Add device* window with search (*Mine · Templates · Library*); every line
-  shows its MIDI notes; clear column names; overlapping addresses in red naming the other device.
+  behind *⋯*); one *+ Add device* window with search (*My Fixtures · Fixture Library*); every
+  line shows its MIDI notes; clear column names; overlapping addresses in red naming the other
+  device; *Edit* on every line opens its fixture (a template or library fixture becomes your own
+  copy); *Undo* after *Remove* (also Ctrl+Z).
+- **Custom MIDI notes:** in an expanded device line, *Custom notes* lets you give single channels
+  any MIDI channel and note; custom notes are yellow everywhere.
+- **Colours:** yellow means “changed / overridden”; plain information (DMX range, MIDI notes) is
+  blue. Groups are a pro feature now: shown once *Settings → Display → Advanced* is on.
+- **Templates:** more of them (RGB PAR, LED bar, blinder, strobe, fog machine, hazer); they are
+  starting points in *My Fixtures*, no longer devices of their own.
+- **Address plan:** *Save as PDF* (into export/, no print dialog) next to *Print*.
+- **My Fixtures:** ranges explain themselves (*Custom label* instead of *Text*); no switching away
+  from a fixture with unsaved changes.
+- **Live:** device lines and faders as a table with column headings; values as DEC, % or HEX;
+  the type column only where it adds something.
 - **Quick start** on the Live tab until devices and MIDI are set up; the active patch is always
   shown at the top; *Custom Fixtures* is now *My Fixtures*; more help texts in help mode.
 
@@ -53,7 +71,7 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   *Settings*. DISPLAY buttons: values as DEC, % or HEX, or TRACE – all 512 channels drawn as
   one beam curve with afterglow and a cursor on the selected channel. In TRACE, CH / DIV zooms
   (512 down to 16 channels across the screen) and POSITION picks the block.
-- **Update check** (*Settings → About*), optionally including betas.
+- **Update check** on startup (*Settings → About*, can be switched off), optionally including betas.
 - **REAPER:** the CLAP version switches “Prevent anticipative FX” on for its track by itself.
 
 ### Changed

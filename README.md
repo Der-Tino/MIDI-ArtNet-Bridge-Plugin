@@ -125,17 +125,21 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
 
 ## Groups and the address plan
 
-- **Channels** (*Patch*, ▸ in front of a device line): every channel of the line with the note that
-  drives it on each device.
+- **Channels** (*Patch*, ▸ in front of a device line): every channel of the line with the MIDI
+  note that drives it on each device. *Custom notes* there lets you give single channels any MIDI
+  channel and note (yellow); that note then drives only this channel. In the file:
+  `notes=1.2=1:40` (device 1, channel 2 → MIDI channel 1, note 40).
 - **Devices of a line** (▸ when the amount is more than 1): each device can get its own name
   (e.g. *Stage Left* / *Stage Right*) and its own start address.
-- **Groups** (*Patch → Groups*, at the bottom – a pro feature): any set of channels, from one line or several, all devices or
+- **Groups** (*Patch → Groups*, at the bottom – a pro feature, shown once *Settings → Display →
+  Advanced* is on): any set of channels, from one line or several, all devices or
   only some – e.g. “Colour red” = red of 4 washers + red of the strobe. Each group has a note on
   the *MIDI channel for groups* (default 16, *Settings*): note 0 = first group. In the file:
   `group Colour red = Washer:2, Strobe:1` (`@1+8` = only devices 1 and 8 of the line).
 - Individual notes keep working alongside: **the higher value wins** (HTP, as on a lighting desk).
 - **Address plan** (*Patch → Devices → Address plan …*, opens in its own window): one row per fixture with the start address (for the
-  display) and the DIP switches side by side, output and MIDI notes; copy as text or print on A4.
+  display) and the DIP switches side by side, output and MIDI notes; copy as text, *Save as PDF*
+  (into `export/`, to pass on) or *Print* on A4.
 
 ## Fixture test and Art-Net monitor
 
@@ -202,7 +206,7 @@ each block). Poly aftertouch changes a held note. The latest event wins.
 | Tab | What |
 |---|---|
 | **Live** | fixture test, stage view with live colours and strobe, a fader per channel, strobe calculator (Hz/BPM) |
-| **Patch** | several named patches; *+ Add device* (yours, templates, library – one window with search); each line shows its MIDI notes; overlapping addresses in red; per-device names and addresses |
+| **Patch** | several named patches; *+ Add device* (My Fixtures or the library – one window with search); each line shows its MIDI notes; *Edit* opens its fixture; overlapping addresses in red; per-device names, addresses and custom notes |
 | **My Fixtures** | your own fixtures (channels, types, rest values, value ranges): new, from a template, in folders (e.g. per band), delete, export as QLC+ `.qxf` |
 | **Fixture Library** | ~1800 fixtures by manufacturer, searchable; add straight to the patch |
 | **Art-Net Monitor** | who sends Art-Net on the network, per universe, with all channel values |
@@ -325,8 +329,14 @@ Fixtures* only if you want to change it.
 (*Patch → ⋯ Patch file*: new, save as, rename, delete). Each plugin instance remembers its
 active patch in the DAW project, so different songs or projects can use different patches.
 
-The generic templates (dimmer, PARs, wall washer, moving head) are built in and not files in
-`fixtures/`; *My Fixtures → From template …* makes an own copy you can change.
+The generic templates (dimmer, RGB/RGBW PARs, wall washer, LED bar, blinder, strobe, fog machine,
+hazer, moving head) are built in and not files in `fixtures/`; *My Fixtures → From template …*
+makes an own copy you can change.
+
+**Fixture copies in the patch:** on saving, a patch stores a copy of every own fixture it uses at
+its end. If a fixture file is missing (deleted, or the patch came from someone else), the copy is
+used; *Add to “My Fixtures”* in the expanded line turns it into a file again. A file in
+`fixtures/` always wins over the copy.
 
 Errors (typos, overlapping addresses, devices without a MIDI mapping) are shown in
 yellow/red in the plugin; the rest of the configuration keeps running.

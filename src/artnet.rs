@@ -125,6 +125,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut usb = crate::usb::UsbManager::default();
     let mut usb_status_t = Instant::now();
     let mut mon_keep = Instant::now();
+    // bypass: blackout for a moment, then silence
+    let mut was_bypassed = false;
+    let mut black_until: Option<Instant> = None;
 
     while !stop.load(Relaxed) {
         let now = Instant::now();
@@ -174,7 +177,15 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
 
         // ---- Senden ----
         let mut failed = false;
-        let enabled = shared.sending();
+        // bypass: first ~0.6 s of blackout (all dimmers to 0, so the fixtures go dark instead of
+        // holding the last picture in the node), then nothing is sent at all
+        let bypassed = shared.bypassed.load(Relaxed);
+        if bypassed && !was_bypassed {
+            black_until = Some(now + Duration::from_millis(600));
+        }
+        was_bypassed = bypassed;
+        let blacking = bypassed && black_until.is_some_and(|t| now < t);
+        let enabled = shared.out_on.load(Relaxed) && (!bypassed || blacking);
         usb.set_paused(!enabled);
         shared.expire_test();
         shared.clear_group_overrides();
@@ -185,7 +196,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             let _ = crate::monitor::touch();
         }
         if enabled {
-            let master = shared.effective_master();
+            let master = if blacking { 0.0 } else { shared.effective_master() };
 
             for b in 0..MAX_BUFS {
                 if !shared.buf_active[b].load(Relaxed) {

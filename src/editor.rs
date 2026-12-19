@@ -890,7 +890,7 @@ fn header_rows(
                     live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
                     // short notice right next to the switch – no extra header line
                     if shared.bypassed.load(Relaxed) {
-                        ui.colored_label(RED, t("BYPASS – nichts wird gesendet", "BYPASS – nothing is sent"));
+                        ui.colored_label(RED, t("BYPASS – Licht aus, nichts wird gesendet", "BYPASS – light off, nothing is sent"));
                     } else if !shared.out_on.load(Relaxed) {
                         ui.colored_label(YELLOW, t("aus – nichts wird gesendet", "off – nothing is sent"));
                     } else if shared.blackout_on.load(Relaxed) {

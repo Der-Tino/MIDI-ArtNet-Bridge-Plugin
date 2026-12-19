@@ -11,8 +11,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   the last show keeps running; the header says so in red.
 - Should the sending ever crash, it restarts itself at once (shown in the header).
 - Removing the plugin no longer waits long for an update check on an offline laptop.
-- **Bypass in the host stops the output** – the plugin has a real bypass now; before, it kept
-  sending the last state while bypassed.
+- **Bypass in the host stops the output** – the plugin has a real bypass now: the light goes to
+  black for a moment, then nothing is sent; before, it kept sending the last state while bypassed.
 - Output / Blackout / Master act at once, even after the plugin sat idle for a long time (the
   Output switch could no longer be switched back on).
 - Art-Net Monitor: input (from the network) and output (this instance) as separate views, plain

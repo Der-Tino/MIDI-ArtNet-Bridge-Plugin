@@ -89,6 +89,11 @@ pub struct Shared {
     pub discovery_status: Mutex<String>,
     pub discovery_running: AtomicBool,
 
+    /// the config folder / patch could not be read on the last reload: the previous show keeps running
+    pub stale_config: AtomicBool,
+    /// how often the sender thread had to be restarted after a crash (0 = never)
+    pub sender_restarts: AtomicU32,
+
     /// status of the USB DMX outputs (written by the sender thread)
     pub usb_status: Mutex<Vec<crate::usb::UsbStatus>>,
 
@@ -126,6 +131,8 @@ impl Default for Shared {
             nodes: Mutex::new(Vec::new()),
             discovery_status: Mutex::new(String::new()),
             discovery_running: AtomicBool::new(false),
+            stale_config: AtomicBool::new(false),
+            sender_restarts: AtomicU32::new(0),
             usb_status: Mutex::new(Vec::new()),
             reaper: std::sync::OnceLock::new(),
         }
@@ -432,6 +439,28 @@ impl Shared {
 
     /// Neue Konfiguration übernehmen. Alle Slots gehen auf ihren Ruhewert.
     pub fn apply_show(&self, show: &Show) {
+        // what is playing right now, per universe: a reload (saving a patch, a fixture, the
+        // settings) must not drop the light – slots that stay the same keep value, override and lock
+        struct Keep {
+            values: Vec<u8>,
+            rest: Vec<u8>,
+            ovr: Vec<u16>,
+            lock: Vec<bool>,
+        }
+        let mut keep: HashMap<u16, Keep> = HashMap::new();
+        for b in 0..MAX_BUFS {
+            if self.buf_active[b].load(Relaxed) {
+                keep.insert(
+                    self.buf_universe[b].load(Relaxed),
+                    Keep {
+                        values: (0..DMX_SIZE).map(|a| self.values[b][a].load(Relaxed)).collect(),
+                        rest: (0..DMX_SIZE).map(|a| self.rest[b][a].load(Relaxed)).collect(),
+                        ovr: (0..DMX_SIZE).map(|a| self.ovr[b][a].load(Relaxed)).collect(),
+                        lock: (0..DMX_SIZE).map(|a| self.ovr_lock[b][a].load(Relaxed)).collect(),
+                    },
+                );
+            }
+        }
         for m in &self.midi_map {
             m.store(-1, Relaxed);
         }
@@ -447,13 +476,25 @@ impl Shared {
             match unis.get(b) {
                 Some(&u) => {
                     self.buf_universe[b].store(u, Relaxed);
+                    let old = keep.get(&u);
                     for a in 0..DMX_SIZE {
                         let (rest, inten) = show.slot_info(u, a);
                         self.rest[b][a].store(rest, Relaxed);
                         self.intensity[b][a].store(inten, Relaxed);
-                        self.values[b][a].store(rest, Relaxed);
-                        self.ovr[b][a].store(TEST_NONE, Relaxed);
-                        self.ovr_lock[b][a].store(false, Relaxed);
+                        // same universe and the slot still has the same resting value (same kind
+                        // of channel): keep what is playing; otherwise start from the resting value
+                        match old.filter(|k| k.rest[a] == rest) {
+                            Some(k) => {
+                                self.values[b][a].store(k.values[a], Relaxed);
+                                self.ovr[b][a].store(k.ovr[a], Relaxed);
+                                self.ovr_lock[b][a].store(k.lock[a], Relaxed);
+                            }
+                            None => {
+                                self.values[b][a].store(rest, Relaxed);
+                                self.ovr[b][a].store(TEST_NONE, Relaxed);
+                                self.ovr_lock[b][a].store(false, Relaxed);
+                            }
+                        }
                     }
                     self.buf_active[b].store(true, Relaxed);
                 }
@@ -470,17 +511,16 @@ impl Shared {
         }
         self.cc_enabled.store(show.cc_input, Relaxed);
 
-        // groups and shared channels
+        // groups and shared channels – group levels stay unless the group channel changed
         let has_groups = !show.groups.is_empty();
-        self.group_ch.store(
-            match show.group_channel {
-                Some(c) if has_groups => c as i32,
-                _ => -1,
-            },
-            Relaxed,
-        );
-        for g in &self.group_vals {
-            g.store(0, Relaxed);
+        let new_gch = match show.group_channel {
+            Some(c) if has_groups => c as i32,
+            _ => -1,
+        };
+        if self.group_ch.swap(new_gch, Relaxed) != new_gch {
+            for g in &self.group_vals {
+                g.store(0, Relaxed);
+            }
         }
         let buf_of = |u: u16| unis.iter().position(|&x| x == u);
         let mut map: HashMap<(usize, usize), Vec<Src>> = HashMap::new();

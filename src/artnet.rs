@@ -32,7 +32,19 @@ impl Sender {
         let stop2 = stop.clone();
         let handle = thread::Builder::new()
             .name("dmx-bridge-artnet".into())
-            .spawn(move || run(shared, params, stop2))
+            .spawn(move || {
+                // safety net: if anything in the loop ever panics, the output must not just stop –
+                // start the loop again (it reloads the show) and count it for the header
+                while !stop2.load(Relaxed) {
+                    let (sh, pa, st) = (shared.clone(), params.clone(), stop2.clone());
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run(sh, pa, st)));
+                    if r.is_ok() {
+                        break;
+                    }
+                    shared.sender_restarts.fetch_add(1, Relaxed);
+                    thread::sleep(Duration::from_millis(200));
+                }
+            })
             .ok();
         Self { stop, handle }
     }
@@ -124,7 +136,13 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             let dir = effective_dir(&params);
             let patch = effective_patch(&params);
             let new_fp = config::fingerprint(&dir, &patch);
-            if forced || current_dir.as_ref() != Some(&dir) || new_fp != fp {
+            // folder or patch file not readable right now (USB stick, network or cloud folder
+            // syncing): keep the show that is running instead of loading an empty one
+            let readable = dir.is_dir()
+                && (patch.is_empty() || config::patch_path(&dir, &patch).is_file());
+            let have_show = current_dir.is_some();
+            shared.stale_config.store(have_show && !readable, Relaxed);
+            if (forced || current_dir.as_ref() != Some(&dir) || new_fp != fp) && (readable || !have_show) {
                 let show = config::load_show(&dir, &patch);
                 crate::monitor::set_background(config::read_ui_prefs(&dir).monitor_background);
                 fp = config::fingerprint(&dir, &patch);

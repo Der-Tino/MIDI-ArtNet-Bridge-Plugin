@@ -357,8 +357,8 @@ fn hint(ui: &mut egui::Ui, text: &str) {
 const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
     ("Bühne", "Stage", "Jedes Gerät als Kachel: so sieht man auf einen Blick, was gerade leuchtet.", "Every device as a tile: what is lit right now, at a glance."),
     ("Art-Net im Netz", "Art-Net on the network",
-     "Alle Art-Net-Sender, die dieser Rechner sieht (Broadcasts und Pakete an diesen PC), plus die eigene Ausgabe dieser Bridge. Unicast zwischen anderen Geräten kommt hier nicht an. Die markierte Zeile zeigt das Scope unten; ein Klick wechselt. Rot: zwei Sender auf einem Universum.",
-     "Every Art-Net sender this computer sees (broadcasts and packets to this PC), plus this bridge's own output. Unicast between other devices does not arrive here. The marked row is what the scope below shows; click to switch. Red: two senders on one universe."),
+     "Alle Art-Net-Sender, die dieser Rechner sieht (Broadcasts und Pakete an diesen PC), plus die eigene Ausgabe dieser Bridge. Unicast zwischen anderen Geräten kommt hier nicht an. Die markierte Zeile zeigt das Scope unten; ein Klick wechselt. Rot: zwei Sender auf einem Universum. Hinweis (Windows): Solange der Monitor zuhört, kann ein anderes Art-Net-Programm auf diesem PC (z. B. QLC+, Visualisierung) Unicast-Pakete verpassen – Monitor schließen bzw. „Im Hintergrund laufen“ ausschalten, wenn es die braucht.",
+     "Every Art-Net sender this computer sees (broadcasts and packets to this PC), plus this bridge's own output. Unicast between other devices does not arrive here. The marked row is what the scope below shows; click to switch. Red: two senders on one universe. Note (Windows): while the monitor listens, another Art-Net program on this PC (e.g. QLC+, a visualiser) may miss unicast packets – close the monitor or switch “Run in background” off if that program needs them."),
     ("Patches", "Patches", "Ein Patch ist eine gespeicherte Geräteliste. Jede Plugin-Instanz merkt sich ihren aktiven Patch im DAW-Projekt.", "A patch is a saved list of devices. Each plugin instance remembers its active patch in the DAW project."),
     ("Geräte", "Devices", "Welche Lampen wo hängen: Gerätetyp, Universum, Startadresse und Anzahl. Daraus ergibt sich, welche MIDI-Note welchen DMX-Kanal steuert.", "Which fixtures hang where: type, universe, start address and amount. This decides which MIDI note drives which DMX channel."),
     ("Gruppen", "Groups", "Profi-Funktion: eine Note steuert mehrere Kanäle gleichzeitig (z. B. alle Dimmer), gespielt auf einem eigenen MIDI-Kanal.", "Pro feature: one note drives several channels at once (e.g. all dimmers), played on its own MIDI channel."),
@@ -891,6 +891,7 @@ fn header_rows(
                 ui.colored_label(RED, tf!("{n} Konfig-Fehler (siehe Live)", "{n} config errors (see Live)"));
             }
         }
+        live_alerts(ui, shared);
         if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
             ui.label("·");
             ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
@@ -1010,6 +1011,29 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     }
 }
 
+/// Things that must be seen during a show: config not readable (old show keeps running),
+/// sender restarted after a crash
+fn live_alerts(ui: &mut egui::Ui, shared: &Shared) {
+    if shared.stale_config.load(Relaxed) {
+        ui.colored_label(RED, t("Konfig nicht lesbar – letzte Show läuft weiter", "Config not readable – last show keeps running"))
+            .on_hover_text(t(
+                "Der Konfig-Ordner oder die Patch-Datei ist gerade nicht erreichbar (USB-Stick, Netz- oder Cloud-Ordner). \
+                 Die Ausgabe läuft mit der zuletzt geladenen Show weiter und übernimmt Änderungen, sobald die Dateien wieder da sind.",
+                "The config folder or the patch file can't be reached right now (USB stick, network or cloud folder). \
+                 Output keeps running with the last loaded show and picks up changes as soon as the files are back.",
+            ));
+    }
+    let rs = shared.sender_restarts.load(Relaxed);
+    if rs > 0 {
+        ui.colored_label(RED, tf!("Ausgabe {rs}× neu gestartet", "Output restarted {rs}×")).on_hover_text(t(
+            "Die Ausgabe ist abgestürzt und hat sich selbst neu gestartet. Bitte melden (GitHub Issue), \
+             am besten mit dem, was gerade passiert ist.",
+            "The output crashed and restarted itself. Please report it (GitHub issue), ideally with what was \
+             happening at the time.",
+        ));
+    }
+}
+
 /// Folded header: the tabs, and on the right what must always be visible – is anything going
 /// out (packets/s), blackout / output off – plus the usual controls
 fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: Option<&Show>, st: &mut UiState) {
@@ -1039,6 +1063,7 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             if show.is_some_and(|s| s.error_count() > 0) {
                 ui.colored_label(RED, "⚠");
             }
+            live_alerts(ui, shared);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 tab_buttons(ui, shared, st);
             });
@@ -1693,10 +1718,10 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             ui.checkbox(&mut bg, t("Im Hintergrund laufen", "Run in background")).on_hover_text(t(
                 "An: der Monitor hört weiter zu und merkt sich (MEMORY), welche Kanäle benutzt wurden – auch wenn dieser Tab \
                  oder das Plugin-Fenster zu ist. Zum Programmieren.\nAus: kostet nichts, wenn der Monitor nicht zu sehen ist – \
-                 richtig für den Bühnen-Laptop.",
+                 richtig für den Bühnen-Laptop.\nWindows: Solange er zuhört, kann ein anderes Art-Net-Programm auf diesem PC Unicast-Pakete verpassen.",
                 "On: the monitor keeps listening and remembers (MEMORY) which channels were used – even with this tab or the \
                  plugin window closed. For programming.\nOff: costs nothing while the monitor is not shown – right for the \
-                 stage laptop.",
+                 stage laptop.\nWindows: while listening, another Art-Net program on this PC may miss unicast packets.",
             ));
         },
         |ui| {

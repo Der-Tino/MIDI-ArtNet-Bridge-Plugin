@@ -162,8 +162,11 @@ pub fn is_stale(l: &Latest) -> bool {
 // ---------------------------------------------------------------------------
 
 fn fetch() -> Result<Latest, String> {
+    // short timeouts: removing the plugin waits for this thread (it must not outlive the
+    // plugin library), so an offline stage laptop must not hold that up for long
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(10))
+        .timeout_connect(Duration::from_millis(1500))
+        .timeout(Duration::from_secs(3))
         .user_agent(concat!("MIDI-ArtNet-Bridge/", env!("CARGO_PKG_VERSION")))
         .build();
     let body = agent

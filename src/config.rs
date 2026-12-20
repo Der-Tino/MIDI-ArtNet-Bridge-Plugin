@@ -423,6 +423,8 @@ pub struct FixtureMode {
 pub struct FixtureType {
     pub id: String,
     pub name: String,
+    /// manufacturer (QLC+ fixtures); empty for own text fixtures
+    pub maker: String,
     pub modes: Vec<FixtureMode>,
 }
 
@@ -1817,6 +1819,7 @@ fn parse_fixture(show: &mut Show, id: &str, fname: &str, text: &str) -> Option<F
     Some(FixtureType {
         id: id.to_string(),
         name,
+        maker: String::new(),
         modes: vec![FixtureMode {
             name: "Standard".into(),
             channels,

@@ -253,6 +253,7 @@ pub fn parse_qxf(id: &str, text: &str) -> Result<(FixtureType, Vec<String>), Str
         FixtureType {
             id: id.to_string(),
             name,
+            maker: manu.trim().to_string(),
             modes,
         },
         warnings,

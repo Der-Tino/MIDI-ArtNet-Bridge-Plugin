@@ -1606,12 +1606,13 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             ui.label(RichText::new(hint).weak().small());
             ui.separator();
             if !show.fixtures.is_empty() {
-                ui.horizontal(|ui| {
+                table_head(ui, |ui| {
                     // room for the ▸ of the device lines
-                    ui.add_space(ui.spacing().indent);
+                    ui.add_space(ui.spacing().indent + ui.spacing().icon_spacing);
                     for (h, w) in [
                         t("Gerät", "Device"),
-                        t("Fixture · Modus", "Fixture · mode"),
+                        t("Hersteller · Fixture", "Maker · fixture"),
+                        t("Modus", "Mode"),
                         t("Universum · DMX", "Universe · DMX"),
                         t("MIDI-Kanal · Noten", "MIDI channel · notes"),
                     ]
@@ -3757,17 +3758,67 @@ fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: C
     p.circle_stroke(c, r - 0.3, egui::Stroke::new(0.9_f32, dark));
 }
 
-/// Live tab: column widths of the device lines (name | fixture · mode | DMX | MIDI)
-const LIVE_COLS: [f32; 4] = [190.0, 250.0, 170.0, 220.0];
+/// Live tab: column widths of the device lines (name | fixture | mode | DMX | MIDI)
+const LIVE_COLS: [f32; 5] = [170.0, 260.0, 120.0, 160.0, 200.0];
 
-/// A cell of exactly this width; longer text is cut off
+/// Fixed-width cells, header and rows: the lists in Patch and Live as a real table
+/// (header strip, a line between the columns, a line under every row)
 fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
-    let h = ui.spacing().interact_size.y;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-        add(ui);
+    let mut add = Some(add);
+    table_cell(ui, w, &mut |ui| {
+        if let Some(f) = add.take() {
+            f(ui)
+        }
     });
+}
+
+/// One cell of exactly this width: what doesn't fit is cut off, the next cell starts where it should
+fn table_cell(ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)) {
+    let h = ui.spacing().interact_size.y + 6.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    // a child that doesn't move the parent's cursor back to the end of its content
+    let inner = rect.shrink2(egui::vec2(5.0, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    child.set_clip_rect(inner.expand2(egui::vec2(0.0, 2.0)).intersect(ui.clip_rect()));
+    add(&mut child);
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, line.color));
+}
+
+/// A table row: cells side by side without gaps, a line underneath
+fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        add(ui)
+    });
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, line.color));
+    r.inner
+}
+
+/// The header row of a table: darker strip, bold names
+fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let fill = ui.visuals().extreme_bg_color;
+    egui::Frame::NONE.fill(fill).show(ui, |ui| {
+        table_row(ui, add);
+    });
+}
+
+/// Maker and model for tables: the manufacturer, or where an own fixture comes from
+fn brand_model(ti: &TypeInfo) -> (String, String) {
+    let name = ti.ft.name.trim();
+    if !ti.ft.maker.is_empty() {
+        let model = name.strip_prefix(ti.ft.maker.as_str()).map(str::trim).filter(|m| !m.is_empty()).unwrap_or(name);
+        return (ti.ft.maker.clone(), model.to_string());
+    }
+    let src = if ti.template {
+        t("Vorlage", "Template")
+    } else if ti.embedded {
+        t("Kopie im Patch", "Copy in patch")
+    } else {
+        t("Meine Fixtures", "My Fixtures")
+    };
+    (src.to_string(), name.to_string())
 }
 
 /// Fader value as DEC (0–255), % or HEX
@@ -3804,14 +3855,20 @@ fn fader_block(
     let buf = shared.buffer_for_universe(f.universe);
     let dev_ovr = buf.is_some_and(|b| (0..f.channels.len()).any(|c| shared.has_override(b, f.slot(c))));
     // the same columns as the heading above the list: name | fixture · mode | DMX | MIDI
-    let fixture_txt = if show.type_info(&f.type_id).is_some_and(|ti| ti.ft.modes.len() > 1) {
-        format!("{} · {}", f.type_name, f.mode_name)
+    let ti = show.type_info(&f.type_id);
+    let fixture_txt = ti.map_or_else(|| f.type_name.clone(), |ti| {
+        let (b, m) = brand_model(ti);
+        format!("{b} · {m}")
+    });
+    let mode_txt = if ti.is_some_and(|ti| ti.ft.modes.len() > 1) {
+        f.mode_name.clone()
     } else {
-        f.type_name.clone()
+        tf!("{} Kanäle", "{} channels", f.channels.len())
     };
-    let cols: [String; 4] = [
+    let cols: [String; 5] = [
         f.name.clone(),
         fixture_txt,
+        mode_txt,
         format!("Uni. {} · DMX {}–{}", f.universe, f.address, f.address as usize + f.channels.len() - 1),
         midi_range_text(show, f, fmt),
     ];
@@ -3820,13 +3877,14 @@ fn fader_block(
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2)
             .show_header(ui, |ui| {
                 let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for (k, (txt, w)) in cols.iter().zip(LIVE_COLS).enumerate() {
                     let mut rt = RichText::new(txt.as_str());
                     rt = if dev_test {
                         rt.color(RED)
                     } else if dev_ovr {
                         rt.color(YELLOW)
-                    } else if k >= 2 {
+                    } else if k >= 3 {
                         rt.color(BLUE)
                     } else if k == 0 {
                         rt.strong()
@@ -5231,20 +5289,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 v
             })
             .collect();
-        let h = ui.spacing().interact_size.y;
-        // every cell takes exactly its width – a long fixture name is cut off instead of pushing
-        // the rest of the row to the right
-        let cell = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-            ui.scope_builder(
-                egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    ui.set_clip_rect(rect.expand2(egui::vec2(0.0, 2.0)).intersect(ui.clip_rect()));
-                    add(ui);
-                },
-            );
-        };
-        ui.horizontal(|ui| {
+        let cell = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| table_cell(ui, w, add);
+        table_head(ui, |ui| {
             let heads = [
                 "",
                 t("Name", "Name"),
@@ -5266,8 +5312,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             let open = st.patch_open.contains(&st.patch[i].name);
             let mut toggle = false;
             let frame_fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
-            egui::Frame::NONE.fill(frame_fill).corner_radius(3.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
+            egui::Frame::NONE.fill(frame_fill).show(ui, |ui| {
+                table_row(ui, |ui| {
                     let e = &mut st.patch[i];
                     cell(ui, W[0], &mut |ui| {
                         if ui
@@ -5285,7 +5331,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     let tinfo = show.type_info(&e.fixture);
                     cell(ui, W[2], &mut |ui| {
                         let fx_label = tinfo
-                            .map(|ti| if ti.embedded { tf!("{} (Kopie im Patch)", "{} (copy in patch)", ti.ft.name) } else { ti.ft.name.clone() })
+                            .map(|ti| {
+                                let (brand, model) = brand_model(ti);
+                                format!("{brand} · {model}")
+                            })
                             .unwrap_or_else(|| tf!("‹fehlt: {}›", "‹missing: {}›", e.fixture));
                         egui::ComboBox::from_id_salt(("fx", i))
                             .selected_text(fx_label)
@@ -5409,6 +5458,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                         }
                     });
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.add_space(6.0);
                     if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
                         action = Some(RowAction::Up(i));
                     }

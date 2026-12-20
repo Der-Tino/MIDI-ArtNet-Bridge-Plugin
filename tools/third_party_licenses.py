@@ -17,19 +17,42 @@ OK = {
     "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
     "ISC", "Zlib", "0BSD", "Unlicense", "CC0-1.0", "BSL-1.0", "MPL-2.0", "Unicode-DFS-2016",
     "Unicode-3.0", "CDLA-Permissive-2.0", "LGPL-2.1", "LGPL-2.1-or-later", "LGPL-3.0",
-    "GPL-3.0", "GPL-3.0-only", "GPL-3.0-or-later", "GPL-2.0-or-later", "OpenSSL-standalone-free",
+    "GPL-3.0", "GPL-3.0-only", "GPL-3.0-or-later", "GPLv3", "GPL-2.0-or-later", "BlueOak-1.0.0",
+    # fonts embedded as data (egui's default fonts): free licences, their texts are shipped below
+    "OFL-1.1", "Ubuntu-font-1.0",
 }
 LICENSE_FILES = ("license", "licence", "copying", "notice", "unlicense", "copyright")
 
 
+def split_top(expr: str, op: str) -> list:
+    """Split an SPDX expression at `op` outside of brackets"""
+    parts, depth, cur, toks = [], 0, [], expr.replace("(", " ( ").replace(")", " ) ").split()
+    for tok in toks:
+        if tok == "(":
+            depth += 1
+        elif tok == ")":
+            depth -= 1
+        if tok == op and depth == 0:
+            parts.append(" ".join(cur))
+            cur = []
+        else:
+            cur.append(tok)
+    parts.append(" ".join(cur))
+    return [p.strip() for p in parts if p.strip()]
+
+
 def fits(expr: str) -> bool:
     """True when the expression allows a GPL-compatible choice"""
-    expr = expr.replace("(", " ").replace(")", " ").replace("/", " OR ")
-    for alt in expr.split(" OR "):
-        parts = [p.strip() for p in alt.split(" AND ")]
-        if all(p in OK for p in parts if p):
-            return True
-    return False
+    expr = expr.strip().replace("/", " OR ")
+    while expr.startswith("(") and expr.endswith(")") and len(split_top(expr, "OR")) == 1 and len(split_top(expr, "AND")) == 1:
+        expr = expr[1:-1].strip()
+    alts = split_top(expr, "OR")
+    if len(alts) > 1:
+        return any(fits(a) for a in alts)
+    ands = split_top(expr, "AND")
+    if len(ands) > 1:
+        return all(fits(a) for a in ands)
+    return expr in OK
 
 
 def main():
@@ -75,13 +98,20 @@ def main():
         if p.get("repository"):
             text.append(p["repository"] + "\n")
         d = pathlib.Path(p["manifest_path"]).parent
-        files = sorted(f for f in d.iterdir() if f.is_file() and f.name.lower().startswith(LICENSE_FILES))
+        # licence files at the top, and in sub-folders (e.g. the texts of embedded fonts)
+        files = sorted(
+            f
+            for f in list(d.glob("*")) + list(d.glob("*/*")) + list(d.glob("*/*/*"))
+            if f.is_file()
+            and (f.name.lower().startswith(LICENSE_FILES) or f.stem.upper() in ("OFL", "UFL"))
+            and "target" not in f.parts
+        )
         for f in files:
             try:
                 body = f.read_text(encoding="utf-8", errors="replace").strip()
             except OSError:
                 continue
-            text.append(f"\n[{f.name}]\n{body}\n")
+            text.append(f"\n[{f.relative_to(d).as_posix()}]\n{body}\n")
         if not files:
             text.append("(no licence file in the crate – licence as stated above)\n")
         text.append("\n")

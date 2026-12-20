@@ -1,0 +1,65 @@
+# Holt einmal im Monat die aktuelle QLC+-Fixture-Bibliothek, packt sie neu
+# (tools/update_library.py), prüft sie (tools/check_library.py) und legt bei Änderungen
+# einen Pull Request an. Nach dem Mergen ist sie im nächsten Release drin.
+#
+# Manuell: Actions → "Library update" → "Run workflow".
+# Wenn das Anlegen des Pull Requests scheitert: Settings → Actions → General →
+# "Allow GitHub Actions to create and approve pull requests" einschalten – der Branch
+# "library-update" ist dann trotzdem schon da und lässt sich von Hand als PR öffnen.
+
+name: Library update
+
+on:
+  schedule:
+    - cron: "17 4 3 * *"   # am 3. jedes Monats, 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: QLC+ holen (nur die Fixtures)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/mcallegari/qlcplus /tmp/qlcplus
+          git -C /tmp/qlcplus sparse-checkout set resources/fixtures
+
+      - name: Packen und prüfen
+        run: |
+          python3 tools/update_library.py /tmp/qlcplus
+          python3 tools/check_library.py library/qlcplus-fixtures.pack | tee /tmp/check.txt
+
+      - name: Pull Request bei Änderungen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- library/; then
+            echo "Bibliothek unverändert."
+            exit 0
+          fi
+          VERSION="$(head -1 library/VERSION.txt)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git checkout -B library-update
+          git add library/
+          git commit -m "QLC+ fixture library: $VERSION"
+          git push -f origin library-update
+          {
+            echo "Automatisches Update der QLC+-Fixture-Bibliothek ($VERSION)."
+            echo
+            echo "Prüfung (tools/check_library.py):"
+            echo '```'
+            cat /tmp/check.txt
+            echo '```'
+          } > /tmp/body.md
+          if gh pr view library-update --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit library-update --body-file /tmp/body.md
+          else
+            gh pr create --head library-update --base main \
+              --title "QLC+ fixture library: $VERSION" --body-file /tmp/body.md
+          fi

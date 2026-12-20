@@ -131,12 +131,10 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   `noten=1.2=1:40` (Gerät 1, Kanal 2 → MIDI-Kanal 1, Note 40).
 - **Geräte einer Zeile** (▸ bei Anzahl über 1): jedes Gerät kann einen eigenen Namen bekommen
   (z. B. *Stage Left* / *Stage Right*) und eine eigene Startadresse.
-- **Gruppen** (*Patch → Gruppen*, ganz unten – eine Profi-Funktion, sichtbar sobald *Einstellungen →
-  Darstellung → Erweitert* an ist): beliebige Kanäle, aus einer Zeile oder mehreren, alle Geräte oder nur
-  einzelne – z. B. „Farbe Rot“ = Rot von 4 Washern + Rot vom Strobe. Jede Gruppe hat eine Note auf dem
-  *MIDI-Kanal für Gruppen* (Standard 16, *Einstellungen*): Note 0 = erste Gruppe. In der Datei:
-  `gruppe Farbe Rot = Washer:2, Strobe:1` (`@1+8` = nur Gerät 1 und 8 der Zeile).
-- Einzelne Noten funktionieren weiter: **der höhere Wert gewinnt** (HTP, wie am Lichtpult).
+- **Gruppen** (▸ vor einer Gerätezeile → *Gruppe*): Zeilen in Gruppen sortieren, z. B. *Stage Left*,
+  *Stage Right*, *Blinder* oder *Ambience*. Patch, Live und Bühnenansicht sind danach geordnet (eine
+  ganze Gruppe verschiebst du an ihrer Überschrift); die Bühne zeigt die Gruppen nebeneinander. In der
+  Datei: `gruppe=Stage Left`.
 - **Adress-Plan** (*Patch → Geräte → Adress-Plan …*, öffnet ein eigenes Fenster): eine Zeile pro Lampe mit Startadresse (fürs Display) und
   DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren, *Als PDF speichern* (nach
   `export/`, zum Weiterschicken) oder auf A4 *Drucken*.

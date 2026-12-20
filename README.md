@@ -131,12 +131,10 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   `notes=1.2=1:40` (device 1, channel 2 → MIDI channel 1, note 40).
 - **Devices of a line** (▸ when the amount is more than 1): each device can get its own name
   (e.g. *Stage Left* / *Stage Right*) and its own start address.
-- **Groups** (*Patch → Groups*, at the bottom – a pro feature, shown once *Settings → Display →
-  Advanced* is on): any set of channels, from one line or several, all devices or
-  only some – e.g. “Colour red” = red of 4 washers + red of the strobe. Each group has a note on
-  the *MIDI channel for groups* (default 16, *Settings*): note 0 = first group. In the file:
-  `group Colour red = Washer:2, Strobe:1` (`@1+8` = only devices 1 and 8 of the line).
-- Individual notes keep working alongside: **the higher value wins** (HTP, as on a lighting desk).
+- **Groups** (▸ in front of a device line → *Group*): sort lines into groups such as *Stage Left*,
+  *Stage Right*, *Blinder* or *Ambience*. Patch, Live and the stage view are ordered by them (move a
+  whole group at its heading); the stage shows the groups side by side. In the file: `group=Stage Left`.
+  To drive several channels with one note, give them the same custom MIDI note.
 - **Address plan** (*Patch → Devices → Address plan …*, opens in its own window): one row per fixture with the start address (for the
   display) and the DIP switches side by side, output and MIDI notes; copy as text, *Save as PDF*
   (into `export/`, to pass on) or *Print* on A4.

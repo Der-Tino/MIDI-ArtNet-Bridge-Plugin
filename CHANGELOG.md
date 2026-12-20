@@ -32,7 +32,14 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **Custom MIDI notes:** in an expanded device line, *Custom notes* lets you give single channels
   any MIDI channel and note; custom notes are yellow everywhere.
 - **Colours:** yellow means “changed / overridden”; plain information (DMX range, MIDI notes) is
-  blue. Groups are a pro feature now: shown once *Settings → Display → Advanced* is on.
+  blue.
+- **Groups for sorting:** give patch lines a group (*Stage Left*, *Stage Right*, *Blinder*,
+  *Ambience* …); patch, Live and the stage view are ordered by it, the stage shows the groups
+  side by side. The old groups (one note on a group channel) are gone – custom MIDI notes cover
+  that; old group lines in a patch are ignored with a note.
+- **Same columns in Patch and Live:** name (your own or the model), maker (*My Fixtures* and
+  templates in italic blue – not a company), channel mode, universe, DMX, MIDI.
+- **MIDI mapping** (*Settings*) is a list now: only the channels in use, *+ Add mapping* for more.
 - **Templates:** more of them (RGB PAR, LED bar, blinder, strobe, fog machine, hazer); they are
   starting points in *My Fixtures*, no longer devices of their own.
 - **Address plan:** *Save as PDF* (into export/, no print dialog) next to *Print*.

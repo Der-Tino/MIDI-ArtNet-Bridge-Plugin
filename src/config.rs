@@ -439,6 +439,8 @@ pub struct PatchedFixture {
     pub address: u16,
     pub channels: Vec<FixtureChannel>,
     pub has_dimmer: bool,
+    /// group of its patch line, for sorting ("" = none)
+    pub group: String,
 }
 
 impl PatchedFixture {
@@ -534,6 +536,8 @@ pub struct PatchEntry {
     pub addresses: Vec<Option<u16>>,
     /// own MIDI notes for single channels (instead of the note that follows from the address)
     pub notes: Vec<NoteOverride>,
+    /// group for sorting, e.g. „Stage Left“ or „Blinder“ ("" = none)
+    pub group: String,
 }
 
 /// One channel of one device of a patch line, played by a chosen MIDI note
@@ -884,7 +888,7 @@ impl Show {
             cc_input: true,
             midi: default_midi_map(),
             outputs: Vec::new(),
-            group_channel: Some(15),
+            group_channel: None,
             groups: Vec::new(),
             fixtures: Vec::new(),
             messages: Vec::new(),
@@ -1585,19 +1589,8 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.cc_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
-            "gruppen_kanal" | "gruppenkanal" | "group_channel" => {
-                if matches!(v.to_lowercase().as_str(), "aus" | "off" | "none" | "0") {
-                    show.group_channel = None;
-                } else {
-                    match v.parse::<u8>() {
-                        Ok(c) if (1..=16).contains(&c) => show.group_channel = Some(c - 1),
-                        _ => show.msg(
-                            Level::Error,
-                            tf!("config.txt Zeile {ln}: gruppen_kanal 1–16 oder aus", "config.txt line {ln}: group_channel 1–16 or off"),
-                        ),
-                    }
-                }
-            }
+            // the old group channel is gone – ignore the line of older config files
+            "gruppen_kanal" | "gruppenkanal" | "group_channel" => {}
             _ if key.starts_with("ausgang") || key.starts_with("output") => {
                 let num = key
                     .trim_start_matches("ausgang")
@@ -1837,32 +1830,15 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         } else {
             None
         };
-        if let Some(rest) = group_prefix.map(|n| &line[n..]) {
-            match rest.split_once('=') {
-                Some((name, members)) => {
-                    let mut g = Group {
-                        name: name.trim().to_string(),
-                        members: Vec::new(),
-                    };
-                    for m in members.split(',').map(str::trim).filter(|m| !m.is_empty()) {
-                        match GroupMember::parse(m) {
-                            Some(gm) => g.members.push(gm),
-                            None => show.msg(
-                                Level::Error,
-                                tf!(
-                                    "patch.txt Zeile {ln}: Gruppen-Eintrag '{m}' ungültig (Name:Kanal[@1+2])",
-                                    "patch.txt line {ln}: group member '{m}' invalid (name:channel[@1+2])"
-                                ),
-                            ),
-                        }
-                    }
-                    show.groups.push(g);
-                }
-                None => show.msg(
-                    Level::Error,
-                    tf!("patch.txt Zeile {ln}: erwartet 'gruppe Name = Gerät:Kanal, …'", "patch.txt line {ln}: expected 'group name = device:channel, …'"),
+        if group_prefix.is_some() {
+            // the old groups (one note on a group channel) are gone – custom notes do that now
+            show.msg(
+                Level::Warn,
+                tf!(
+                    "patch.txt Zeile {ln}: alte Gruppen gibt es nicht mehr – Zeile wird ignoriert (dafür: eigene MIDI-Noten)",
+                    "patch.txt line {ln}: the old groups are gone – line ignored (use custom MIDI notes instead)"
                 ),
-            }
+            );
             continue;
         }
         let parts: Vec<&str> = line.split('|').map(str::trim).collect();
@@ -1901,6 +1877,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut labels: Vec<String> = Vec::new();
         let mut addresses: Vec<Option<u16>> = Vec::new();
         let mut notes: Vec<NoteOverride> = Vec::new();
+        let mut group = String::new();
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -1923,6 +1900,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                             .map(|x| x.trim().parse::<u16>().ok().filter(|a| (1..=DMX_SIZE as u16).contains(a)))
                             .collect();
                     }
+                    "gruppe" | "group" => group = v.trim().to_string(),
                     // own notes: device.channel=MIDI channel:note, e.g. "1.2=1:40, 2.2=1:41"
                     "noten" | "notes" => {
                         for item in v.split(',').map(str::trim).filter(|x| !x.is_empty()) {
@@ -1978,6 +1956,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             labels: labels.clone(),
             addresses: addresses.clone(),
             notes: notes.clone(),
+            group: group.clone(),
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -2067,6 +2046,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                 address: addr as u16,
                 channels: mode.channels.clone(),
                 has_dimmer,
+                group: group.clone(),
             });
         }
     }
@@ -2334,6 +2314,9 @@ pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Gr
             .filter(|o| (o.device as usize) < e.count.max(1))
             .map(|o| format!("{}.{}={}:{}", o.device + 1, o.channel + 1, o.midi_ch + 1, o.note))
             .collect();
+        if !e.group.trim().is_empty() {
+            line.push_str(&format!(" | {}={}", t("gruppe", "group"), e.group.trim()));
+        }
         if !own_notes.is_empty() {
             line.push_str(&format!(" | {}={}", t("noten", "notes"), own_notes.join(", ")));
         }
@@ -2445,12 +2428,6 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
             None => out.push_str(&format!("{key:<6} = {}\n", t("aus", "off"))),
         }
     }
-    out.push_str(&format!(
-        "\n# {}\n{} = {}\n",
-        t("MIDI-Kanal für Gruppen (Patch → Gruppen)", "MIDI channel for groups (Patch → Groups)"),
-        t("gruppen_kanal", "group_channel"),
-        s.group_channel.map_or_else(|| t("aus", "off").to_string(), |c| (c + 1).to_string())
-    ));
     out.push_str(t(
         "\n# Ausgang je Universum (ohne Eintrag: Art-Net an artnet_ip)\n\
          #   artnet [IP] | enttec-pro [Port] | open-dmx [Port] | udmx | aus   (Port leer = automatisch)\n",
@@ -2652,8 +2629,6 @@ pub struct UiPrefs {
     pub help: bool,
     /// Art-Net monitor keeps listening and remembering while not shown (off: costs nothing)
     pub monitor_background: bool,
-    /// show the pro features (groups)
-    pub advanced: bool,
     /// fader values in the Live tab: 0 DEC, 1 %, 2 HEX
     pub value_fmt: u8,
 }
@@ -2703,7 +2678,6 @@ impl Default for UiPrefs {
             header_full: true,
             help: false,
             monitor_background: false,
-            advanced: false,
             value_fmt: 0,
         }
     }
@@ -2769,7 +2743,6 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 p.monitor_background = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true")
             }
             "help" | "hilfe" => p.help = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
-            "advanced" | "erweitert" => p.advanced = matches!(v.as_str(), "on" | "an" | "ja" | "yes" | "true"),
             "values" | "werte" => {
                 p.value_fmt = match v.as_str() {
                     "percent" | "prozent" => 1,
@@ -2850,8 +2823,6 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          help = {}\n\
          # Art-Net monitor keeps listening and remembering in the background: on / off\n\
          monitor_background = {}\n\
-         # pro features (groups): on / off\n\
-         advanced = {}\n\
          # fader values in the Live tab: dec, percent or hex\n\
          values = {}\n",
         p.scale * 100.0,
@@ -2896,7 +2867,6 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         if p.header_full { "full" } else { "compact" },
         if p.help { "on" } else { "off" },
         if p.monitor_background { "on" } else { "off" },
-        if p.advanced { "on" } else { "off" },
         ["dec", "percent", "hex"][p.value_fmt.min(2) as usize],
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;

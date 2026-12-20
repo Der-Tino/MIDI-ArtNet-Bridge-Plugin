@@ -6801,13 +6801,11 @@ fn out_choice(k: &OutKind) -> usize {
         OutKind::EnttecPro(_) => 6,
         OutKind::OpenDmx(_) => 7,
         OutKind::Udmx => 8,
-        OutKind::Peperoni => 9,
-        OutKind::Velleman => 10,
-        OutKind::Off => 11,
+        OutKind::Off => 9,
     }
 }
 
-const OUT_CHOICES: usize = 12;
+const OUT_CHOICES: usize = 10;
 
 fn out_choice_label(i: usize) -> &'static str {
     match i {
@@ -6820,8 +6818,6 @@ fn out_choice_label(i: usize) -> &'static str {
         6 => t("Enttec Pro / DMXking / Eurolite Pro …", "Enttec Pro / DMXking / Eurolite Pro …"),
         7 => t("Open DMX / FTDI-Adapter", "Open DMX / FTDI adapter"),
         8 => "uDMX",
-        9 => "Peperoni (Rodin, X-Switch, USBDMX21)",
-        10 => t("Velleman K8062 (nur Windows)", "Velleman K8062 (Windows only)"),
         _ => t("aus", "off"),
     }
 }
@@ -6883,8 +6879,6 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                         6 => OutKind::EnttecPro(String::new()),
                         7 => OutKind::OpenDmx(String::new()),
                         8 => OutKind::Udmx,
-                        9 => OutKind::Peperoni,
-                        10 => OutKind::Velleman,
                         _ => OutKind::Off,
                     };
                     match &kind {
@@ -6964,7 +6958,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                 }
                             });
                     }
-                    OutKind::Udmx | OutKind::Peperoni | OutKind::Velleman | OutKind::Off => {
+                    OutKind::Udmx | OutKind::Off => {
                         ui.label("");
                     }
                 }
@@ -7002,10 +6996,9 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
         });
         ui.add_space(4.0);
         hint(ui, t("Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
-                 kompatible (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) brauchen den FTDI-Treiber; uDMX und Peperoni unter \
-                 Windows den WinUSB-Treiber (Zadig); Velleman K8062 Vellemans K8062D.dll im Konfig-Ordner.", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
-                 (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) need the FTDI driver; uDMX and Peperoni on Windows the WinUSB \
-                 driver (Zadig); Velleman K8062 needs Velleman's K8062D.dll in the config folder."));
+                 kompatible (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) brauchen den FTDI-Treiber; uDMX unter Windows den \
+                 WinUSB-Treiber (Zadig).", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
+                 (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) need the FTDI driver; uDMX on Windows the WinUSB driver (Zadig)."));
         hint(ui, t("Netzwerk: sACN (E1.31) zählt Universen ab 1 – Universum 0 hier ist sACN-Universum 1. OSC sendet \
                  /<Universum>/dmx/<Kanal> (0–1) wie QLC+. OLA braucht den laufenden OLA-Dienst (olad) auf diesem Rechner.", "Network: sACN (E1.31) counts universes from 1 – universe 0 here is sACN universe 1. OSC sends \
                  /<universe>/dmx/<channel> (0–1) like QLC+. OLA needs the OLA daemon (olad) running on this computer."));

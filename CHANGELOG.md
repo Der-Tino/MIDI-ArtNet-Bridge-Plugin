@@ -41,9 +41,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   templates in italic blue – not a company), channel mode, universe, DMX, MIDI.
 - **MIDI mapping** (*Settings*) is a list now: only the channels in use, *+ Add mapping* for more.
 - **More outputs (as in QLC+):** E1.31 / sACN (multicast or unicast), OSC (`/<universe>/dmx/<channel>`,
-  like QLC+), OLA, Peperoni (Rodin, X-Switch, USBDMX21) and Velleman K8062 (Windows, with Velleman's
-  DLL); Pro-compatible adapters (DMXking ultraDMX, Eurolite USB-DMX512 PRO) named in the list. The
-  QLC+ import takes these outputs over too.
+  like QLC+) and OLA; Pro-compatible adapters (DMXking ultraDMX, Eurolite USB-DMX512 PRO) named in
+  the list. The QLC+ import takes these outputs over too.
 - **Templates:** more of them (RGB PAR, LED bar, blinder, strobe, fog machine, hazer); they are
   starting points in *My Fixtures*, no longer devices of their own.
 - **Address plan:** *Save as PDF* (into export/, no print dialog) next to *Print*.

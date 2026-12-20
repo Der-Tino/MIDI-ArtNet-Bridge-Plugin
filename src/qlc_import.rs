@@ -220,8 +220,6 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                         OutKind::Osc(std::net::SocketAddrV4::new(ip, port))
                     }
                     "OLA" => OutKind::Ola,
-                    "Peperoni" => OutKind::Peperoni,
-                    "Velleman" => OutKind::Velleman,
                     "" => continue,
                     other => {
                         rep.lines.push(tf!(

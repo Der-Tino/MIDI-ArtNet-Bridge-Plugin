@@ -685,20 +685,13 @@ pub enum OutKind {
     Osc(std::net::SocketAddrV4),
     /// OLA daemon on this computer
     Ola,
-    /// Peperoni Rodin / X-Switch / USBDMX21 (libusb)
-    Peperoni,
-    /// Velleman K8062 (Windows, with Velleman's K8062D.dll)
-    Velleman,
     /// send nothing
     Off,
 }
 
 impl OutKind {
     pub fn is_usb(&self) -> bool {
-        matches!(
-            self,
-            OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx | OutKind::Peperoni | OutKind::Velleman
-        )
+        matches!(self, OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx)
     }
 
     /// Text as in config.txt (after "ausgang N =")
@@ -715,8 +708,6 @@ impl OutKind {
             OutKind::Sacn(Some(ip)) => format!("sacn {ip}"),
             OutKind::Osc(a) => format!("osc {a}"),
             OutKind::Ola => "ola".into(),
-            OutKind::Peperoni => "peperoni".into(),
-            OutKind::Velleman => "velleman".into(),
             OutKind::Off => t("aus", "off").into(),
         }
     }
@@ -751,15 +742,13 @@ impl OutKind {
                 OutKind::Osc(a.parse().map_err(|_| tf!("ungültige OSC-Adresse '{arg}' (IP:Port)", "invalid OSC address '{arg}' (IP:port)"))?)
             }
             "ola" => OutKind::Ola,
-            "peperoni" | "rodin" => OutKind::Peperoni,
-            "velleman" | "k8062" => OutKind::Velleman,
             "open-dmx" | "open_dmx" | "opendmx" | "ftdi" => OutKind::OpenDmx(port),
             "udmx" => OutKind::Udmx,
             "aus" | "off" | "none" | "nichts" => OutKind::Off,
             _ => {
                 return Err(tf!(
-                    "unbekannter Ausgang '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, peperoni, velleman, aus)",
-                    "unknown output '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, peperoni, velleman, off)"
+                    "unbekannter Ausgang '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, aus)",
+                    "unknown output '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, off)"
                 ))
             }
         })
@@ -777,8 +766,6 @@ impl OutKind {
             OutKind::Sacn(Some(ip)) => format!("sACN {ip}"),
             OutKind::Osc(a) => format!("OSC {a}"),
             OutKind::Ola => "OLA".into(),
-            OutKind::Peperoni => "Peperoni".into(),
-            OutKind::Velleman => "Velleman K8062".into(),
             OutKind::Off => t("aus", "off").into(),
         }
     }

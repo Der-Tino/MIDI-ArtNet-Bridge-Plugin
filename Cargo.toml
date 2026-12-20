@@ -27,10 +27,6 @@ serde_json = "1"
 # Art-Net monitor: share UDP port 6454 with other Art-Net software (SO_REUSEADDR)
 socket2 = "0.5"
 
-# Velleman K8062: Velleman's K8062D.dll is loaded at runtime (Windows only)
-[target.'cfg(windows)'.dependencies]
-libloading = "0.8"
-
 [profile.release]
 lto = "thin"
 strip = "symbols"

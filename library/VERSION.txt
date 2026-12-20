@@ -1,2 +1,2 @@
-QLC+ fixtures fee3817 2026-11-21
-1781 Fixtures
+QLC+ fixtures 5ab9b1a 2026-12-20
+1782 Fixtures

@@ -22,6 +22,8 @@
   - old group line in a patch: say that saving the patch removes it (“… – saving the patch removes
     the line”)
   - “Info below tiles: nothing” → capital (“Nothing”), same wording as in Settings
+- [ ] **Patch table: drop the Fixture column** (redundant next to Name + Maker). Changing the
+  fixture of a line moves into the ▸ expansion (combo there); Name, Maker, Channel mode … stay.
 
 - [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor

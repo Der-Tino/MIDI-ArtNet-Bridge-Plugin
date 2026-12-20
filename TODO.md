@@ -24,6 +24,14 @@
   - “Info below tiles: nothing” → capital (“Nothing”), same wording as in Settings
 - [ ] **Patch table: drop the Fixture column** (redundant next to Name + Maker). Changing the
   fixture of a line moves into the ▸ expansion (combo there); Name, Maker, Channel mode … stay.
+- [ ] **Patch (and Live) columns narrower, shorter labels:**
+  - “Channel mode” → “Ch. mode”; cell “12 channels” → “12 ch”
+  - “Universe” → “Uni.”
+  - all columns clearly narrower – lots of width for little information
+  - Qty.: the number field only as wide as the heading “Qty.”
+  - Start address: a bit narrower (keep the name)
+  - MIDI cell without the repeated “MIDI”: “Ch 1 · notes 0–11” (the heading already says MIDI)
+  - heading “Order” above the ⏶⏷ arrows on the right
 
 - [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor

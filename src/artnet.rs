@@ -124,6 +124,11 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut outputs: Vec<config::OutputCfg> = Vec::new();
     let mut usb = crate::usb::UsbManager::default();
     let mut usb_status_t = Instant::now();
+    // sACN, OSC and OLA (see netout.rs)
+    let mut sacn = crate::netout::sacn_header(&crate::netout::new_cid());
+    let mut sacn_seq = [0u8; MAX_BUFS];
+    let mut osc_last: Vec<Option<[u8; DMX_SIZE]>> = vec![None; MAX_BUFS];
+    let mut ola: Option<crate::netout::Ola> = None;
     let mut mon_keep = Instant::now();
     // bypass: blackout for a moment, then silence
     let mut was_bypassed = false;
@@ -154,6 +159,13 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 outputs = show.outputs.clone();
                 let wanted: Vec<config::OutKind> = outputs.iter().map(|o| o.kind.clone()).collect();
                 usb.reconcile(&wanted);
+                // OLA only runs while an output uses it
+                if wanted.contains(&config::OutKind::Ola) {
+                    ola.get_or_insert_with(crate::netout::Ola::start);
+                } else {
+                    ola = None;
+                }
+                osc_last = vec![None; MAX_BUFS];
                 shared.apply_show(&show);
                 if let Ok(mut g) = shared.show.lock() {
                     *g = Some(Arc::new(show));
@@ -187,6 +199,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         let blacking = bypassed && black_until.is_some_and(|t| now < t);
         let enabled = shared.out_on.load(Relaxed) && (!bypassed || blacking);
         usb.set_paused(!enabled);
+        if let Some(o) = ola.as_ref() {
+            o.set_paused(!enabled);
+        }
         shared.expire_test();
         shared.clear_group_overrides();
         // monitor in the background: keep its listener alive (about once a second); costs nothing when off
@@ -215,6 +230,24 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 for k in kinds.iter().filter(|k| k.is_usb()) {
                     usb.set_frame(k, &frame);
                 }
+                if let Some(o) = ola.as_ref().filter(|_| kinds.contains(&config::OutKind::Ola)) {
+                    o.set_frame(uni, &frame);
+                }
+                // OSC: only what changed (as QLC+ does), right away
+                if let (Some(sock), Some(&dest)) = (
+                    socket.as_ref(),
+                    kinds.iter().find_map(|k| if let config::OutKind::Osc(a) = k { Some(a) } else { None }),
+                ) {
+                    let prev = osc_last[b];
+                    if prev.as_ref() != Some(&frame) {
+                        for (ch, v) in frame.iter().enumerate() {
+                            if prev.map_or(true, |p| p[ch] != *v) {
+                                let _ = sock.send_to(&crate::netout::osc_dmx(uni, ch, *v), dest);
+                            }
+                        }
+                        osc_last[b] = Some(frame);
+                    }
+                }
 
                 // Art-Net: keep-alive at the refresh rate, changes right away (max ~44 Hz)
                 let due = match last_time[b] {
@@ -232,6 +265,25 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
 
                 let Some(sock) = socket.as_ref() else { continue };
                 let mut sent_any = false;
+                // sACN: same timing as Art-Net
+                for k in &kinds {
+                    let config::OutKind::Sacn(ip) = k else { continue };
+                    let su = crate::netout::sacn_universe(uni);
+                    let dest = SocketAddrV4::new(ip.unwrap_or(crate::netout::sacn_multicast(su)), crate::netout::SACN_PORT);
+                    sacn_seq[b] = sacn_seq[b].wrapping_add(1);
+                    crate::netout::sacn_fill(&mut sacn, sacn_seq[b], su, &frame);
+                    match sock.send_to(&sacn, dest) {
+                        Ok(_) => {
+                            shared.packets_sent.fetch_add(1, Relaxed);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(e) => {
+                            shared.send_errors.fetch_add(1, Relaxed);
+                            shared.set_net_error(Some(crate::tf!("sACN an {dest}: {e}", "sACN to {dest}: {e}")));
+                            error_shown = true;
+                        }
+                    }
+                }
                 for k in &kinds {
                     let dest = match k {
                         config::OutKind::ArtNet(None) => target,
@@ -272,6 +324,14 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             usb_status_t = now;
             if let Ok(mut g) = shared.usb_status.lock() {
                 *g = usb.statuses();
+                if let Some(o) = ola.as_ref() {
+                    let (ok, text) = o.status();
+                    g.push(crate::usb::UsbStatus {
+                        kind: config::OutKind::Ola,
+                        level: if ok { crate::usb::UsbLevel::Ok } else { crate::usb::UsbLevel::Error },
+                        text,
+                    });
+                }
             }
         }
         if failed {

@@ -5,6 +5,8 @@
 //! - **Enttec Open DMX** / plain FTDI adapters: serial port at 250 kBaud 8N2, the computer
 //!   generates the break and sends ~30 frames per second
 //! - **uDMX** (Anyma): USB control transfers via libusb
+//! - **Peperoni** (Rodin, X-Switch, USBDMX21): USB control transfers via libusb
+//! - **Velleman K8062**: Windows only, through Velleman's own K8062D.dll
 //!
 //! A lost device is reopened every two seconds. The sender thread only hands over the latest
 //! frame (no blocking I/O in the sender).
@@ -390,11 +392,169 @@ impl Device for Udmx {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Peperoni (Rodin 1/2/T, X-Switch, USBDMX21), via libusb – as in QLC+'s Peperoni plugin
+// ---------------------------------------------------------------------------
+
+const PEPERONI_VID: u16 = 0x0CE1;
+const PEPERONI_PIDS: [(u16, &str); 6] = [
+    (0x0001, "X-Switch"),
+    (0x0002, "Rodin 1"),
+    (0x0013, "Rodin 1 MK3"),
+    (0x0003, "Rodin 2"),
+    (0x0008, "Rodin T"),
+    (0x0004, "USBDMX21"),
+];
+/// vendor requests: transmitter memory / start code
+const PEPERONI_TX_MEM: u8 = 2 << 2;
+const PEPERONI_TX_STARTCODE: u8 = (2 << 2) | 1;
+
+struct Peperoni {
+    handle: rusb::DeviceHandle<rusb::GlobalContext>,
+    model: &'static str,
+    firmware: u16,
+}
+
+impl Peperoni {
+    fn open() -> Result<Self, String> {
+        let devices = rusb::devices().map_err(|e| e.to_string())?;
+        for dev in devices.iter() {
+            let Ok(desc) = dev.device_descriptor() else { continue };
+            if desc.vendor_id() != PEPERONI_VID {
+                continue;
+            }
+            let Some(&(pid, model)) = PEPERONI_PIDS.iter().find(|(p, _)| *p == desc.product_id()) else { continue };
+            let mut handle = dev.open().map_err(|e| {
+                tf!(
+                    "Peperoni {model} gefunden, aber nicht zu öffnen: {e} (Windows: WinUSB-Treiber mit Zadig oder Firmware ≥ 0x1000)",
+                    "Peperoni {model} found but cannot be opened: {e} (Windows: WinUSB driver with Zadig, or firmware ≥ 0x1000)"
+                )
+            })?;
+            // X-Switch: configuration 2 (TX/RX), the others 1 (TX only) – only change it if needed
+            let want = if pid == 0x0001 { 2 } else { 1 };
+            if handle.active_configuration().map_or(true, |c| c != want) {
+                let _ = handle.set_active_configuration(want);
+            }
+            let _ = handle.claim_interface(0);
+            let rt = rusb::request_type(rusb::Direction::Out, rusb::RequestType::Vendor, rusb::Recipient::Interface);
+            // DMX start code 0
+            let _ = handle.write_control(rt, PEPERONI_TX_STARTCODE, 0, 0, &[], Duration::from_millis(50));
+            let v = desc.device_version();
+            let firmware = ((v.major() as u16) << 8) | ((v.minor() as u16) << 4) | v.sub_minor() as u16;
+            return Ok(Self { handle, model, firmware });
+        }
+        Err(t("Kein Peperoni-Interface gefunden – angesteckt?", "No Peperoni interface found – plugged in?").into())
+    }
+}
+
+impl Device for Peperoni {
+    fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String> {
+        // the control transfer works with every firmware (the faster bulk modes need certain ones)
+        let rt = rusb::request_type(rusb::Direction::Out, rusb::RequestType::Vendor, rusb::Recipient::Interface);
+        self.handle
+            .write_control(rt, PEPERONI_TX_MEM, 0, 0, frame, Duration::from_millis(50))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn name(&self) -> String {
+        format!("Peperoni {}", self.model)
+    }
+
+    fn check(&self) -> Result<String, String> {
+        Ok(tf!(
+            "Peperoni {} – über USB erkannt (Firmware {:x})",
+            "Peperoni {} – found on USB (firmware {:x})",
+            self.model,
+            self.firmware
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Velleman K8062 – only with Velleman's own K8062D.dll (Windows), as in QLC+
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+struct Velleman {
+    _lib: libloading::Library,
+    stop: unsafe extern "system" fn(),
+    count: unsafe extern "system" fn(i32),
+    set: unsafe extern "system" fn(i32, i32),
+}
+
+#[cfg(windows)]
+impl Velleman {
+    fn open() -> Result<Self, String> {
+        // next to REAPER, in the PATH or in the config folder
+        let mut tried = vec![std::path::PathBuf::from("K8062D.dll")];
+        tried.push(crate::config::default_config_dir().join("K8062D.dll"));
+        let mut last = String::new();
+        for p in tried {
+            // SAFETY: loading Velleman's driver DLL and looking up its documented functions
+            match unsafe { libloading::Library::new(&p) } {
+                Ok(lib) => unsafe {
+                    let start = *lib.get::<unsafe extern "system" fn()>(b"StartDevice\0").map_err(|e| e.to_string())?;
+                    let stop = *lib.get::<unsafe extern "system" fn()>(b"StopDevice\0").map_err(|e| e.to_string())?;
+                    let count = *lib.get::<unsafe extern "system" fn(i32)>(b"SetChannelCount\0").map_err(|e| e.to_string())?;
+                    let set = *lib.get::<unsafe extern "system" fn(i32, i32)>(b"SetData\0").map_err(|e| e.to_string())?;
+                    start();
+                    count(DMX_SIZE as i32);
+                    return Ok(Self { _lib: lib, stop, count, set });
+                },
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(tf!(
+            "K8062D.dll von Velleman nicht gefunden ({last}) – in den Konfig-Ordner oder neben REAPER legen",
+            "Velleman's K8062D.dll not found ({last}) – put it into the config folder or next to REAPER"
+        ))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Velleman {
+    fn drop(&mut self) {
+        // SAFETY: the library is still loaded (it is dropped after this)
+        unsafe { (self.stop)() }
+    }
+}
+
+#[cfg(windows)]
+impl Device for Velleman {
+    fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String> {
+        // SAFETY: functions of the loaded DLL; channels count from 1
+        unsafe {
+            (self.count)(DMX_SIZE as i32);
+            for (i, v) in frame.iter().enumerate() {
+                (self.set)(i as i32 + 1, *v as i32);
+            }
+        }
+        Ok(())
+    }
+
+    fn name(&self) -> String {
+        "Velleman K8062".into()
+    }
+
+    fn check(&self) -> Result<String, String> {
+        // the DLL can't tell whether the interface is plugged in
+        Err(t("Velleman-DLL geladen – ob das Interface steckt, meldet sie nicht", "Velleman DLL loaded – it doesn't report whether the interface is plugged in").into())
+    }
+}
+
 fn open(kind: &OutKind) -> Result<Box<dyn Device>, String> {
     Ok(match kind {
         OutKind::EnttecPro(p) => Box::new(EnttecPro::open(p)?),
         OutKind::OpenDmx(p) => Box::new(OpenDmx::open(p)?),
         OutKind::Udmx => Box::new(Udmx::open()?),
+        OutKind::Peperoni => Box::new(Peperoni::open()?),
+        #[cfg(windows)]
+        OutKind::Velleman => Box::new(Velleman::open()?),
+        #[cfg(not(windows))]
+        OutKind::Velleman => {
+            return Err(t("Velleman K8062 geht nur unter Windows (mit Vellemans K8062D.dll)", "Velleman K8062 only works on Windows (with Velleman's K8062D.dll)").into())
+        }
         _ => return Err("not a USB output".into()),
     })
 }

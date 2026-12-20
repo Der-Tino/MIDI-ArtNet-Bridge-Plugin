@@ -679,13 +679,26 @@ pub enum OutKind {
     OpenDmx(String),
     /// Anyma uDMX
     Udmx,
+    /// E1.31 / sACN; `None` = multicast, else unicast to this IP
+    Sacn(Option<Ipv4Addr>),
+    /// OSC: `/<universe>/dmx/<channel>` (float 0–1) to this address
+    Osc(std::net::SocketAddrV4),
+    /// OLA daemon on this computer
+    Ola,
+    /// Peperoni Rodin / X-Switch / USBDMX21 (libusb)
+    Peperoni,
+    /// Velleman K8062 (Windows, with Velleman's K8062D.dll)
+    Velleman,
     /// send nothing
     Off,
 }
 
 impl OutKind {
     pub fn is_usb(&self) -> bool {
-        matches!(self, OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx)
+        matches!(
+            self,
+            OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx | OutKind::Peperoni | OutKind::Velleman
+        )
     }
 
     /// Text as in config.txt (after "ausgang N =")
@@ -698,6 +711,12 @@ impl OutKind {
             OutKind::OpenDmx(p) if p.is_empty() => "open-dmx".into(),
             OutKind::OpenDmx(p) => format!("open-dmx {p}"),
             OutKind::Udmx => "udmx".into(),
+            OutKind::Sacn(None) => "sacn".into(),
+            OutKind::Sacn(Some(ip)) => format!("sacn {ip}"),
+            OutKind::Osc(a) => format!("osc {a}"),
+            OutKind::Ola => "ola".into(),
+            OutKind::Peperoni => "peperoni".into(),
+            OutKind::Velleman => "velleman".into(),
             OutKind::Off => t("aus", "off").into(),
         }
     }
@@ -717,14 +736,30 @@ impl OutKind {
                     ))
                 }
             }
-            "enttec-pro" | "enttec_pro" | "enttecpro" | "usbpro" | "usb-pro" | "dmxusbpro" => OutKind::EnttecPro(port),
+            // Pro-compatible adapters answer the same protocol
+            "enttec-pro" | "enttec_pro" | "enttecpro" | "usbpro" | "usb-pro" | "dmxusbpro" | "dmxking" | "ultradmx"
+            | "eurolite-pro" | "eurolite" => OutKind::EnttecPro(port),
+            "sacn" | "e131" | "e1.31" => {
+                if arg.is_empty() {
+                    OutKind::Sacn(None)
+                } else {
+                    OutKind::Sacn(Some(arg.parse().map_err(|_| tf!("ungültige IP '{arg}'", "invalid IP '{arg}'"))?))
+                }
+            }
+            "osc" => {
+                let a = if arg.contains(':') { arg.clone() } else { format!("{arg}:{}", crate::netout::OSC_DEFAULT_PORT) };
+                OutKind::Osc(a.parse().map_err(|_| tf!("ungültige OSC-Adresse '{arg}' (IP:Port)", "invalid OSC address '{arg}' (IP:port)"))?)
+            }
+            "ola" => OutKind::Ola,
+            "peperoni" | "rodin" => OutKind::Peperoni,
+            "velleman" | "k8062" => OutKind::Velleman,
             "open-dmx" | "open_dmx" | "opendmx" | "ftdi" => OutKind::OpenDmx(port),
             "udmx" => OutKind::Udmx,
             "aus" | "off" | "none" | "nichts" => OutKind::Off,
             _ => {
                 return Err(tf!(
-                    "unbekannter Ausgang '{kind}' (artnet, enttec-pro, open-dmx, udmx, aus)",
-                    "unknown output '{kind}' (artnet, enttec-pro, open-dmx, udmx, off)"
+                    "unbekannter Ausgang '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, peperoni, velleman, aus)",
+                    "unknown output '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, peperoni, velleman, off)"
                 ))
             }
         })
@@ -738,6 +773,12 @@ impl OutKind {
             OutKind::EnttecPro(p) => format!("Enttec Pro {}", if p.is_empty() { "(auto)" } else { p }),
             OutKind::OpenDmx(p) => format!("Open DMX {}", if p.is_empty() { "(auto)" } else { p }),
             OutKind::Udmx => "uDMX".into(),
+            OutKind::Sacn(None) => "sACN multicast".into(),
+            OutKind::Sacn(Some(ip)) => format!("sACN {ip}"),
+            OutKind::Osc(a) => format!("OSC {a}"),
+            OutKind::Ola => "OLA".into(),
+            OutKind::Peperoni => "Peperoni".into(),
+            OutKind::Velleman => "Velleman K8062".into(),
             OutKind::Off => t("aus", "off").into(),
         }
     }

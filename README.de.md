@@ -12,8 +12,8 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 - Note = DMX-Kanal, Velocity = Wert, CC-Lanes für Fades
 - Eingebaute Fixture-Bibliothek (~1800 Geräte) plus eigene Fixtures
 - Patch-Editor, Live-Bühnenvorschau mit Farben und Strobe
-- Ausgabe per Art-Net oder **USB-DMX-Adapter** (Enttec DMX USB Pro und kompatible,
-  Open DMX / FTDI, uDMX)
+- Ausgabe per **Art-Net, sACN (E1.31), OSC oder OLA** oder **USB-DMX-Adapter** (Enttec DMX USB Pro
+  und kompatible, Open DMX / FTDI, uDMX, Peperoni, Velleman K8062)
 - **Import aus QLC+**: Geräte, Ausgänge je Universum und eigene Fixtures
 - Oberfläche auf Deutsch und Englisch (richtet sich nach der Systemsprache)
 
@@ -101,18 +101,23 @@ Tipps:
 - *Einstellungen → Reaper-Notennamen exportieren*, dann im MIDI-Editor
   *File → Note names → Load note names from file* – statt „C#-1“ steht dann „Washer: Rot“ da.
 
-## USB-DMX-Adapter
+## Ausgänge und USB-DMX-Adapter
 
 *Einstellungen → Ausgänge je Universum*: Pro Universum **Art-Net** (Standard-IP oder eigene IP),
-**Enttec DMX USB Pro** (und kompatible wie DMXking ultraDMX), **Open DMX / FTDI-Adapter** oder
-**uDMX** wählen. Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
+**sACN / E1.31** (Multicast oder Unicast an eine IP – sACN zählt Universen ab 1, Universum 0 hier
+ist sACN-Universum 1), **OSC** (`/<Universum>/dmx/<Kanal>` mit 0–1, wie QLC+), **OLA** (OLA-Dienst
+auf diesem Rechner), **Enttec DMX USB Pro** (und kompatible wie DMXking ultraDMX oder Eurolite
+USB-DMX512 PRO), **Open DMX / FTDI-Adapter**, **uDMX**, **Peperoni** (Rodin, X-Switch, USBDMX21)
+oder **Velleman K8062** wählen. Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
 ihm ein MIDI-Kanal zugeordnet ist. Oben im Fenster stehen alle Ausgänge mit ihren Universen, dem
 Adapter, dem Port und ob er antwortet (grün), offen aber nicht bestätigt ist (gelb – ein Open DMX
 kann nie antworten) oder nicht verbunden (rot).
 
 - Enttec Pro, Open DMX und andere FTDI-Adapter brauchen den
   [FTDI-VCP-Treiber](https://ftdichip.com/drivers/vcp-drivers/) (bei macOS und Linux eingebaut).
-- uDMX braucht unter Windows den WinUSB-Treiber, einmalig mit [Zadig](https://zadig.akeo.ie/) installieren.
+- uDMX und Peperoni brauchen unter Windows den WinUSB-Treiber, einmalig mit [Zadig](https://zadig.akeo.ie/) installieren.
+- Velleman K8062: nur Windows, mit Vellemans eigener `K8062D.dll` (nicht mitgeliefert) im Konfig-Ordner
+  oder neben REAPER.
 - Linux: Benutzer in die Gruppe `dialout` aufnehmen (serielle Ports) bzw. eine udev-Regel (uDMX).
 
 ## Import aus QLC+

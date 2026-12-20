@@ -23,6 +23,7 @@ mod qlc_import;
 mod inflate;
 mod library;
 mod monitor;
+mod netout;
 mod pdf;
 mod preview;
 mod qxf;

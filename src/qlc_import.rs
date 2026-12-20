@@ -199,6 +199,29 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                         }
                     }
                     "uDMX" => OutKind::Udmx,
+                    "E1.31" => {
+                        // sACN universes count from 1
+                        if let Some(n) = params.and_then(|p| p.attr("universe")).and_then(|s| s.parse::<u16>().ok()) {
+                            ours = n.saturating_sub(1).min(config::MAX_UNIVERSE);
+                        }
+                        let multicast = params.and_then(|p| p.attr("multicast")).map_or(true, |m| m != "0");
+                        let ip = params.and_then(|p| p.attr("ucastIP")).and_then(|s| s.parse::<Ipv4Addr>().ok());
+                        OutKind::Sacn(if multicast { None } else { ip })
+                    }
+                    "OSC" => {
+                        let ip = params
+                            .and_then(|p| p.attr("outputIP"))
+                            .and_then(|s| s.parse::<Ipv4Addr>().ok())
+                            .unwrap_or(Ipv4Addr::LOCALHOST);
+                        let port = params
+                            .and_then(|p| p.attr("outputPort"))
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .unwrap_or(crate::netout::OSC_DEFAULT_PORT);
+                        OutKind::Osc(std::net::SocketAddrV4::new(ip, port))
+                    }
+                    "OLA" => OutKind::Ola,
+                    "Peperoni" => OutKind::Peperoni,
+                    "Velleman" => OutKind::Velleman,
                     "" => continue,
                     other => {
                         rep.lines.push(tf!(

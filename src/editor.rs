@@ -1279,6 +1279,14 @@ fn output_status_line(
                 OutKind::Off => {
                     ui.label(RichText::new(tf!("{pre} aus", "{pre} off")).weak());
                 }
+                // network outputs without an answer to wait for: shown like Art-Net
+                OutKind::Sacn(_) | OutKind::Osc(_) => {
+                    let col = if st.rate > 0.5 { GREEN } else { YELLOW };
+                    ui.label(format!("{pre} {}", k.label()));
+                    if matches!(k, OutKind::Sacn(_)) {
+                        ui.colored_label(col, tf!("({:.0} Pakete/s)", "({:.0} packets/s)", st.rate));
+                    }
+                }
                 _ => match statuses.iter().find(|x| x.kind == *k) {
                     Some(x) => {
                         ui.label(pre);
@@ -1911,7 +1919,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     let own_live = |u: u16| -> bool {
         output_on
             && config::outputs_for(&show.outputs, u).iter().any(|k| match k {
-                OutKind::ArtNet(_) => out_rate > 0.5,
+                OutKind::ArtNet(_) | OutKind::Sacn(_) => out_rate > 0.5,
+                OutKind::Osc(_) => true,
                 OutKind::Off => false,
                 _ => usb.iter().any(|x| x.kind == *k && x.level == crate::usb::UsbLevel::Ok),
             })
@@ -6785,20 +6794,34 @@ fn out_choice(k: &OutKind) -> usize {
     match k {
         OutKind::ArtNet(None) => 0,
         OutKind::ArtNet(Some(_)) => 1,
-        OutKind::EnttecPro(_) => 2,
-        OutKind::OpenDmx(_) => 3,
-        OutKind::Udmx => 4,
-        OutKind::Off => 5,
+        OutKind::Sacn(None) => 2,
+        OutKind::Sacn(Some(_)) => 3,
+        OutKind::Osc(_) => 4,
+        OutKind::Ola => 5,
+        OutKind::EnttecPro(_) => 6,
+        OutKind::OpenDmx(_) => 7,
+        OutKind::Udmx => 8,
+        OutKind::Peperoni => 9,
+        OutKind::Velleman => 10,
+        OutKind::Off => 11,
     }
 }
+
+const OUT_CHOICES: usize = 12;
 
 fn out_choice_label(i: usize) -> &'static str {
     match i {
         0 => t("Art-Net (Standard-IP)", "Art-Net (default IP)"),
         1 => t("Art-Net an eigene IP", "Art-Net to own IP"),
-        2 => "Enttec DMX USB Pro",
-        3 => t("Open DMX / FTDI-Adapter", "Open DMX / FTDI adapter"),
-        4 => "uDMX",
+        2 => "sACN (E1.31) Multicast",
+        3 => t("sACN (E1.31) an eigene IP", "sACN (E1.31) to own IP"),
+        4 => "OSC",
+        5 => t("OLA (auf diesem Rechner)", "OLA (on this computer)"),
+        6 => t("Enttec Pro / DMXking / Eurolite Pro …", "Enttec Pro / DMXking / Eurolite Pro …"),
+        7 => t("Open DMX / FTDI-Adapter", "Open DMX / FTDI adapter"),
+        8 => "uDMX",
+        9 => "Peperoni (Rodin, X-Switch, USBDMX21)",
+        10 => t("Velleman K8062 (nur Windows)", "Velleman K8062 (Windows only)"),
         _ => t("aus", "off"),
     }
 }
@@ -6838,9 +6861,13 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 let before = choice;
                 egui::ComboBox::from_id_salt(("outkind", u))
                     .selected_text(out_choice_label(choice))
-                    .width(190.0)
+                    .width(250.0)
                     .show_ui(ui, |ui| {
-                        for i in 0..6 {
+                        for i in 0..OUT_CHOICES {
+                            // a line between network, USB and off
+                            if i == 6 || i == OUT_CHOICES - 1 {
+                                ui.separator();
+                            }
                             ui.selectable_value(&mut choice, i, out_choice_label(i));
                         }
                     });
@@ -6849,13 +6876,25 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                     kind = match choice {
                         0 => OutKind::ArtNet(None),
                         1 => OutKind::ArtNet(Some(s.artnet_ip)),
-                        2 => OutKind::EnttecPro(String::new()),
-                        3 => OutKind::OpenDmx(String::new()),
-                        4 => OutKind::Udmx,
+                        2 => OutKind::Sacn(None),
+                        3 => OutKind::Sacn(Some(s.artnet_ip)),
+                        4 => OutKind::Osc(std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, crate::netout::OSC_DEFAULT_PORT)),
+                        5 => OutKind::Ola,
+                        6 => OutKind::EnttecPro(String::new()),
+                        7 => OutKind::OpenDmx(String::new()),
+                        8 => OutKind::Udmx,
+                        9 => OutKind::Peperoni,
+                        10 => OutKind::Velleman,
                         _ => OutKind::Off,
                     };
-                    if let OutKind::ArtNet(Some(ip)) = &kind {
-                        out_ip.insert(u, ip.to_string());
+                    match &kind {
+                        OutKind::ArtNet(Some(ip)) | OutKind::Sacn(Some(ip)) => {
+                            out_ip.insert(u, ip.to_string());
+                        }
+                        OutKind::Osc(a) => {
+                            out_ip.insert(u, a.to_string());
+                        }
+                        _ => {}
                     }
                 }
 
@@ -6864,7 +6903,30 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                     OutKind::ArtNet(None) => {
                         ui.label(RichText::new(format!("{}", s.artnet_ip)).weak());
                     }
-                    OutKind::ArtNet(Some(ip)) => {
+                    OutKind::Sacn(None) => {
+                        let su = crate::netout::sacn_universe(u);
+                        ui.label(RichText::new(tf!("{} · sACN-Universum {su}", "{} · sACN universe {su}", crate::netout::sacn_multicast(su))).weak())
+                            .on_hover_text(t("sACN zählt Universen ab 1: Universum 0 hier = sACN-Universum 1.", "sACN counts universes from 1: universe 0 here = sACN universe 1."));
+                    }
+                    OutKind::Osc(a) => {
+                        let txt = out_ip.entry(u).or_insert_with(|| a.to_string());
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(txt).desired_width(150.0).hint_text("IP:Port"))
+                                .on_hover_text(t("Ziel als IP:Port. Gesendet wird /<Universum>/dmx/<Kanal> mit 0–1, Kanäle ab 0 – wie bei QLC+.", "Target as IP:port. Sends /<universe>/dmx/<channel> with 0–1, channels from 0 – as QLC+ does."));
+                            let parsed = if txt.contains(':') { txt.trim().parse().ok() } else { format!("{}:{}", txt.trim(), crate::netout::OSC_DEFAULT_PORT).parse().ok() };
+                            match parsed {
+                                Some(v) => *a = v,
+                                None => {
+                                    *ip_ok = false;
+                                    ui.colored_label(RED, t("ungültig", "invalid"));
+                                }
+                            }
+                        });
+                    }
+                    OutKind::Ola => {
+                        ui.label(RichText::new(format!("127.0.0.1:{}", crate::netout::OLA_PORT)).weak());
+                    }
+                    OutKind::ArtNet(Some(ip)) | OutKind::Sacn(Some(ip)) => {
                         let txt = out_ip.entry(u).or_insert_with(|| ip.to_string());
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(txt).desired_width(130.0));
@@ -6902,13 +6964,13 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                 }
                             });
                     }
-                    OutKind::Udmx | OutKind::Off => {
+                    OutKind::Udmx | OutKind::Peperoni | OutKind::Velleman | OutKind::Off => {
                         ui.label("");
                     }
                 }
 
                 // status
-                if kind.is_usb() {
+                if kind.is_usb() || kind == OutKind::Ola {
                     match statuses.iter().find(|x| x.kind == kind) {
                         Some(x) => {
                             ui.colored_label(usb_color(x.level), x.text.as_str());
@@ -6940,8 +7002,13 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
         });
         ui.add_space(4.0);
         hint(ui, t("Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
-                 kompatible (DMXking …) brauchen den FTDI-Treiber; uDMX unter Windows den WinUSB-Treiber (Zadig).", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
-                 (DMXking …) need the FTDI driver; uDMX on Windows needs the WinUSB driver (Zadig)."));
+                 kompatible (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) brauchen den FTDI-Treiber; uDMX und Peperoni unter \
+                 Windows den WinUSB-Treiber (Zadig); Velleman K8062 Vellemans K8062D.dll im Konfig-Ordner.", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
+                 (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) need the FTDI driver; uDMX and Peperoni on Windows the WinUSB \
+                 driver (Zadig); Velleman K8062 needs Velleman's K8062D.dll in the config folder."));
+        hint(ui, t("Netzwerk: sACN (E1.31) zählt Universen ab 1 – Universum 0 hier ist sACN-Universum 1. OSC sendet \
+                 /<Universum>/dmx/<Kanal> (0–1) wie QLC+. OLA braucht den laufenden OLA-Dienst (olad) auf diesem Rechner.", "Network: sACN (E1.31) counts universes from 1 – universe 0 here is sACN universe 1. OSC sends \
+                 /<universe>/dmx/<channel> (0–1) like QLC+. OLA needs the OLA daemon (olad) running on this computer."));
         hint(ui, t("Status: grün = Adapter hat geantwortet. Gelb = Port ist offen, aber nicht bestätigt (Open DMX kann \
                  nie antworten). Rot = nicht verbunden. „automatisch“ sucht einen passenden FTDI-Adapter.", "Status: green = the adapter answered. Yellow = port open but not confirmed (an Open DMX can never \
                  answer). Red = not connected. “automatic” looks for a matching FTDI adapter."));

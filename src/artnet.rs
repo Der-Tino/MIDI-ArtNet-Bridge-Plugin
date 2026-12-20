@@ -157,6 +157,8 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 target = SocketAddrV4::new(show.artnet_ip, show.artnet_port);
                 refresh = Duration::from_secs_f32(1.0 / show.refresh_hz);
                 outputs = show.outputs.clone();
+                crate::usb::set_open_dmx_hz(show.open_dmx_hz);
+                sacn[108] = show.sacn_priority;
                 let wanted: Vec<config::OutKind> = outputs.iter().map(|o| o.kind.clone()).collect();
                 usb.reconcile(&wanted);
                 // OLA only runs while an output uses it

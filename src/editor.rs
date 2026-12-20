@@ -6801,11 +6801,13 @@ fn out_choice(k: &OutKind) -> usize {
         OutKind::EnttecPro(_) => 6,
         OutKind::OpenDmx(_) => 7,
         OutKind::Udmx => 8,
-        OutKind::Off => 9,
+        OutKind::EurolitePro(_) => 9,
+        OutKind::Dmx4all(_) => 10,
+        OutKind::Off => 11,
     }
 }
 
-const OUT_CHOICES: usize = 10;
+const OUT_CHOICES: usize = 12;
 
 fn out_choice_label(i: usize) -> &'static str {
     match i {
@@ -6815,9 +6817,11 @@ fn out_choice_label(i: usize) -> &'static str {
         3 => t("sACN (E1.31) an eigene IP", "sACN (E1.31) to own IP"),
         4 => "OSC",
         5 => t("OLA (auf diesem Rechner)", "OLA (on this computer)"),
-        6 => t("Enttec Pro / DMXking / Eurolite Pro …", "Enttec Pro / DMXking / Eurolite Pro …"),
+        6 => "Enttec Pro / DMXking / Eurolite PRO MK2 …",
         7 => t("Open DMX / FTDI-Adapter", "Open DMX / FTDI adapter"),
         8 => "uDMX",
+        9 => t("Eurolite USB-DMX512 PRO (alt, ohne MK2)", "Eurolite USB-DMX512 PRO (old, not MK2)"),
+        10 => "DMX4ALL USB-DMX (Stage-Profi …)",
         _ => t("aus", "off"),
     }
 }
@@ -6879,6 +6883,8 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                         6 => OutKind::EnttecPro(String::new()),
                         7 => OutKind::OpenDmx(String::new()),
                         8 => OutKind::Udmx,
+                        9 => OutKind::EurolitePro(String::new()),
+                        10 => OutKind::Dmx4all(String::new()),
                         _ => OutKind::Off,
                     };
                     match &kind {
@@ -6933,7 +6939,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                             }
                         });
                     }
-                    OutKind::EnttecPro(port) | OutKind::OpenDmx(port) => {
+                    OutKind::EnttecPro(port) | OutKind::OpenDmx(port) | OutKind::EurolitePro(port) | OutKind::Dmx4all(port) => {
                         let shown = if port.is_empty() {
                             t("automatisch", "automatic").to_string()
                         } else {
@@ -6994,11 +7000,35 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 }
             }
         });
+        // settings that only matter for some outputs: shown when one of them is used
+        let any_sacn = s.outputs.iter().any(|o| matches!(o.kind, OutKind::Sacn(_)));
+        let any_open = s.outputs.iter().any(|o| matches!(o.kind, OutKind::OpenDmx(_) | OutKind::EurolitePro(_)));
+        if any_sacn || any_open {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if any_sacn {
+                    ui.label(t("sACN-Priorität", "sACN priority"));
+                    ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200)).on_hover_text(t(
+                        "0–200, Standard 100. Sendet ein Hauspult mit höherer Priorität, übernimmt es – ohne Kabel umzustecken.",
+                        "0–200, default 100. If a house desk sends with a higher priority, it takes over – no re-plugging.",
+                    ));
+                    ui.add_space(16.0);
+                }
+                if any_open {
+                    ui.label(t("Open-DMX-Bildrate", "Open DMX frame rate"));
+                    ui.add(egui::DragValue::new(&mut s.open_dmx_hz).range(5..=44).suffix(" Hz")).on_hover_text(t(
+                        "Bilder pro Sekunde für Open-DMX-Adapter (Standard 30). Flackert ein billiger Klon, die Rate senken.",
+                        "Frames per second for Open DMX adapters (default 30). If a cheap clone flickers, lower the rate.",
+                    ));
+                }
+            });
+        }
         ui.add_space(4.0);
         hint(ui, t("Ein Universum wird nur gesendet, wenn ihm ein MIDI-Kanal zugeordnet ist. USB-Adapter: Enttec Pro und \
-                 kompatible (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) brauchen den FTDI-Treiber; uDMX unter Windows den \
-                 WinUSB-Treiber (Zadig).", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
-                 (DMXking ultraDMX, Eurolite USB-DMX512 PRO …) need the FTDI driver; uDMX on Windows the WinUSB driver (Zadig)."));
+                 kompatible (DMXking ultraDMX, Eurolite USB-DMX512 PRO MK2 …) und DMX4ALL brauchen den FTDI-Treiber; uDMX unter \
+                 Windows den WinUSB-Treiber (Zadig); der alte Eurolite PRO (ohne MK2) den Treiber von eurolite.de.", "A universe is only sent when a MIDI channel is mapped to it. USB adapters: Enttec Pro and compatibles \
+                 (DMXking ultraDMX, Eurolite USB-DMX512 PRO MK2 …) and DMX4ALL need the FTDI driver; uDMX on Windows the WinUSB \
+                 driver (Zadig); the old Eurolite PRO (not MK2) the driver from eurolite.de."));
         hint(ui, t("Netzwerk: sACN (E1.31) zählt Universen ab 1 – Universum 0 hier ist sACN-Universum 1. OSC sendet \
                  /<Universum>/dmx/<Kanal> (0–1) wie QLC+. OLA braucht den laufenden OLA-Dienst (olad) auf diesem Rechner.", "Network: sACN (E1.31) counts universes from 1 – universe 0 here is sACN universe 1. OSC sends \
                  /<universe>/dmx/<channel> (0–1) like QLC+. OLA needs the OLA daemon (olad) running on this computer."));

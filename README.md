@@ -13,7 +13,7 @@ plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no 
 - Built-in fixture library (~1800 fixtures) plus your own fixtures
 - Patch editor, live stage preview with colours and strobe
 - Output via **Art-Net, sACN (E1.31), OSC or OLA**, or a **USB DMX adapter** (Enttec DMX USB Pro
-  and compatibles, Open DMX / FTDI, uDMX)
+  and compatibles, Open DMX / FTDI, uDMX, Eurolite PRO, DMX4ALL)
 - **Import from QLC+**: devices, universe outputs and your own fixtures
 - English and German interface (follows your system language)
 
@@ -107,7 +107,10 @@ Tips:
 **sACN / E1.31** (multicast, or unicast to an IP – sACN counts universes from 1, so universe 0
 here is sACN universe 1), **OSC** (`/<universe>/dmx/<channel>` with 0–1, as QLC+ sends it),
 **OLA** (the OLA daemon on this computer), **Enttec DMX USB Pro** (and compatibles such as
-DMXking ultraDMX or Eurolite USB-DMX512 PRO), **Open DMX / FTDI adapter** or **uDMX**. The port can stay on *automatic*. A universe is only sent when a MIDI channel is
+DMXking ultraDMX or Eurolite USB-DMX512 PRO MK2), **Open DMX / FTDI adapter**, **uDMX**,
+**Eurolite USB-DMX512 PRO** (the old one without MK2) or **DMX4ALL USB-DMX** (Stage-Profi …).
+With sACN you can set the **priority** (a house desk with a higher one takes over); with Open
+DMX the **frame rate** (cheap clones sometimes flicker – lower it). The port can stay on *automatic*. A universe is only sent when a MIDI channel is
 mapped to it. The top of the window shows every output with its universes, the adapter,
 its port and whether it answers (green), is open but unconfirmed (yellow – an Open DMX can never
 answer) or not connected (red).

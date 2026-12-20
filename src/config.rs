@@ -493,6 +493,10 @@ pub struct Show {
     pub artnet_ip: Ipv4Addr,
     pub artnet_port: u16,
     pub refresh_hz: f32,
+    /// sACN priority 0–200 (a house desk with a higher one takes over)
+    pub sacn_priority: u8,
+    /// frames per second for Open DMX adapters (cheap clones may flicker at high rates)
+    pub open_dmx_hz: u32,
     pub cc_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     /// Ausgänge je Universum (leer = alles per Art-Net an artnet_ip)
@@ -661,6 +665,8 @@ pub struct Settings {
     pub artnet_ip: Ipv4Addr,
     pub artnet_port: u16,
     pub refresh_hz: f32,
+    pub sacn_priority: u8,
+    pub open_dmx_hz: u32,
     pub cc_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     pub outputs: Vec<OutputCfg>,
@@ -679,6 +685,10 @@ pub enum OutKind {
     OpenDmx(String),
     /// Anyma uDMX
     Udmx,
+    /// Eurolite USB-DMX512 PRO (first version, Microchip CDC port); port "" = find automatically
+    EurolitePro(String),
+    /// DMX4ALL USB-DMX (Stage-Profi and relatives); port "" = find automatically
+    Dmx4all(String),
     /// E1.31 / sACN; `None` = multicast, else unicast to this IP
     Sacn(Option<Ipv4Addr>),
     /// OSC: `/<universe>/dmx/<channel>` (float 0–1) to this address
@@ -691,7 +701,10 @@ pub enum OutKind {
 
 impl OutKind {
     pub fn is_usb(&self) -> bool {
-        matches!(self, OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx)
+        matches!(
+            self,
+            OutKind::EnttecPro(_) | OutKind::OpenDmx(_) | OutKind::Udmx | OutKind::EurolitePro(_) | OutKind::Dmx4all(_)
+        )
     }
 
     /// Text as in config.txt (after "ausgang N =")
@@ -704,6 +717,10 @@ impl OutKind {
             OutKind::OpenDmx(p) if p.is_empty() => "open-dmx".into(),
             OutKind::OpenDmx(p) => format!("open-dmx {p}"),
             OutKind::Udmx => "udmx".into(),
+            OutKind::EurolitePro(p) if p.is_empty() => "eurolite-pro".into(),
+            OutKind::EurolitePro(p) => format!("eurolite-pro {p}"),
+            OutKind::Dmx4all(p) if p.is_empty() => "dmx4all".into(),
+            OutKind::Dmx4all(p) => format!("dmx4all {p}"),
             OutKind::Sacn(None) => "sacn".into(),
             OutKind::Sacn(Some(ip)) => format!("sacn {ip}"),
             OutKind::Osc(a) => format!("osc {a}"),
@@ -728,8 +745,11 @@ impl OutKind {
                 }
             }
             // Pro-compatible adapters answer the same protocol
-            "enttec-pro" | "enttec_pro" | "enttecpro" | "usbpro" | "usb-pro" | "dmxusbpro" | "dmxking" | "ultradmx"
-            | "eurolite-pro" | "eurolite" => OutKind::EnttecPro(port),
+            "enttec-pro" | "enttec_pro" | "enttecpro" | "usbpro" | "usb-pro" | "dmxusbpro" | "dmxking" | "ultradmx" | "eurolite-mk2"
+            => OutKind::EnttecPro(port),
+            // the first Eurolite PRO (not MK2 – that one is FTDI and runs as Enttec Pro)
+            "eurolite-pro" | "eurolite" => OutKind::EurolitePro(port),
+            "dmx4all" | "stageprofi" | "stage-profi" => OutKind::Dmx4all(port),
             "sacn" | "e131" | "e1.31" => {
                 if arg.is_empty() {
                     OutKind::Sacn(None)
@@ -747,8 +767,8 @@ impl OutKind {
             "aus" | "off" | "none" | "nichts" => OutKind::Off,
             _ => {
                 return Err(tf!(
-                    "unbekannter Ausgang '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, aus)",
-                    "unknown output '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, off)"
+                    "unbekannter Ausgang '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, eurolite-pro, dmx4all, aus)",
+                    "unknown output '{kind}' (artnet, sacn, osc, ola, enttec-pro, open-dmx, udmx, eurolite-pro, dmx4all, off)"
                 ))
             }
         })
@@ -762,6 +782,8 @@ impl OutKind {
             OutKind::EnttecPro(p) => format!("Enttec Pro {}", if p.is_empty() { "(auto)" } else { p }),
             OutKind::OpenDmx(p) => format!("Open DMX {}", if p.is_empty() { "(auto)" } else { p }),
             OutKind::Udmx => "uDMX".into(),
+            OutKind::EurolitePro(p) => format!("Eurolite PRO {}", if p.is_empty() { "(auto)" } else { p }),
+            OutKind::Dmx4all(p) => format!("DMX4ALL {}", if p.is_empty() { "(auto)" } else { p }),
             OutKind::Sacn(None) => "sACN multicast".into(),
             OutKind::Sacn(Some(ip)) => format!("sACN {ip}"),
             OutKind::Osc(a) => format!("OSC {a}"),
@@ -798,6 +820,8 @@ impl Show {
             artnet_ip: self.artnet_ip,
             artnet_port: self.artnet_port,
             refresh_hz: self.refresh_hz,
+            sacn_priority: self.sacn_priority,
+            open_dmx_hz: self.open_dmx_hz,
             cc_input: self.cc_input,
             midi: self.midi,
             outputs: self.outputs.clone(),
@@ -913,6 +937,8 @@ impl Show {
             artnet_ip: Ipv4Addr::BROADCAST,
             artnet_port: 6454,
             refresh_hz: 40.0,
+            sacn_priority: 100,
+            open_dmx_hz: 30,
             cc_input: true,
             midi: default_midi_map(),
             outputs: Vec::new(),
@@ -1608,6 +1634,14 @@ fn parse_config(show: &mut Show, text: &str) {
             "artnet_port" | "port" => match v.parse::<u16>() {
                 Ok(p) if p > 0 => show.artnet_port = p,
                 _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: ungültiger Port '{v}'", "config.txt line {ln}: invalid port '{v}'")),
+            },
+            "sacn_priority" | "sacn_prioritaet" => match v.parse::<u8>() {
+                Ok(n) => show.sacn_priority = n.min(200),
+                Err(_) => show.msg(Level::Warn, tf!("config.txt Zeile {ln}: sacn_priority 0–200", "config.txt line {ln}: sacn_priority 0–200")),
+            },
+            "open_dmx_hz" => match v.parse::<u32>() {
+                Ok(n) => show.open_dmx_hz = n.clamp(5, 44),
+                Err(_) => show.msg(Level::Warn, tf!("config.txt Zeile {ln}: open_dmx_hz 5–44", "config.txt line {ln}: open_dmx_hz 5–44")),
             },
             "refresh_hz" => match v.replace(',', ".").parse::<f32>() {
                 Ok(hz) if hz.is_finite() => show.refresh_hz = hz.clamp(1.0, 44.0),
@@ -2436,6 +2470,16 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     out.push_str(&format!("artnet_ip = {}\nartnet_port = {}\n\n", s.artnet_ip, s.artnet_port));
     out.push_str(t("# Wiederholrate pro Universum in Hz (1–44)\n", "# Refresh rate per universe in Hz (1–44)\n"));
     out.push_str(&format!("refresh_hz = {}\n\n", fmt_num(s.refresh_hz)));
+    out.push_str(t(
+        "# sACN-Priorität 0–200 (Standard 100; ein Pult mit höherer übernimmt)\n",
+        "# sACN priority 0–200 (default 100; a desk with a higher one takes over)\n",
+    ));
+    out.push_str(&format!("sacn_priority = {}\n\n", s.sacn_priority));
+    out.push_str(t(
+        "# Bilder pro Sekunde für Open-DMX-Adapter (5–44; billige Klone flackern manchmal bei hohen Raten)\n",
+        "# Frames per second for Open DMX adapters (5–44; cheap clones sometimes flicker at high rates)\n",
+    ));
+    out.push_str(&format!("open_dmx_hz = {}\n\n", s.open_dmx_hz));
     out.push_str(t(
         "# MIDI-CCs als Werte annehmen (CC-Nummer = Slot wie die Note)\n",
         "# Accept MIDI CCs as values (CC number = slot, like the note)\n",

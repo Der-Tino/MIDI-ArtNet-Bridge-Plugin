@@ -13,7 +13,7 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 - Eingebaute Fixture-Bibliothek (~1800 Geräte) plus eigene Fixtures
 - Patch-Editor, Live-Bühnenvorschau mit Farben und Strobe
 - Ausgabe per **Art-Net, sACN (E1.31), OSC oder OLA** oder **USB-DMX-Adapter** (Enttec DMX USB Pro
-  und kompatible, Open DMX / FTDI, uDMX)
+  und kompatible, Open DMX / FTDI, uDMX, Eurolite PRO, DMX4ALL)
 - **Import aus QLC+**: Geräte, Ausgänge je Universum und eigene Fixtures
 - Oberfläche auf Deutsch und Englisch (richtet sich nach der Systemsprache)
 
@@ -107,7 +107,10 @@ Tipps:
 **sACN / E1.31** (Multicast oder Unicast an eine IP – sACN zählt Universen ab 1, Universum 0 hier
 ist sACN-Universum 1), **OSC** (`/<Universum>/dmx/<Kanal>` mit 0–1, wie QLC+), **OLA** (OLA-Dienst
 auf diesem Rechner), **Enttec DMX USB Pro** (und kompatible wie DMXking ultraDMX oder Eurolite
-USB-DMX512 PRO), **Open DMX / FTDI-Adapter** oder **uDMX** wählen. Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
+USB-DMX512 PRO MK2), **Open DMX / FTDI-Adapter**, **uDMX**, **Eurolite USB-DMX512 PRO** (der alte
+ohne MK2) oder **DMX4ALL USB-DMX** (Stage-Profi …) wählen. Bei sACN lässt sich die **Priorität**
+einstellen (ein Hauspult mit höherer übernimmt), bei Open DMX die **Bildrate** (billige Klone
+flackern manchmal – dann senken). Der Port kann auf *automatisch* bleiben. Ein Universum wird nur gesendet, wenn
 ihm ein MIDI-Kanal zugeordnet ist. Oben im Fenster stehen alle Ausgänge mit ihren Universen, dem
 Adapter, dem Port und ob er antwortet (grün), offen aber nicht bestätigt ist (gelb – ein Open DMX
 kann nie antworten) oder nicht verbunden (rot).

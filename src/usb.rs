@@ -5,6 +5,8 @@
 //! - **Enttec Open DMX** / plain FTDI adapters: serial port at 250 kBaud 8N2, the computer
 //!   generates the break and sends ~30 frames per second
 //! - **uDMX** (Anyma): USB control transfers via libusb
+//! - **Eurolite USB-DMX512 PRO** (first version, Microchip CDC): Enttec-Pro message, continuously
+//! - **DMX4ALL USB-DMX** (Stage-Profi …): FTDI, changed channels one by one (as in QLC+)
 //!
 //! A lost device is reopened every two seconds. The sender thread only hands over the latest
 //! frame (no blocking I/O in the sender).
@@ -23,6 +25,23 @@ use crate::tf;
 const FTDI_VID: u16 = 0x0403;
 const UDMX_VID: u16 = 0x16C0;
 const UDMX_PID: u16 = 0x05DC;
+/// Eurolite USB-DMX512 PRO (first version): Microchip CDC
+const EUROLITE_VID: u16 = 0x04D8;
+const EUROLITE_PID: u16 = 0xFA63;
+/// DMX4ALL USB-DMX: FTDI chip with its own product ID
+const DMX4ALL_PID: u16 = 0xC850;
+
+/// Frames per second for Open DMX adapters (config.txt open_dmx_hz)
+static OPEN_DMX_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(30);
+
+pub fn set_open_dmx_hz(hz: u32) {
+    OPEN_DMX_HZ.store(hz.clamp(5, 44), Relaxed);
+}
+
+/// The port of a USB device with this ID, if one is plugged in
+fn find_by_id(vid: u16, pid: u16) -> Option<String> {
+    list_ports().into_iter().find(|p| p.vid == vid && p.pid == pid).map(|p| p.name)
+}
 
 /// A serial port as offered in the UI
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +54,9 @@ pub struct PortInfo {
     pub usb: bool,
     /// product string hints at an Enttec Pro compatible device
     pub pro: bool,
+    /// USB vendor / product ID (0 when not a USB port)
+    pub vid: u16,
+    pub pid: u16,
 }
 
 impl PortInfo {
@@ -71,6 +93,8 @@ pub fn list_ports() -> Vec<PortInfo> {
                     ftdi: u.vid == FTDI_VID,
                     usb: true,
                     pro: low.contains("pro") || low.contains("dmxking") || low.contains("ultradmx"),
+                    vid: u.vid,
+                    pid: u.pid,
                     name: p.port_name,
                 }
             }
@@ -80,6 +104,8 @@ pub fn list_ports() -> Vec<PortInfo> {
                 ftdi: false,
                 usb: false,
                 pro: false,
+                vid: 0,
+                pid: 0,
             },
         })
         .collect();
@@ -390,11 +416,169 @@ impl Device for Udmx {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Eurolite USB-DMX512 PRO (first version): the Enttec Pro message, sent continuously
+// (as in QLC+); the MK2 is an FTDI device and runs as Enttec Pro
+// ---------------------------------------------------------------------------
+
+struct EurolitePro {
+    port: Box<dyn serialport::SerialPort>,
+    name: String,
+    buf: Vec<u8>,
+}
+
+impl EurolitePro {
+    fn open(port: &str) -> Result<Self, String> {
+        let name = if port.is_empty() {
+            find_by_id(EUROLITE_VID, EUROLITE_PID).ok_or_else(|| {
+                t(
+                    "Kein Eurolite USB-DMX512 PRO gefunden – angesteckt? (Windows: Treiber von eurolite.de). Ein MK2 läuft als Enttec Pro.",
+                    "No Eurolite USB-DMX512 PRO found – plugged in? (Windows: driver from eurolite.de). An MK2 runs as Enttec Pro.",
+                )
+                .to_string()
+            })?
+        } else {
+            port.to_string()
+        };
+        let p = serialport::new(&name, 115_200)
+            .timeout(Duration::from_millis(200))
+            .open()
+            .map_err(|e| format!("{name}: {e}"))?;
+        Ok(Self { port: p, name, buf: Vec::with_capacity(DMX_SIZE + 6) })
+    }
+}
+
+impl Device for EurolitePro {
+    fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String> {
+        let len = DMX_SIZE + 1;
+        self.buf.clear();
+        self.buf.extend_from_slice(&[0x7E, 6, (len & 0xFF) as u8, (len >> 8) as u8, 0x00]);
+        self.buf.extend_from_slice(frame);
+        self.buf.push(0xE7);
+        self.port.write_all(&self.buf).map_err(|e| e.to_string())?;
+        self.port.flush().map_err(|e| e.to_string())
+    }
+
+    fn name(&self) -> String {
+        format!("Eurolite PRO {}", self.name)
+    }
+
+    fn check(&self) -> Result<String, String> {
+        match port_info(&self.name) {
+            Some(p) if p.vid == EUROLITE_VID && p.pid == EUROLITE_PID => {
+                Ok(tf!("Eurolite USB-DMX512 PRO an {} – erkannt", "Eurolite USB-DMX512 PRO on {} – found", self.name))
+            }
+            _ => Err(tf!(
+                "{} ist offen, aber kein Eurolite PRO erkannt – falscher Port?",
+                "{} is open, but no Eurolite PRO found there – wrong port?",
+                self.name
+            )),
+        }
+    }
+
+    fn continuous(&self) -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DMX4ALL USB-DMX (Stage-Profi …), as in QLC+: changed channels one by one, each answered
+// with 'G'
+// ---------------------------------------------------------------------------
+
+struct Dmx4all {
+    port: Box<dyn serialport::SerialPort>,
+    name: String,
+    last: [u8; DMX_SIZE],
+    answered: bool,
+}
+
+impl Dmx4all {
+    fn open(port: &str) -> Result<Self, String> {
+        let name = if port.is_empty() {
+            find_by_id(FTDI_VID, DMX4ALL_PID).ok_or_else(|| {
+                t(
+                    "Kein DMX4ALL-Interface gefunden – angesteckt? FTDI-Treiber installiert?",
+                    "No DMX4ALL interface found – plugged in? FTDI driver installed?",
+                )
+                .to_string()
+            })?
+        } else {
+            port.to_string()
+        };
+        let mut p = serialport::new(&name, 250_000)
+            .data_bits(serialport::DataBits::Eight)
+            .stop_bits(serialport::StopBits::Two)
+            .parity(serialport::Parity::None)
+            .flow_control(serialport::FlowControl::None)
+            .timeout(Duration::from_millis(100))
+            .open()
+            .map_err(|e| format!("{name}: {e}"))?;
+        let _ = p.clear(serialport::ClearBuffer::All);
+        // "C?" = are you there, "N511" = number of output channels; each answered with 'G'
+        let answered = dmx4all_cmd(&mut *p, b"C?") && dmx4all_cmd(&mut *p, b"N511");
+        let mut d = Self { port: p, name, last: [0; DMX_SIZE], answered };
+        // first frame: send every channel once
+        d.last.fill(1);
+        Ok(d)
+    }
+}
+
+/// Write a command and wait for the 'G' (0x47) answer
+fn dmx4all_cmd(port: &mut dyn serialport::SerialPort, cmd: &[u8]) -> bool {
+    if port.write_all(cmd).is_err() {
+        return false;
+    }
+    let mut b = [0u8; 1];
+    matches!(port.read(&mut b), Ok(1) if b[0] == 0x47)
+}
+
+impl Device for Dmx4all {
+    fn send(&mut self, frame: &[u8; DMX_SIZE]) -> Result<(), String> {
+        for (i, &v) in frame.iter().enumerate() {
+            if self.last[i] == v {
+                continue;
+            }
+            // fast transfer: 0xE2 = channels 1–256, 0xE3 = 257–512, then index and value
+            let msg = if i < 256 { [0xE2, i as u8, v] } else { [0xE3, (i - 256) as u8, v] };
+            self.port.write_all(&msg).map_err(|e| e.to_string())?;
+            let mut b = [0u8; 1];
+            match self.port.read(&mut b) {
+                Ok(1) if b[0] == 0x47 => {}
+                // no or a wrong answer: start over cleanly
+                _ => {
+                    let _ = self.port.clear(serialport::ClearBuffer::All);
+                }
+            }
+            self.last[i] = v;
+        }
+        Ok(())
+    }
+
+    fn name(&self) -> String {
+        format!("DMX4ALL {}", self.name)
+    }
+
+    fn check(&self) -> Result<String, String> {
+        if self.answered {
+            Ok(tf!("DMX4ALL an {} – antwortet", "DMX4ALL on {} – answers", self.name))
+        } else {
+            Err(tf!(
+                "{} ist offen, aber das DMX4ALL-Interface antwortet nicht – falscher Port?",
+                "{} is open, but the DMX4ALL interface doesn't answer – wrong port?",
+                self.name
+            ))
+        }
+    }
+}
+
 fn open(kind: &OutKind) -> Result<Box<dyn Device>, String> {
     Ok(match kind {
         OutKind::EnttecPro(p) => Box::new(EnttecPro::open(p)?),
         OutKind::OpenDmx(p) => Box::new(OpenDmx::open(p)?),
         OutKind::Udmx => Box::new(Udmx::open()?),
+        OutKind::EurolitePro(p) => Box::new(EurolitePro::open(p)?),
+        OutKind::Dmx4all(p) => Box::new(Dmx4all::open(p)?),
         _ => return Err("not a USB output".into()),
     })
 }
@@ -528,8 +712,7 @@ fn worker(kind: OutKind, slot: Arc<Slot>) {
     let mut dev: Option<Box<dyn Device>> = None;
     let mut retry = Instant::now();
     let mut last_sent: Option<Instant> = None;
-    // Open DMX: ~30 frames/s; adapters with their own generator: on change + 1/s
-    let frame_time = Duration::from_millis(33);
+    // Open DMX: open_dmx_hz frames/s (default 30); adapters with their own generator: on change + 1/s
 
     while !slot.stop.load(Relaxed) {
         let now = Instant::now();
@@ -559,6 +742,7 @@ fn worker(kind: OutKind, slot: Arc<Slot>) {
         };
 
         let changed = slot.changed.load(Relaxed);
+        let frame_time = Duration::from_micros(1_000_000 / OPEN_DMX_HZ.load(Relaxed).clamp(5, 44) as u64);
         let need = if d.continuous() {
             last_sent.map_or(true, |t| now.duration_since(t) >= frame_time)
         } else {

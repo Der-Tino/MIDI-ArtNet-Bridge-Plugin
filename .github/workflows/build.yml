@@ -75,7 +75,10 @@ jobs:
           cp library/QLCPLUS-LICENSE.txt target/bundled/
           cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
           cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
-          printf 'Die eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt).\n' > target/bundled/HINWEIS-QLCPLUS.txt
+          printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
+          # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
+          PY=python3; command -v python3 >/dev/null || PY=python
+          $PY tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt "$(rustc -vV | sed -n 's/host: //p')"
           cd target/bundled
           ZIP="DMX-Bridge-${{ matrix.zip }}.zip"
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -134,7 +137,9 @@ jobs:
           cp library/QLCPLUS-LICENSE.txt target/bundled/
           cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
           cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
-          printf 'Die eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt).\n' > target/bundled/HINWEIS-QLCPLUS.txt
+          printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
+          # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
+          python3 tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt x86_64-apple-darwin aarch64-apple-darwin
           cd target/bundled
           zip -r -y ../../DMX-Bridge-macos-universal.zip ./*
 

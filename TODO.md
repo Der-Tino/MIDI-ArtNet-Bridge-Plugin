@@ -14,6 +14,15 @@
 
 ## Next
 
+- [ ] **Live table polish (seen in rc.4):**
+  - header columns sit ~8 px right of the row columns (the space for ▸ in the header is wider
+    than the real icon); the ▸ sits higher than the row text
+  - singular/plural: “1 channels” → “1 channel”; a single address “53–53” → “53”; one note
+    “notes 52–52” → “note 52” (Live and Patch)
+  - old group line in a patch: say that saving the patch removes it (“… – saving the patch removes
+    the line”)
+  - “Info below tiles: nothing” → capital (“Nothing”), same wording as in Settings
+
 - [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
   display (Tinotronix)”), off by default.

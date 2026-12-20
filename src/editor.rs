@@ -5481,9 +5481,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             ui.label(t("Gruppe:", "Group:"));
                             let before = st.patch[i].group.clone();
                             // keyed by the line's name: the field keeps the focus when the line moves
+                            let gid = egui::Id::new(("grpedit", st.patch[i].name.clone()));
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut st.patch[i].group)
-                                    .id(egui::Id::new(("grpedit", st.patch[i].name.clone())))
+                                    .id(gid)
                                     .desired_width(160.0)
                                     .hint_text(t("z. B. Stage Left, Blinder", "e.g. Stage Left, Blinder")),
                             );

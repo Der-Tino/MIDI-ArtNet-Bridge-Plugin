@@ -38,6 +38,16 @@
     frame/background, so you see where it starts and ends
   - focused text field in a table cell: its highlight is cut off at the cell edge (clip rect too
     tight – expand it horizontally too)
+- [ ] **QLC+ library check (rc.4, 1781 fixtures, `tools/check_library.py`):** structurally clean – no
+  broken XML, no overlapping/gapped/out-of-range ranges, no modes with unknown channels. Found:
+  - real copy-paste errors: ADB Warp M (ch. “…(Channel 3)” has range “…(Channel 1)”, channel names
+    “Shutter D In/Out 3” and “…(Channe 2)”); Sagitter Prince “Reserved 3”
+  - the same channel name twice with *different* content (a mode can't tell them apart; first one
+    is used, as in QLC+): Shehds Big Bee Eyes 19x40W (Effect-R/G/B/W), Stairville Crown FX PAR77
+    (Program mode), Stairville LED Par56 MKII RGBA and RGBW (Mode)
+  - ~85 single ranges named a bit differently from their channel (e.g. Eurolite PIX-12 “Red Pixel
+    1+2” → “Red 1”) – harmless, and hidden by the “active range only where ranges exist” rule
+  - idea: report the real errors upstream to QLC+ (issue/PR), so they get fixed at the source
 - [ ] **Custom notes matrix:** split the heading into “MIDI channel” and “MIDI note” (two columns,
   there is room); the cells keep “MIDI 1” + note.
 - [ ] **Live “Active range” only where ranges exist:** a channel with a single 0–255 capability (most

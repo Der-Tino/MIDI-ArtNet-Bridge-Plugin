@@ -14,6 +14,10 @@
 
 ## Next
 
+- [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
+  the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
+  display (Tinotronix)”), off by default.
+
 - [x] **Check for updates** (*Settings → About*): ask the GitHub API
       (`/repos/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases`) at most once a day in a
       background thread, compare with `CARGO_PKG_VERSION` (semver incl. `-beta.N`), show

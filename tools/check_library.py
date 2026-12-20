@@ -67,4 +67,3 @@ print(len(fx),'fixtures')
 for k,v in sorted(issues.items(), key=lambda x:-len(x[1])):
     fixtures=len({(a,b) for a,b,*_ in v})
     print(f'{k}: {len(v)} findings in {fixtures} fixtures')
-json.dump({k:v for k,v in issues.items()}, open('/tmp/qlcscan/issues.json','w'), ensure_ascii=False, indent=0)

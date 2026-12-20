@@ -30,8 +30,21 @@
   - all columns clearly narrower – lots of width for little information
   - Qty.: the number field only as wide as the heading “Qty.”
   - Start address: a bit narrower (keep the name)
-  - MIDI cell without the repeated “MIDI”: “Ch 1 · notes 0–11” (the heading already says MIDI)
+  - MIDI cell stays “MIDI 1 · notes 0–11” (clear enough – revised)
   - heading “Order” above the ⏶⏷ arrows on the right
+- [ ] **Tables: clearer edges, less grey mush (Patch and Live):**
+  - header row more clearly set off; not black – a calmer tinted dark (e.g. blue-grey)
+  - an expanded device (e.g. the faders of Warp M in Live, the ▸ part in Patch) needs a visible
+    frame/background, so you see where it starts and ends
+  - focused text field in a table cell: its highlight is cut off at the cell edge (clip rect too
+    tight – expand it horizontally too)
+- [ ] **Custom notes matrix:** split the heading into “MIDI channel” and “MIDI note” (two columns,
+  there is room); the cells keep “MIDI 1” + note.
+- [ ] **Live “Active range” only where ranges exist:** a channel with a single 0–255 capability (most
+  QLC+ channels) has no ranges – show “–” instead of repeating its name. Seen with ADB Warp M:
+  its QLC+ definition has copy-paste names (channel 41 “…(Channel 3)” has the capability
+  “…(Channel 1)”, channel 31 “Shutter D In/Out 3” → “Shutter D In/Out”) – library data, not our
+  bug; with the rule above those disappear from the range column.
 
 - [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor

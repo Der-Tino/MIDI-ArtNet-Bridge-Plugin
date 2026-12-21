@@ -1622,7 +1622,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 .width(80.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut stage_view, true, t("Bühne", "Stage"))
-                        .on_hover_text(t("Gruppen an ihrem Platz auf der Bühne (Platz im Tab „Patch“ bei der Gruppe wählen)", "Groups at their place on the stage (pick the place in the “Patch” tab at the group)"));
+                        .on_hover_text(t("Gruppen an ihrem Platz auf der Bühne (Platz wählen: Patch → Gruppen …)", "Groups at their place on the stage (pick the place: Patch → Groups …)"));
                     ui.selectable_value(&mut stage_view, false, t("Liste", "List"))
                         .on_hover_text(t("Alle Geräte nebeneinander, nach Gruppen", "All devices side by side, by group"));
                 });
@@ -2063,13 +2063,13 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
         ui.label(
             RichText::new(if show.fixtures.iter().any(|f| !f.group.trim().is_empty()) {
                 t(
-                    "Ohne Platz – im Tab „Patch“ bei der Gruppe einen „Bühnenplatz“ wählen:",
-                    "No place yet – choose a “Stage place” at the group in the “Patch” tab:",
+                    "Ohne Platz – Bühnenplatz der Gruppe wählen: Patch → Gruppen …",
+                    "No place yet – choose the group's stage place: Patch → Groups …",
                 )
             } else {
                 t(
-                    "Ohne Platz – im Tab „Patch“ Geräte einer Gruppe zuordnen (▸ Gruppe) und der Gruppe einen „Bühnenplatz“ geben:",
-                    "No place yet – in the “Patch” tab put devices into a group (▸ Group) and give the group a “Stage place”:",
+                    "Ohne Platz – im Patch Geräte einer Gruppe zuordnen (Spalte „Gruppe“) und ihr unter „Gruppen …“ einen Bühnenplatz geben:",
+                    "No place yet – in the patch put devices into a group (column “Group”) and give it a stage place under “Groups …”:",
                 )
             })
             .small()
@@ -5654,7 +5654,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     info_line(ui, st);
     ui.add_space(4.0);
 
-    let (mut open_add, mut open_plan) = (false, false);
+    let (mut open_add, mut open_plan, mut open_groups) = (false, false, false);
     section_with(
         ui,
         t("Geräte", "Devices"),
@@ -5673,7 +5673,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             )
             .clicked()
             {
-                st.groups_win = true;
+                open_groups = true;
             }
             ui.separator();
             open_plan = helped(
@@ -6126,6 +6126,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     );
     st.add_win |= open_add;
     st.plan_open |= open_plan;
+    st.groups_win |= open_groups;
 
 
 

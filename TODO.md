@@ -56,18 +56,18 @@
   “…(Channel 1)”, channel 31 “Shutter D In/Out 3” → “Shutter D In/Out”) – library data, not our
   bug; with the rule above those disappear from the range column.
 
-- [ ] **Art-Net Monitor: gap between Input and Output (seen in rc.6):** the two columns take half
+- [x] **Art-Net Monitor: gap between Input and Output (seen in rc.6):** the two columns take half
   the width each, so on a wide window there is a big empty space between the input table and the
   output table. Make the columns only as wide as their tables (input left, output right after it
   with a normal gap), or let the input table stretch its *Sender* column to fill.
-- [ ] **Group manager + group dropdown in the patch line (asked after rc.6):**
+- [x] **Group manager + group dropdown in the patch line (asked after rc.6):**
   - *Groups …* button in the patch toolbar opens a small manager: list of groups with name
     (rename), stage place, order (⏶⏷), device count, delete (devices go to “no group”),
     *+ New group*. Groups can exist empty (kept in the patch file, e.g. `@group Stage Front | stage=front`).
   - In every patch line a **Group** dropdown (own column, after Name): “–” + all groups +
     “New group …”. Replaces typing the name in the ▸ part.
   - Stage place then lives in the manager (heading in the table keeps a short label).
-- [ ] **Patch ▸ part: drop the Fixture dropdown (rc.6):** not needed – the fixture is chosen when
+- [x] **Patch ▸ part: drop the Fixture dropdown (rc.6):** not needed – the fixture is chosen when
   adding a device, *Edit* opens it. Show a fixture picker only when the fixture is **missing**
   (red line “Fixture missing – choose another …”). Also: the first line of the ▸ frame is cut off
   at the top edge (frame top margin too small).

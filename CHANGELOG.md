@@ -46,7 +46,10 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   overlapping line to move it to the next free address; a missing fixture says so in the line
   and the ▸ part offers another one; **unsaved patch changes survive closing the plugin or
   REAPER** (kept in `drafts/`, back on next open).
-- **Art-Net Monitor:** opens with the plain view; the phosphor scope (Tinotronix) is an option in
+- **Group manager** (*Patch → Groups …*): create, rename, sort and delete groups and set their
+  stage place; every patch line has a *Group* dropdown (with *+ New group …*). The fixture picker
+  in the ▸ part is gone – it only appears when a line's fixture is missing.
+- **Art-Net Monitor:** input and output tables sit next to each other without a gap; opens with the plain view; the phosphor scope (Tinotronix) is an option in
   *Settings → Display*.
 - Brighter hint text and slightly larger small text – readable on a dark stage.
 

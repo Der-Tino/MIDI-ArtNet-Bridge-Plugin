@@ -136,12 +136,13 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   `noten=1.2=1:40` (Gerät 1, Kanal 2 → MIDI-Kanal 1, Note 40).
 - **Geräte einer Zeile** (▸ bei Anzahl über 1): jedes Gerät kann einen eigenen Namen bekommen
   (z. B. *Stage Left* / *Stage Right*) und eine eigene Startadresse.
-- **Gruppen** (▸ vor einer Gerätezeile → *Gruppe*): Zeilen in Gruppen sortieren, z. B. *Stage Left*,
-  *Stage Right*, *Blinder* oder *Ambience*. Patch, Live und Bühnenansicht sind danach geordnet (eine
-  ganze Gruppe verschiebst du an ihrer Überschrift). In der Datei: `gruppe=Stage Left`.
+- **Gruppen** (Spalte *Gruppe* im Patch, *Gruppen …* für den Gruppen-Manager): Zeilen in Gruppen
+  sortieren, z. B. *Stage Left*, *Stage Right*, *Blinder* oder *Ambience*. Patch, Live und
+  Bühnenansicht sind danach geordnet. Der Gruppen-Manager legt Gruppen an, benennt sie um, sortiert
+  und löscht sie und wählt ihren Bühnenplatz. In der Datei: `gruppe=Stage Left`.
 - **Bühnenansicht** (*Live → Bühne → Ansicht: Bühne*): jede Gruppe steht an ihrem Platz – den
-  *Bühnenplatz* (vorne / Mitte / hinten × links / Mitte / rechts) wählst du im *Patch* an der
-  Gruppenüberschrift. In der Datei: `bühne=front-left`. *Ansicht: Liste* zeigt alle Geräte nebeneinander.
+  *Bühnenplatz* (vorne / Mitte / hinten × links / Mitte / rechts) wählst du im Gruppen-Manager
+  (*Patch → Gruppen …*). In der Datei: `bühne=front-left`. *Ansicht: Liste* zeigt alle Geräte nebeneinander.
 - **Erster Start:** ein Beispiel-Patch (2 RGB-PARs in *Stage Front*, ein RGBW-Wash in *Stage Rear*)
   zeigt alles auf einmal; ersetz ihn durch deine Geräte. Die *Einstellungen* beginnen mit einer
   Hilfe-Box: eine Note = ein DMX-Kanal, 128 Noten = ein Block, 4 Blöcke (4 MIDI-Kanäle) = ein

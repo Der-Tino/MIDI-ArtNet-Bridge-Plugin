@@ -136,11 +136,12 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   `notes=1.2=1:40` (device 1, channel 2 → MIDI channel 1, note 40).
 - **Devices of a line** (▸ when the amount is more than 1): each device can get its own name
   (e.g. *Stage Left* / *Stage Right*) and its own start address.
-- **Groups** (▸ in front of a device line → *Group*): sort lines into groups such as *Stage Left*,
-  *Stage Right*, *Blinder* or *Ambience*. Patch, Live and the stage view are ordered by them (move a
-  whole group at its heading). In the file: `group=Stage Left`.
+- **Groups** (column *Group* in the patch, *Groups …* for the group manager): sort lines into
+  groups such as *Stage Left*, *Stage Right*, *Blinder* or *Ambience*. Patch, Live and the stage
+  view are ordered by them. The group manager creates, renames, sorts and deletes groups and sets
+  their stage place. In the file: `group=Stage Left`.
 - **Stage view** (*Live → Stage → View: Stage*): every group stands at its place – pick
-  *Stage place* (front / middle / rear × left / centre / right) at the group heading in *Patch*.
+  *Stage place* (front / middle / rear × left / centre / right) in the group manager (*Patch → Groups …*).
   In the file: `stage=front-left`. *View: List* shows all devices side by side.
 - **First start:** an example patch (2 RGB PARs in *Stage Front*, an RGBW wash in *Stage Rear*)
   shows everything at once; replace it with your own devices. *Settings* starts with a help box:

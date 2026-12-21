@@ -4560,13 +4560,27 @@ fn all_groups(patch: &[PatchEntry], extra: &[(String, u8)]) -> Vec<(String, u8)>
     v
 }
 
-/// „Neue Gruppe“, „Neue Gruppe 2“ … – a name not used yet
-fn new_group_name(groups: &[(String, u8)]) -> String {
+/// A new group: named after the first free stage place and standing there („Vorne Mitte“ …),
+/// so you see where it is; only when all places are taken „Neue Gruppe 2“ …
+fn new_group(groups: &[(String, u8)]) -> (String, u8) {
+    // front first, then rear, then middle; centre before the sides
+    for p in [8u8, 7, 9, 2, 1, 3, 5, 4, 6] {
+        let name = config::stage_label(p).to_string();
+        if !groups.iter().any(|(g, q)| *q == p || *g == name) {
+            return (name, p);
+        }
+    }
     let base = t("Neue Gruppe", "New group");
-    (1..)
+    let name = (1..)
         .map(|k| if k == 1 { base.to_string() } else { format!("{base} {k}") })
         .find(|n| !groups.iter().any(|(g, _)| g == n))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    (name, 0)
+}
+
+/// Is this group name just the label of a stage place (so it may follow the place)?
+fn is_place_name(name: &str) -> bool {
+    (1..=9u8).any(|p| config::STAGE_POS[p as usize - 1].1 == name || config::STAGE_POS[p as usize - 1].2 == name)
 }
 
 /// Put a patch line into a group: it takes the group's stage place, lines get sorted by group
@@ -4621,7 +4635,9 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                 }
                 for (k, (g, p)) in all.iter().enumerate() {
                     let mut name = g.clone();
-                    let r = ui.add(egui::TextEdit::singleline(&mut name).id(egui::Id::new(("grpmgr", k))).desired_width(180.0));
+                    let r = ui
+                        .add_sized([200.0, 22.0], egui::TextEdit::singleline(&mut name).id(egui::Id::new(("grpmgr", k))))
+                        .on_hover_text(t("Eigener Name – sonst heißt die Gruppe wie ihr Bühnenplatz", "Your own name – otherwise the group is named after its stage place"));
                     // rename when typing is done (the name is the key of the group)
                     if r.lost_focus() && name.trim() != g && !name.trim().is_empty() {
                         rename = Some((g.clone(), name.trim().to_string()));
@@ -4638,6 +4654,11 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                         });
                     if sel != *p {
                         place = Some((g.clone(), sel));
+                        // a group still named after its place follows the new place
+                        let new_name = config::stage_label(sel).to_string();
+                        if sel > 0 && is_place_name(g) && !all.iter().any(|(x, _)| *x == new_name) {
+                            rename = Some((g.clone(), new_name));
+                        }
                     }
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     ui.label(if count == 0 { RichText::new(t("leer", "empty")).weak() } else { RichText::new(count.to_string()) });
@@ -4675,8 +4696,15 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
             });
         });
     if add {
-        let n = new_group_name(&all);
-        st.extra_groups.push((n, 0));
+        st.extra_groups.push(new_group(&all));
+    }
+    if let Some((g, q)) = place {
+        for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
+            e.stage = q;
+        }
+        for x in st.extra_groups.iter_mut().filter(|(x, _)| *x == g) {
+            x.1 = q;
+        }
     }
     if let Some((old, new)) = rename {
         // a name that already exists: the two groups become one
@@ -4688,14 +4716,6 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
         }
         st.extra_groups.retain(|(x, _)| st.patch.iter().all(|e| e.group.trim() != x));
         st.extra_groups.dedup_by(|a, b| a.0 == b.0);
-    }
-    if let Some((g, q)) = place {
-        for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
-            e.stage = q;
-        }
-        for x in st.extra_groups.iter_mut().filter(|(x, _)| *x == g) {
-            x.1 = q;
-        }
     }
     if let Some((k, dir)) = mv {
         let mut order: Vec<String> = all.iter().map(|(x, _)| x.clone()).collect();
@@ -6108,8 +6128,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             None => {}
         }
         if let Some(i) = group_new_for {
-            let name = new_group_name(&groups_all);
-            st.extra_groups.push((name.clone(), 0));
+            let (name, place) = new_group(&groups_all);
+            st.extra_groups.push((name.clone(), place));
             group_pick = Some((i, name));
             st.groups_win = true;
         }

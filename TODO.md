@@ -60,6 +60,13 @@
   the width each, so on a wide window there is a big empty space between the input table and the
   output table. Make the columns only as wide as their tables (input left, output right after it
   with a normal gap), or let the input table stretch its *Sender* column to fill.
+- [ ] **Group manager + group dropdown in the patch line (asked after rc.6):**
+  - *Groups …* button in the patch toolbar opens a small manager: list of groups with name
+    (rename), stage place, order (⏶⏷), device count, delete (devices go to “no group”),
+    *+ New group*. Groups can exist empty (kept in the patch file, e.g. `@group Stage Front | stage=front`).
+  - In every patch line a **Group** dropdown (own column, after Name): “–” + all groups +
+    “New group …”. Replaces typing the name in the ▸ part.
+  - Stage place then lives in the manager (heading in the table keeps a short label).
 - [x] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
   display (Tinotronix)”), off by default.

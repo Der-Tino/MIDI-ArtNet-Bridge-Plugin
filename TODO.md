@@ -56,6 +56,10 @@
   “…(Channel 1)”, channel 31 “Shutter D In/Out 3” → “Shutter D In/Out”) – library data, not our
   bug; with the rule above those disappear from the range column.
 
+- [ ] **Art-Net Monitor: gap between Input and Output (seen in rc.6):** the two columns take half
+  the width each, so on a wide window there is a big empty space between the input table and the
+  output table. Make the columns only as wide as their tables (input left, output right after it
+  with a normal gap), or let the input table stretch its *Sender* column to fill.
 - [x] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
   display (Tinotronix)”), off by default.

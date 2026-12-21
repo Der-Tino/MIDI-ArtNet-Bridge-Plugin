@@ -5731,7 +5731,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         }
         let n = st.patch.len();
         // fixed column widths: header and rows line up without a grid, so a row can open below
-        const W: [f32; 10] = [ARROW_W, 150.0, 130.0, 120.0, 96.0, 48.0, 78.0, 44.0, 84.0, 170.0];
+        const W: [f32; 10] = [ARROW_W, 150.0, 130.0, 120.0, 90.0, 56.0, 86.0, 56.0, 84.0, 170.0];
         const ORDER_W: f32 = 64.0;
         // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
         let ranges: Vec<Vec<(u16, usize, usize)>> = st
@@ -5936,15 +5936,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     cell(ui, W[5], &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE))
+                        ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE))
                             .on_hover_text(t("Universum", "Universe"));
                     });
                     cell(ui, W[6], &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut e.address).range(1..=512))
+                        ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512))
                             .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
                     });
                     cell(ui, W[7], &mut |ui| {
-                        ui.add_sized([W[7] - 12.0, 18.0], egui::DragValue::new(&mut e.count).range(1..=512))
+                        ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512))
                             .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
                     });
                     let len = show.entry_channels(e);

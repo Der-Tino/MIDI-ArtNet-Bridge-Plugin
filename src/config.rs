@@ -441,6 +441,8 @@ pub struct PatchedFixture {
     pub has_dimmer: bool,
     /// group of its patch line, for sorting ("" = none)
     pub group: String,
+    /// place on the stage view (0 = not placed, see STAGE_POS)
+    pub stage: u8,
 }
 
 impl PatchedFixture {
@@ -542,6 +544,39 @@ pub struct PatchEntry {
     pub notes: Vec<NoteOverride>,
     /// group for sorting, e.g. „Stage Left“ or „Blinder“ ("" = none)
     pub group: String,
+    /// place on the stage view (0 = not placed, 1–9 see STAGE_POS); set for a whole group in the UI
+    pub stage: u8,
+}
+
+/// Places on the stage view: file key, (German, English) label. Index + 1 = PatchEntry.stage.
+/// Laid out 3 × 3 as seen from the audience: rear row on top, front row at the bottom.
+pub const STAGE_POS: [(&str, &str, &str); 9] = [
+    ("rear-left", "Hinten links", "Rear left"),
+    ("rear", "Hinten Mitte", "Rear centre"),
+    ("rear-right", "Hinten rechts", "Rear right"),
+    ("mid-left", "Mitte links", "Middle left"),
+    ("mid", "Mitte", "Middle"),
+    ("mid-right", "Mitte rechts", "Middle right"),
+    ("front-left", "Vorne links", "Front left"),
+    ("front", "Vorne Mitte", "Front centre"),
+    ("front-right", "Vorne rechts", "Front right"),
+];
+
+/// Stage place from its file key ("front-left" …), 0 = unknown/none
+pub fn stage_from_key(k: &str) -> u8 {
+    let k = k.trim().to_lowercase().replace([' ', '_'], "-");
+    STAGE_POS.iter().position(|(key, _, _)| *key == k).map_or(0, |i| i as u8 + 1)
+}
+
+/// Label of a stage place in the current language ("" for 0)
+pub fn stage_label(p: u8) -> &'static str {
+    match p {
+        1..=9 => {
+            let (_, de, en) = STAGE_POS[p as usize - 1];
+            crate::i18n::t(de, en)
+        }
+        _ => "",
+    }
 }
 
 /// One channel of one device of a patch line, played by a chosen MIDI note
@@ -1940,6 +1975,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut addresses: Vec<Option<u16>> = Vec::new();
         let mut notes: Vec<NoteOverride> = Vec::new();
         let mut group = String::new();
+        let mut stage: u8 = 0;
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -1963,6 +1999,12 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                             .collect();
                     }
                     "gruppe" | "group" => group = v.trim().to_string(),
+                    "bühne" | "buehne" | "stage" => {
+                        stage = stage_from_key(v);
+                        if stage == 0 && !v.trim().is_empty() {
+                            show.msg(Level::Warn, tf!("patch.txt Zeile {ln}: Bühnenplatz '{v}' unbekannt (ignoriert)", "patch.txt line {ln}: stage place '{v}' unknown (ignored)"));
+                        }
+                    }
                     // own notes: device.channel=MIDI channel:note, e.g. "1.2=1:40, 2.2=1:41"
                     "noten" | "notes" => {
                         for item in v.split(',').map(str::trim).filter(|x| !x.is_empty()) {
@@ -2019,6 +2061,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             addresses: addresses.clone(),
             notes: notes.clone(),
             group: group.clone(),
+            stage,
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -2109,6 +2152,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                 channels: mode.channels.clone(),
                 has_dimmer,
                 group: group.clone(),
+                stage,
             });
         }
     }
@@ -2378,6 +2422,9 @@ pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Gr
             .collect();
         if !e.group.trim().is_empty() {
             line.push_str(&format!(" | {}={}", t("gruppe", "group"), e.group.trim()));
+        }
+        if (1..=9).contains(&e.stage) {
+            line.push_str(&format!(" | {}={}", t("bühne", "stage"), STAGE_POS[e.stage as usize - 1].0));
         }
         if !own_notes.is_empty() {
             line.push_str(&format!(" | {}={}", t("noten", "notes"), own_notes.join(", ")));
@@ -2703,6 +2750,10 @@ pub struct UiPrefs {
     pub monitor_background: bool,
     /// fader values in the Live tab: 0 DEC, 1 %, 2 HEX
     pub value_fmt: u8,
+    /// Live preview as a stage (groups at their places) instead of a plain list
+    pub stage_view: bool,
+    /// the card that explains the shipped example patch was closed
+    pub example_hint_closed: bool,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2741,7 +2792,7 @@ impl Default for UiPrefs {
             updates: UpdateMode::Stable,
             address_dip: false,
             test_kinds: default_test_kinds(),
-            phosphor: true,
+            phosphor: false,
             phosphor_intensity: 1.0,
             phosphor_focus: 0.5,
             phosphor_illum: 0.5,
@@ -2751,6 +2802,8 @@ impl Default for UiPrefs {
             help: false,
             monitor_background: false,
             value_fmt: 0,
+            stage_view: true,
+            example_hint_closed: false,
         }
     }
 }
@@ -2804,7 +2857,11 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
                 }
             }
             "adressansicht" | "address_view" => p.address_dip = v.as_str() == "dip",
-            "monitor" | "monitor_style" => p.phosphor = v.as_str() == "phosphor",
+            // "monitor = phosphor" of 1.2.0-rc.5 and older is ignored on purpose: the phosphor scope
+            // (Tinotronix) is an option since 1.2.0, so everybody starts with the plain view once
+            "monitor_look" => p.phosphor = v.as_str() == "phosphor",
+            "example_hint" => p.example_hint_closed = v.as_str() == "closed",
+            "stage_view" | "buehnenansicht" => p.stage_view = !matches!(v.as_str(), "list" | "liste"),
             "intensity" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {
                     p.phosphor_intensity = x.clamp(0.15, 3.0);
@@ -2882,7 +2939,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          address_view = {}\n\
          # test button: these channel types go to full, all others to their rest value\n\
          test = {}\n\
-         monitor = {}\n\
+         monitor_look = {}\n\
          intensity = {:.2}\n\
          focus = {:.2}\n\
          scale_illum = {:.2}\n\
@@ -2896,7 +2953,11 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          # Art-Net monitor keeps listening and remembering in the background: on / off\n\
          monitor_background = {}\n\
          # fader values in the Live tab: dec, percent or hex\n\
-         values = {}\n",
+         values = {}\n\
+         # preview in the Live tab: stage (places of the groups) or list\n\
+         stage_view = {}\n\
+         # card about the example patch: shown / closed\n\
+         example_hint = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -2940,6 +3001,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         if p.help { "on" } else { "off" },
         if p.monitor_background { "on" } else { "off" },
         ["dec", "percent", "hex"][p.value_fmt.min(2) as usize],
+        if p.stage_view { "stage" } else { "list" },
+        if p.example_hint_closed { "closed" } else { "shown" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

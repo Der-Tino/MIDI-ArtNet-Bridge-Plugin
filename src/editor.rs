@@ -1099,10 +1099,21 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
 
 /// For newcomers: until devices are patched and a MIDI channel is mapped, the Live tab shows
 /// the three steps with buttons that lead there
+/// Is the active patch still the example that comes with the plugin (2 PARs + 1 wash)?
+fn is_example_patch(show: &Show) -> bool {
+    show.patch.len() == 2
+        && show.patch[0].fixture == "generic_par_rgb"
+        && show.patch[0].count == 2
+        && show.patch[1].fixture == "generic_wall_washer_rgbw"
+}
+
 fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
     let has_devices = !show.patch.is_empty();
     let has_midi = show.midi.iter().any(|m| m.is_some());
     if has_devices && has_midi {
+        if is_example_patch(show) && !st.prefs.example_hint_closed {
+            example_card(ui, show, st);
+        }
         return;
     }
     // Art-Net to broadcast is the default, so an output is always there – say where it goes
@@ -1137,6 +1148,41 @@ fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
             ui.end_row();
         });
         hint(ui, t("Verschwindet von selbst, sobald Geräte und MIDI eingerichtet sind.", "Goes away by itself once devices and MIDI are set up."));
+    });
+    ui.add_space(6.0);
+}
+
+/// First start: the shipped example patch is loaded – say what it is and how to replace it
+fn example_card(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
+    let notes = show
+        .fixtures
+        .iter()
+        .flat_map(|f| (0..f.channels.len()).filter_map(move |c| show.midi_for(f.universe, f.slot(c))))
+        .collect::<Vec<_>>();
+    let range = match (notes.iter().map(|x| x.1).min(), notes.iter().map(|x| x.1).max(), notes.first()) {
+        (Some(a), Some(b), Some((mc, _))) => tf!("MIDI-Kanal {} · Noten {}–{}", "MIDI channel {} · notes {}–{}", mc + 1, a, b),
+        _ => String::new(),
+    };
+    section(ui, t("Beispiel-Patch", "Example patch"), |ui| {
+        ui.label(t(
+            "Zum Ausprobieren ist ein Beispiel geladen: 2 RGB-PARs in der Gruppe „Stage Front“ und ein RGBW-Wash in „Stage Rear“.",
+            "An example is loaded to try things out: 2 RGB PARs in the group “Stage Front” and an RGBW wash in “Stage Rear”.",
+        ));
+        if !range.is_empty() {
+            ui.label(tf!(
+                "Spiel in Reaper {range} – die Velocity ist der Wert. Unten siehst du Bühne und Fader.",
+                "Play {range} in Reaper – the velocity is the value. Stage and faders are below.",
+            ));
+        }
+        ui.horizontal(|ui| {
+            if ui.button(t("Zum Patch …", "Go to patch …")).on_hover_text(t("Geräte ändern, löschen oder eigene hinzufügen", "Change or remove devices, or add your own")).clicked() {
+                st.tab = Tab::Patch;
+            }
+            if ui.button(t("Ausblenden", "Hide")).clicked() {
+                st.prefs.example_hint_closed = true;
+                st.prefs_dirty = true;
+            }
+        });
     });
     ui.add_space(6.0);
 }
@@ -1464,8 +1510,20 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
 
     // ---- stage ----
     let mut tile = st.prefs.tile;
+    let mut stage_view = st.prefs.stage_view;
     section(ui, t("Bühne", "Stage"), |ui| {
         ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Ansicht:", "View:")).small());
+            egui::ComboBox::from_id_salt("stageview")
+                .selected_text(if stage_view { t("Bühne", "Stage") } else { t("Liste", "List") })
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut stage_view, true, t("Bühne", "Stage"))
+                        .on_hover_text(t("Gruppen an ihrem Platz auf der Bühne (Platz im Tab „Patch“ bei der Gruppe wählen)", "Groups at their place on the stage (pick the place in the “Patch” tab at the group)"));
+                    ui.selectable_value(&mut stage_view, false, t("Liste", "List"))
+                        .on_hover_text(t("Alle Geräte nebeneinander, nach Gruppen", "All devices side by side, by group"));
+                });
+            ui.add_space(10.0);
             ui.label(RichText::new(t("Info unter den Kacheln:", "Info below tiles:")).small());
             egui::ComboBox::from_id_salt("tileinfo")
                 .selected_text(tile_info_label(tile))
@@ -1480,7 +1538,9 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
         egui::Frame::NONE.fill(STAGE_BG).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let any_group = show.fixtures.iter().any(|f| !f.group.trim().is_empty());
-            if !any_group {
+            if stage_view {
+                stage_layout(ui, show, &all_vals, time, bpm, fmt, tile);
+            } else if !any_group {
                 ui.horizontal_wrapped(|ui| {
                     for (f, vals) in show.fixtures.iter().zip(&all_vals) {
                         stage_tile(ui, show, f, vals, time, bpm, fmt, tile);
@@ -1518,8 +1578,9 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             }
         });
     });
-    if tile != st.prefs.tile {
+    if tile != st.prefs.tile || stage_view != st.prefs.stage_view {
         st.prefs.tile = tile;
+        st.prefs.stage_view = stage_view;
         st.prefs_dirty = true;
     }
 
@@ -1824,6 +1885,102 @@ fn tile_info_label(ti: TileInfo) -> &'static str {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Stage view: a 3 × 3 grid seen from the audience (rear row on top, front row at the bottom).
+/// Every device sits at the place of its group; devices without a place wait in a row below.
+#[allow(clippy::too_many_arguments)]
+fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64, bpm: bool, fmt: NoteFmt, tile: TileInfo) {
+    let mut cells: Vec<Vec<usize>> = vec![Vec::new(); 9];
+    let mut loose: Vec<usize> = Vec::new();
+    for (i, f) in show.fixtures.iter().enumerate() {
+        match f.stage {
+            1..=9 => cells[f.stage as usize - 1].push(i),
+            _ => loose.push(i),
+        }
+    }
+    let gap = 6.0;
+    let w = ((ui.available_width() - 2.0 * gap) / 3.0).max(90.0);
+    let mid_used = cells[3..6].iter().any(|c| !c.is_empty());
+    let line = Color32::from_gray(70);
+    for row in 0..3 {
+        if row == 1 && !mid_used {
+            continue;
+        }
+        let top = ui.cursor().min;
+        let mut row_h: f32 = 0.0;
+        for col in 0..3 {
+            let place = row * 3 + col;
+            let idx = &cells[place];
+            let min = egui::pos2(top.x + col as f32 * (w + gap), top.y);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(egui::Rect::from_min_size(min, egui::vec2(w, 2000.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let resp = egui::Frame::NONE
+                .stroke(egui::Stroke::new(1.0, if idx.is_empty() { Color32::from_gray(45) } else { line }))
+                .corner_radius(6.0)
+                .inner_margin(6.0)
+                .show(&mut child, |ui| {
+                    ui.set_width(w - 14.0);
+                    ui.set_min_height(64.0);
+                    // names of the groups at this place
+                    let mut names: Vec<String> = Vec::new();
+                    for &i in idx {
+                        let g = show.fixtures[i].group.trim().to_string();
+                        if !g.is_empty() && !names.contains(&g) {
+                            names.push(g);
+                        }
+                    }
+                    let head = if names.is_empty() { config::stage_label(place as u8 + 1).to_string() } else { names.join(" · ") };
+                    ui.label(RichText::new(head).small().strong().color(if idx.is_empty() { Color32::from_gray(90) } else { Color32::from_gray(175) }));
+                    ui.horizontal_wrapped(|ui| {
+                        for &i in idx {
+                            stage_tile(ui, show, &show.fixtures[i], &all_vals[i], time, bpm, fmt, tile);
+                        }
+                    });
+                })
+                .response;
+            row_h = row_h.max(resp.rect.height());
+        }
+        // reserve the row: as high as its highest cell
+        ui.allocate_exact_size(egui::vec2(3.0 * w + 2.0 * gap, row_h), egui::Sense::hover());
+        ui.add_space(gap);
+    }
+    // audience edge
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
+    ui.painter().hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(2.0, Color32::from_gray(90)));
+    ui.painter().text(
+        r.center_bottom(),
+        egui::Align2::CENTER_BOTTOM,
+        t("▼ Publikum ▼", "▼ Audience ▼"),
+        egui::FontId::proportional(10.0),
+        Color32::from_gray(120),
+    );
+    if !loose.is_empty() {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(if show.fixtures.iter().any(|f| !f.group.trim().is_empty()) {
+                t(
+                    "Ohne Platz – im Tab „Patch“ bei der Gruppe einen „Bühnenplatz“ wählen:",
+                    "No place yet – choose a “Stage place” at the group in the “Patch” tab:",
+                )
+            } else {
+                t(
+                    "Ohne Platz – im Tab „Patch“ Geräte einer Gruppe zuordnen (▸ Gruppe) und der Gruppe einen „Bühnenplatz“ geben:",
+                    "No place yet – in the “Patch” tab put devices into a group (▸ Group) and give the group a “Stage place”:",
+                )
+            })
+            .small()
+            .color(BLUE),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for &i in &loose {
+                stage_tile(ui, show, &show.fixtures[i], &all_vals[i], time, bpm, fmt, tile);
+            }
+        });
+    }
+}
+
 fn stage_tile(
     ui: &mut egui::Ui,
     show: &Show,
@@ -5244,6 +5401,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         let gorder = group_order(&st.patch);
         let mut group_move: Option<(String, i32)> = None;
         let mut group_rename: Option<(String, String)> = None;
+        let mut group_stage: Option<(String, u8)> = None;
         let mut regroup = false;
         for i in 0..n {
             let g = st.patch[i].group.trim().to_string();
@@ -5278,7 +5436,29 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             group_move = Some((g.clone(), 1));
                         }
                     }
-                    ui.label(RichText::new(tf!("{count} Geräte", "{count} devices")).weak());
+                    ui.label(RichText::new(if count == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{count} Geräte", "{count} devices") }).weak());
+                    // place on the Live stage view, for the whole group
+                    ui.add_space(12.0);
+                    let cur = st.patch.iter().find(|e| e.group.trim() == g).map_or(0, |e| e.stage);
+                    let mut sel = cur;
+                    ui.label(RichText::new(t("Bühnenplatz:", "Stage place:")).weak());
+                    egui::ComboBox::from_id_salt(("grpstage", g.clone()))
+                        .selected_text(if sel == 0 { "–".to_string() } else { config::stage_label(sel).to_string() })
+                        .width(120.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut sel, 0, "–");
+                            for p in 1..=9u8 {
+                                ui.selectable_value(&mut sel, p, config::stage_label(p));
+                            }
+                        })
+                        .response
+                        .on_hover_text(t(
+                            "Wo die Gruppe in der Bühnenansicht (Tab „Live“) steht – von vorne gesehen",
+                            "Where the group sits in the stage view (tab “Live”) – seen from the audience",
+                        ));
+                    if sel != cur {
+                        group_stage = Some((g.clone(), sel));
+                    }
                 });
             }
             let up_ok = i > 0 && st.patch[i - 1].group.trim() == g;
@@ -5572,9 +5752,21 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             }
             sort_by_groups(&mut st.patch, &order);
         }
+        if let Some((g, place)) = group_stage {
+            for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
+                e.stage = place;
+            }
+        }
         if regroup {
             let order = group_order(&st.patch);
             sort_by_groups(&mut st.patch, &order);
+            // a line that moved to another group takes that group's stage place
+            for i in 0..st.patch.len() {
+                let g = st.patch[i].group.trim().to_string();
+                if let Some(p) = st.patch.iter().enumerate().find(|(k, e)| *k != i && e.group.trim() == g).map(|(_, e)| e.stage) {
+                    st.patch[i].stage = p;
+                }
+            }
         }
         if let Some(i) = edit_line {
             edit_line_fixture(show, st, i);
@@ -5752,6 +5944,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                             addresses: Vec::new(),
                             notes: Vec::new(),
                             group: String::new(),
+                            stage: 0,
                         });
                         added = Some(tf!("„{}“ ab Adresse {address} hinzugefügt – Speichern nicht vergessen", "“{}” added at address {address} – don't forget to save", ti.ft.name));
                     }
@@ -6730,6 +6923,7 @@ fn library_detail(
                 addresses: Vec::new(),
                 notes: Vec::new(),
                 group: String::new(),
+                stage: 0,
             });
             let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {
@@ -7256,8 +7450,8 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 ui.end_row();
                 ui.label("Art-Net-Monitor");
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut prefs.phosphor, false, t("normal", "normal"));
-                    ui.radio_value(&mut prefs.phosphor, true, t("Phosphor (Oszilloskop)", "Phosphor (oscilloscope)"))
+                    ui.radio_value(&mut prefs.phosphor, false, t("schlicht", "plain"));
+                    ui.radio_value(&mut prefs.phosphor, true, t("Phosphor (Tinotronix)", "Phosphor (Tinotronix)"))
                         .on_hover_text(t(
                             "Grüner Leuchtschirm mit Nachglühen im Messgeräte-Rahmen",
                             "Green phosphor screen with afterglow in an instrument frame",

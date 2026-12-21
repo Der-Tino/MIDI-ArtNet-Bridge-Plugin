@@ -266,6 +266,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                 addresses: Vec::new(),
                 notes: Vec::new(),
                 group: String::new(),
+                stage: 0,
             });
             widths.push(channels);
             continue;
@@ -315,6 +316,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
             addresses: Vec::new(),
             notes: Vec::new(),
             group: String::new(),
+            stage: 0,
         });
         widths.push(channels);
     }

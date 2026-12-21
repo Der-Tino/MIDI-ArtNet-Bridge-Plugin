@@ -164,6 +164,9 @@ struct UiState {
     rate: f32,
     /// unsaved patch changes survive closing the plugin: drafts/<patch>.dmxpatch
     draft_checked: Option<String>,
+    /// group manager window, and groups that have no device yet (name, stage place)
+    groups_win: bool,
+    extra_groups: Vec<(String, u8)>,
     draft_last: Option<Vec<PatchEntry>>,
     draft_t: f64,
     draft_restored: bool,
@@ -2293,12 +2296,14 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         let mine: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
 
         ui.add_space(4.0);
-        ui.columns(2, |cols| {
+        // input and output next to each other, each as wide as its table (no gap in the middle)
+        ui.horizontal_top(|row| {
+            row.vertical(|col| {
             // left: what arrives from the network
             egui::CollapsingHeader::new(RichText::new(t("Eingang · aus dem Netz", "Input · from the network")).strong())
                 .id_salt("mon-in")
                 .default_open(true)
-                .show(&mut cols[0], |ui| {
+                .show(col, |ui| {
                     egui::Grid::new("mongrid-in").striped(true).num_columns(6).show(ui, |ui| {
                         for h in [
                             t("Universum", "Universe"),
@@ -2343,11 +2348,14 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                         }
                     });
                 });
+            });
+            row.add_space(32.0);
+            row.vertical(|col| {
             // right: what this instance sends
             egui::CollapsingHeader::new(RichText::new(t("Ausgang · diese Instanz", "Output · this instance")).strong())
                 .id_salt("mon-out")
                 .default_open(true)
-                .show(&mut cols[1], |ui| {
+                .show(col, |ui| {
                     egui::Grid::new("mongrid-out").striped(true).num_columns(4).show(ui, |ui| {
                         for h in [
                             t("Universum", "Universe"),
@@ -2385,6 +2393,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                         }
                     });
                 });
+            });
         });
         },
     );
@@ -4090,8 +4099,8 @@ fn expanded_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) ->
         .fill(Color32::from_rgb(30, 34, 40))
         .stroke(egui::Stroke::new(1.0, Color32::from_rgb(62, 78, 100)))
         .corner_radius(4.0)
-        .inner_margin(egui::Margin { left: 10, right: 8, top: 6, bottom: 8 })
-        .outer_margin(egui::Margin { left: ARROW_W as i8 - 6, right: 0, top: 2, bottom: 6 })
+        .inner_margin(egui::Margin { left: 10, right: 8, top: 8, bottom: 8 })
+        .outer_margin(egui::Margin { left: ARROW_W as i8 - 6, right: 0, top: 4, bottom: 6 })
         .show(ui, add)
         .inner
 }
@@ -4532,6 +4541,184 @@ fn group_order(patch: &[PatchEntry]) -> Vec<String> {
 /// Lines of one group stand together, groups in the given order (stable inside a group)
 fn sort_by_groups(patch: &mut [PatchEntry], order: &[String]) {
     patch.sort_by_key(|e| order.iter().position(|g| *g == e.group.trim()).unwrap_or(usize::MAX));
+}
+
+/// All groups in order: groups that have devices (patch order), then empty ones (group manager)
+fn all_groups(patch: &[PatchEntry], extra: &[(String, u8)]) -> Vec<(String, u8)> {
+    let mut v: Vec<(String, u8)> = Vec::new();
+    for e in patch {
+        let g = e.group.trim();
+        if !g.is_empty() && !v.iter().any(|(x, _)| x == g) {
+            v.push((g.to_string(), e.stage));
+        }
+    }
+    for (g, p) in extra {
+        if !v.iter().any(|(x, _)| x == g) {
+            v.push((g.clone(), *p));
+        }
+    }
+    v
+}
+
+/// „Neue Gruppe“, „Neue Gruppe 2“ … – a name not used yet
+fn new_group_name(groups: &[(String, u8)]) -> String {
+    let base = t("Neue Gruppe", "New group");
+    (1..)
+        .map(|k| if k == 1 { base.to_string() } else { format!("{base} {k}") })
+        .find(|n| !groups.iter().any(|(g, _)| g == n))
+        .unwrap_or_default()
+}
+
+/// Put a patch line into a group: it takes the group's stage place, lines get sorted by group
+fn set_line_group(st: &mut UiState, i: usize, g: &str) {
+    let all = all_groups(&st.patch, &st.extra_groups);
+    let place = all.iter().find(|(x, _)| x == g).map_or(0, |(_, p)| *p);
+    if let Some(e) = st.patch.get_mut(i) {
+        e.group = g.to_string();
+        e.stage = place;
+    }
+    // a group that has a device now is no longer an „empty“ one
+    st.extra_groups.retain(|(x, _)| st.patch.iter().all(|e| e.group.trim() != x));
+    let order: Vec<String> = all.iter().map(|(x, _)| x.clone()).chain([String::new()]).collect();
+    sort_by_groups(&mut st.patch, &order);
+}
+
+/// Group manager: create, rename, sort, delete groups and pick their stage place
+fn groups_window(ctx: &egui::Context, st: &mut UiState) {
+    if !st.groups_win {
+        return;
+    }
+    let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let all = all_groups(&st.patch, &st.extra_groups);
+    let mut rename: Option<(String, String)> = None;
+    let mut place: Option<(String, u8)> = None;
+    let mut mv: Option<(usize, i32)> = None;
+    let mut delete: Option<String> = None;
+    let mut add = false;
+    egui::Window::new(t("Gruppen", "Groups"))
+        .id(egui::Id::new("groupswin"))
+        .open(&mut open)
+        .default_width(560.0)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.label(
+                RichText::new(t(
+                    "Gruppen ordnen Patch, Live und Bühnenansicht. Ein Gerät kommt über die Spalte „Gruppe“ im Patch hinein.",
+                    "Groups order the patch, Live and the stage view. A device goes in via the “Group” column in the patch.",
+                ))
+                .weak(),
+            );
+            ui.add_space(6.0);
+            if all.is_empty() {
+                ui.label(t("Noch keine Gruppen.", "No groups yet."));
+            }
+            egui::Grid::new("groupsgrid").num_columns(5).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+                if !all.is_empty() {
+                    for h in [t("Name", "Name"), t("Bühnenplatz", "Stage place"), t("Geräte", "Devices"), t("Reihenf.", "Order"), ""] {
+                        ui.label(RichText::new(h).strong().color(HEAD_TEXT));
+                    }
+                    ui.end_row();
+                }
+                for (k, (g, p)) in all.iter().enumerate() {
+                    let mut name = g.clone();
+                    let r = ui.add(egui::TextEdit::singleline(&mut name).id(egui::Id::new(("grpmgr", k))).desired_width(180.0));
+                    // rename when typing is done (the name is the key of the group)
+                    if r.lost_focus() && name.trim() != g && !name.trim().is_empty() {
+                        rename = Some((g.clone(), name.trim().to_string()));
+                    }
+                    let mut sel = *p;
+                    egui::ComboBox::from_id_salt(("grpmgrstage", k))
+                        .selected_text(if sel == 0 { "–".to_string() } else { config::stage_label(sel).to_string() })
+                        .width(130.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut sel, 0, "–");
+                            for q in 1..=9u8 {
+                                ui.selectable_value(&mut sel, q, config::stage_label(q));
+                            }
+                        });
+                    if sel != *p {
+                        place = Some((g.clone(), sel));
+                    }
+                    let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
+                    ui.label(if count == 0 { RichText::new(t("leer", "empty")).weak() } else { RichText::new(count.to_string()) });
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(k > 0, egui::Button::new("⏶")).clicked() {
+                            mv = Some((k, -1));
+                        }
+                        if ui.add_enabled(k + 1 < all.len(), egui::Button::new("⏷")).clicked() {
+                            mv = Some((k, 1));
+                        }
+                    });
+                    if ui
+                        .button(t("Löschen", "Delete"))
+                        .on_hover_text(t("Die Gruppe verschwindet, ihre Geräte bleiben (ohne Gruppe)", "The group goes, its devices stay (without a group)"))
+                        .clicked()
+                    {
+                        delete = Some(g.clone());
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                add = ui.button(t("+ Neue Gruppe", "+ New group")).clicked();
+                if !st.extra_groups.is_empty() {
+                    ui.label(
+                        RichText::new(t(
+                            "Leere Gruppen werden erst gespeichert, wenn ein Gerät darin ist.",
+                            "Empty groups are saved once a device is in them.",
+                        ))
+                        .small()
+                        .color(BLUE),
+                    );
+                }
+            });
+        });
+    if add {
+        let n = new_group_name(&all);
+        st.extra_groups.push((n, 0));
+    }
+    if let Some((old, new)) = rename {
+        // a name that already exists: the two groups become one
+        for e in st.patch.iter_mut().filter(|e| e.group.trim() == old) {
+            e.group = new.clone();
+        }
+        for x in st.extra_groups.iter_mut().filter(|(x, _)| *x == old) {
+            x.0 = new.clone();
+        }
+        st.extra_groups.retain(|(x, _)| st.patch.iter().all(|e| e.group.trim() != x));
+        st.extra_groups.dedup_by(|a, b| a.0 == b.0);
+    }
+    if let Some((g, q)) = place {
+        for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
+            e.stage = q;
+        }
+        for x in st.extra_groups.iter_mut().filter(|(x, _)| *x == g) {
+            x.1 = q;
+        }
+    }
+    if let Some((k, dir)) = mv {
+        let mut order: Vec<String> = all.iter().map(|(x, _)| x.clone()).collect();
+        let q = k as i32 + dir;
+        if q >= 0 && (q as usize) < order.len() {
+            order.swap(k, q as usize);
+        }
+        st.extra_groups.sort_by_key(|(x, _)| order.iter().position(|o| o == x).unwrap_or(usize::MAX));
+        order.push(String::new());
+        sort_by_groups(&mut st.patch, &order);
+    }
+    if let Some(g) = delete {
+        for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
+            e.group.clear();
+            e.stage = 0;
+        }
+        st.extra_groups.retain(|(x, _)| *x != g);
+        let order = group_order(&st.patch);
+        sort_by_groups(&mut st.patch, &order);
+    }
+    if !open {
+        st.groups_win = false;
+    }
 }
 
 /// Short source tag for a fixture type in lists
@@ -5479,6 +5666,16 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             )
             .clicked();
             ui.separator();
+            if helped(
+                ui.button(t("Gruppen …", "Groups …")),
+                "Gruppen anlegen, umbenennen, sortieren, löschen und ihren Platz auf der Bühne wählen.",
+                "Create, rename, sort and delete groups, and choose their place on the stage.",
+            )
+            .clicked()
+            {
+                st.groups_win = true;
+            }
+            ui.separator();
             open_plan = helped(
                 ui.button(t("Adress-Plan …", "Address plan …")),
                 "Was an jeder Lampe einzustellen ist: Startadresse und DIP-Schalter – zum Kopieren oder Drucken.",
@@ -5514,7 +5711,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         }
         let n = st.patch.len();
         // fixed column widths: header and rows line up without a grid, so a row can open below
-        const W: [f32; 9] = [ARROW_W, 150.0, 120.0, 96.0, 48.0, 78.0, 44.0, 84.0, 170.0];
+        const W: [f32; 10] = [ARROW_W, 150.0, 130.0, 120.0, 96.0, 48.0, 78.0, 44.0, 84.0, 170.0];
         const ORDER_W: f32 = 64.0;
         // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
         let ranges: Vec<Vec<(u16, usize, usize)>> = st
@@ -5571,6 +5768,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             let heads = [
                 "",
                 t("Name", "Name"),
+                t("Gruppe", "Group"),
                 t("Hersteller", "Maker"),
                 t("Modus", "Ch. mode"),
                 t("Uni.", "Uni."),
@@ -5591,11 +5789,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         });
         // groups for sorting (Stage Left, Blinder …): a heading above each group
         let any_group = st.patch.iter().any(|e| !e.group.trim().is_empty());
-        let gorder = group_order(&st.patch);
-        let mut group_move: Option<(String, i32)> = None;
-        let mut group_rename: Option<(String, String)> = None;
-        let mut group_stage: Option<(String, u8)> = None;
-        let mut regroup = false;
+        // all groups in order: those with devices, then the empty ones from the group manager
+        let groups_all = all_groups(&st.patch, &st.extra_groups);
+        let mut group_pick: Option<(usize, String)> = None;
+        let mut group_new_for: Option<usize> = None;
         for i in 0..n {
             let g = st.patch[i].group.trim().to_string();
             if any_group && (i == 0 || st.patch[i - 1].group.trim() != g) {
@@ -5605,52 +5802,16 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     if g.is_empty() {
                         ui.label(RichText::new(t("Ohne Gruppe", "No group")).strong().italics().color(Color32::from_gray(150)));
                     } else {
-                        let mut name = g.clone();
-                        let gi = gorder.iter().position(|x| *x == g).unwrap_or(0);
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut name)
-                                .id(egui::Id::new(("grphead", gi)))
-                                .desired_width(180.0)
-                                .font(egui::TextStyle::Heading),
-                        );
-                        if r.changed() && !name.trim().is_empty() {
-                            group_rename = Some((g.clone(), name.trim().to_string()));
-                        }
-                        r.on_hover_text(t("Gruppe umbenennen", "Rename the group"));
-                        if ui.add_enabled(gi > 0, egui::Button::new("⏶")).on_hover_text(t("Gruppe nach oben", "Group up")).clicked() {
-                            group_move = Some((g.clone(), -1));
-                        }
-                        // the last real group can't go below „no group“
-                        if ui
-                            .add_enabled(gi + 2 < gorder.len(), egui::Button::new("⏷"))
-                            .on_hover_text(t("Gruppe nach unten", "Group down"))
-                            .clicked()
-                        {
-                            group_move = Some((g.clone(), 1));
-                        }
+                        ui.label(RichText::new(g.as_str()).heading().strong());
                     }
                     ui.label(RichText::new(if count == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{count} Geräte", "{count} devices") }).weak());
-                    // place on the Live stage view, for the whole group
-                    ui.add_space(12.0);
-                    let cur = st.patch.iter().find(|e| e.group.trim() == g).map_or(0, |e| e.stage);
-                    let mut sel = cur;
-                    ui.label(RichText::new(t("Bühnenplatz:", "Stage place:")).weak());
-                    egui::ComboBox::from_id_salt(("grpstage", g.clone()))
-                        .selected_text(if sel == 0 { "–".to_string() } else { config::stage_label(sel).to_string() })
-                        .width(120.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut sel, 0, "–");
-                            for p in 1..=9u8 {
-                                ui.selectable_value(&mut sel, p, config::stage_label(p));
-                            }
-                        })
-                        .response
-                        .on_hover_text(t(
-                            "Wo die Gruppe in der Bühnenansicht (Tab „Live“) steht – von vorne gesehen",
-                            "Where the group sits in the stage view (tab “Live”) – seen from the audience",
-                        ));
-                    if sel != cur {
-                        group_stage = Some((g.clone(), sel));
+                    let place = st.patch.iter().find(|e| e.group.trim() == g).map_or(0, |e| e.stage);
+                    if place > 0 {
+                        ui.label(RichText::new(format!("· {}", config::stage_label(place))).color(BLUE))
+                            .on_hover_text(t("Platz in der Bühnenansicht", "Place in the stage view"));
+                    }
+                    if !g.is_empty() && ui.small_button("✏").on_hover_text(t("Gruppen bearbeiten …", "Edit groups …")).clicked() {
+                        st.groups_win = true;
                     }
                 });
             }
@@ -5675,9 +5836,32 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(W[1] - 8.0))
                             .on_hover_text(e.name.clone());
                     });
+                    // group: pick one of the groups, or make a new one in the group manager
+                    cell(ui, W[2], &mut |ui| {
+                        let cur = e.group.trim().to_string();
+                        egui::ComboBox::from_id_salt(("grpsel", i))
+                            .selected_text(if cur.is_empty() { RichText::new("–").weak() } else { RichText::new(cur.as_str()) })
+                            .width(W[2] - 10.0)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(cur.is_empty(), t("– keine –", "– none –")).clicked() {
+                                    group_pick = Some((i, String::new()));
+                                }
+                                for (g, _) in &groups_all {
+                                    if ui.selectable_label(cur == *g, g.as_str()).clicked() {
+                                        group_pick = Some((i, g.clone()));
+                                    }
+                                }
+                                ui.separator();
+                                if ui.selectable_label(false, t("+ Neue Gruppe …", "+ New group …")).clicked() {
+                                    group_new_for = Some(i);
+                                }
+                            })
+                            .response
+                            .on_hover_text(t("Gruppe zum Sortieren und für die Bühnenansicht", "Group for sorting and the stage view"));
+                    });
                     let tinfo = show.type_info(&e.fixture);
                     // maker – or where an own fixture comes from (italic blue: not a company)
-                    cell(ui, W[2], &mut |ui| match tinfo {
+                    cell(ui, W[3], &mut |ui| match tinfo {
                         Some(ti) => {
                             maker_label(ui, ti);
                         }
@@ -5698,7 +5882,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                         }
                     });
-                    cell(ui, W[3], &mut |ui| match tinfo.filter(|ti| ti.ft.modes.len() > 1) {
+                    cell(ui, W[4], &mut |ui| match tinfo.filter(|ti| ti.ft.modes.len() > 1) {
                         Some(ti) => {
                             let cur_mode = config::pick_mode(&ti.ft, e.mode.as_deref());
                             let cur = cur_mode.map(|m| m.name.clone()).unwrap_or_else(|| "?".into());
@@ -5707,7 +5891,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 .unwrap_or_else(|| "?".into());
                             egui::ComboBox::from_id_salt(("mode", i))
                                 .selected_text(cur_label)
-                                .width(W[3] - 8.0)
+                                .width(W[4] - 8.0)
                                 .show_ui(ui, |ui| {
                                     for m in &ti.ft.modes {
                                         if ui
@@ -5731,20 +5915,20 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 ));
                         }
                     });
-                    cell(ui, W[4], &mut |ui| {
+                    cell(ui, W[5], &mut |ui| {
                         ui.add(egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE))
                             .on_hover_text(t("Universum", "Universe"));
                     });
-                    cell(ui, W[5], &mut |ui| {
+                    cell(ui, W[6], &mut |ui| {
                         ui.add(egui::DragValue::new(&mut e.address).range(1..=512))
                             .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
                     });
-                    cell(ui, W[6], &mut |ui| {
-                        ui.add_sized([W[6] - 12.0, 18.0], egui::DragValue::new(&mut e.count).range(1..=512))
+                    cell(ui, W[7], &mut |ui| {
+                        ui.add_sized([W[7] - 12.0, 18.0], egui::DragValue::new(&mut e.count).range(1..=512))
                             .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
                     });
                     let len = show.entry_channels(e);
-                    cell(ui, W[7], &mut |ui| {
+                    cell(ui, W[8], &mut |ui| {
                         // start address (yellow, like the address plan) – end of the last device
                         let cnt = e.count.max(1);
                         let step = e.spacing.unwrap_or(len.max(1));
@@ -5791,7 +5975,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     // which notes play this line – the key question while programming
-                    cell(ui, W[8], &mut |ui| {
+                    cell(ui, W[9], &mut |ui| {
                         let last_slot = ranges[i].iter().map(|r| r.2).max().unwrap_or(1).saturating_sub(1);
                         let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
                         if !e.notes.is_empty() {
@@ -5869,78 +6053,27 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         });
                     }
                     expanded_frame(ui, |ui| {
-                        // the fixture of the line (also the way out when its file is missing)
-                        ui.horizontal(|ui| {
-                            ui.label("Fixture:");
-                            let tinfo = show.type_info(&st.patch[i].fixture);
-                            let fx_label = tinfo
-                                .map(|ti| {
-                                    let (b, m) = brand_model(ti);
-                                    format!("{b} · {m}")
-                                })
-                                .unwrap_or_else(|| tf!("‹fehlt: {}› – bitte wählen", "‹missing: {}› – please choose", st.patch[i].fixture));
-                            let e = &mut st.patch[i];
-                            let r = egui::ComboBox::from_id_salt(("fx", i))
-                                .selected_text(if tinfo.is_some() { RichText::new(fx_label) } else { RichText::new(fx_label).color(RED) })
-                                .width(320.0)
-                                .height(400.0)
-                                .show_ui(ui, |ui| {
-                                    // templates are starting points for own fixtures, not devices
-                                    let cur = e.fixture.clone();
-                                    for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == cur) {
-                                        if ui
-                                            .selectable_label(e.fixture == ti.ft.id, format!("{}  ({})", ti.ft.name, type_src(ti)))
-                                            .clicked()
-                                        {
-                                            e.fixture = ti.ft.id.clone();
-                                            e.mode = None;
+                        // only when the fixture file is missing: pick another one for this line
+                        if show.type_info(&st.patch[i].fixture).is_none() {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(RED, tf!("⚠ Fixture „{}“ fehlt –", "⚠ Fixture “{}” is missing –", st.patch[i].fixture));
+                                let e = &mut st.patch[i];
+                                egui::ComboBox::from_id_salt(("fx", i))
+                                    .selected_text(t("andere wählen …", "choose another …"))
+                                    .width(280.0)
+                                    .height(400.0)
+                                    .show_ui(ui, |ui| {
+                                        // templates are starting points for own fixtures, not devices
+                                        for ti in show.types.iter().filter(|ti| !ti.template) {
+                                            if ui.selectable_label(false, format!("{}  ({})", ti.ft.name, type_src(ti))).clicked() {
+                                                e.fixture = ti.ft.id.clone();
+                                                e.mode = None;
+                                            }
                                         }
-                                    }
-                                })
-                                .response;
-                            r.on_hover_text(t(
-                                "Andere Fixture für diese Zeile – Name, Adresse und Gruppe bleiben. Mehr Auswahl: „+ Gerät hinzufügen“ → Fixture-Bibliothek.",
-                                "Another fixture for this line – name, address and group stay. More choice: “+ Add device” → Fixture Library.",
-                            ));
-                        });
-                        // group for sorting: type a new one or pick an existing one
-                        ui.horizontal(|ui| {
-                            ui.label(t("Gruppe:", "Group:"));
-                            let before = st.patch[i].group.clone();
-                            // keyed by the line's name: the field keeps the focus when the line moves
-                            let gid = egui::Id::new(("grpedit", st.patch[i].name.clone()));
-                            let r = ui.add(
-                                egui::TextEdit::singleline(&mut st.patch[i].group)
-                                    .id(gid)
-                                    .desired_width(160.0)
-                                    .hint_text(t("z. B. Stage Left, Blinder", "e.g. Stage Left, Blinder")),
-                            );
-                            // sort when typing is done, not on every letter
-                            if r.lost_focus() {
-                                regroup = true;
-                            }
-                            let names: Vec<String> = gorder.iter().filter(|x| !x.is_empty()).cloned().collect();
-                            if !names.is_empty() {
-                                egui::ComboBox::from_id_salt(("grp", i)).selected_text(t("vorhandene …", "existing …")).show_ui(ui, |ui| {
-                                    for nm in &names {
-                                        if ui.selectable_label(st.patch[i].group.trim() == nm, nm.as_str()).clicked() {
-                                            st.patch[i].group = nm.clone();
-                                        }
-                                    }
-                                    if ui.selectable_label(st.patch[i].group.trim().is_empty(), t("– keine –", "– none –")).clicked() {
-                                        st.patch[i].group.clear();
-                                    }
-                                });
-                            }
-                            if st.patch[i].group != before && !r.has_focus() {
-                                regroup = true;
-                            }
-                            ui.label(
-                                RichText::new(t("Ordnet Patch, Live und Bühnenansicht – z. B. Stage Left, Stage Right, Blinder, Ambience.", "Sorts patch, Live and stage view – e.g. Stage Left, Stage Right, Blinder, Ambience."))
-                                    .weak()
-                                    .small(),
-                            );
-                        });
+                                    });
+                            });
+                            ui.add_space(4.0);
+                        }
                         if st.patch[i].count > 1 {
                             instance_editor(ui, show, &mut st.patch[i], i);
                             ui.add_space(4.0);
@@ -5974,37 +6107,14 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             }
             None => {}
         }
-        if let Some((old, new)) = group_rename {
-            for e in st.patch.iter_mut().filter(|e| e.group.trim() == old) {
-                e.group = new.clone();
-            }
+        if let Some(i) = group_new_for {
+            let name = new_group_name(&groups_all);
+            st.extra_groups.push((name.clone(), 0));
+            group_pick = Some((i, name));
+            st.groups_win = true;
         }
-        if let Some((g, dir)) = group_move {
-            let mut order = group_order(&st.patch);
-            if let Some(p) = order.iter().position(|x| *x == g) {
-                let q = p as i32 + dir;
-                // „no group“ stays last
-                if q >= 0 && (q as usize) + 1 < order.len() {
-                    order.swap(p, q as usize);
-                }
-            }
-            sort_by_groups(&mut st.patch, &order);
-        }
-        if let Some((g, place)) = group_stage {
-            for e in st.patch.iter_mut().filter(|e| e.group.trim() == g) {
-                e.stage = place;
-            }
-        }
-        if regroup {
-            let order = group_order(&st.patch);
-            sort_by_groups(&mut st.patch, &order);
-            // a line that moved to another group takes that group's stage place
-            for i in 0..st.patch.len() {
-                let g = st.patch[i].group.trim().to_string();
-                if let Some(p) = st.patch.iter().enumerate().find(|(k, e)| *k != i && e.group.trim() == g).map(|(_, e)| e.stage) {
-                    st.patch[i].stage = p;
-                }
-            }
+        if let Some((i, g)) = group_pick {
+            set_line_group(st, i, &g);
         }
         if let Some(i) = edit_line {
             edit_line_fixture(show, st, i);
@@ -6020,6 +6130,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
 
 
     add_device_window(ui.ctx(), show, shared, st);
+    groups_window(ui.ctx(), st);
     address_plan(ui, show, params, st);
 
     let msgs: Vec<_> = show

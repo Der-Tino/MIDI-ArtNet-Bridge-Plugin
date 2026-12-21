@@ -1932,8 +1932,8 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             show.msg(
                 Level::Warn,
                 tf!(
-                    "patch.txt Zeile {ln}: alte Gruppen gibt es nicht mehr – Zeile wird ignoriert (dafür: eigene MIDI-Noten)",
-                    "patch.txt line {ln}: the old groups are gone – line ignored (use custom MIDI notes instead)"
+                    "patch.txt Zeile {ln}: alte Gruppen gibt es nicht mehr – Zeile wird ignoriert, Speichern des Patches entfernt sie (dafür: eigene MIDI-Noten)",
+                    "patch.txt line {ln}: the old groups are gone – line ignored, saving the patch removes the line (use custom MIDI notes instead)"
                 ),
             );
             continue;

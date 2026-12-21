@@ -771,6 +771,9 @@ fn track_window_size(ctx: &egui::Context, st: &mut UiState, now: f64) {
 }
 
 fn note_range(fmt: NoteFmt, n1: u8, n2: u8) -> String {
+    if n1 == n2 {
+        return config::note_text(n1, fmt);
+    }
     match fmt {
         NoteFmt::Number => format!("{n1}–{n2}"),
         NoteFmt::Name => format!("{}–{}", config::note_name(n1), config::note_name(n2)),
@@ -789,6 +792,9 @@ fn midi_range_text(show: &Show, f: &PatchedFixture, fmt: NoteFmt) -> String {
         show.default_midi_for(f.universe, f.slot(0)),
         show.default_midi_for(f.universe, f.slot(last)),
     ) {
+        (Some((c1, n1)), Some((c2, n2))) if c1 == c2 && n1 == n2 => {
+            tf!("MIDI {} · Note {}", "MIDI {} · note {}", c1 + 1, note_range(fmt, n1, n2))
+        }
         (Some((c1, n1)), Some((c2, n2))) if c1 == c2 => {
             tf!("MIDI {} · Noten {}", "MIDI {} · notes {}", c1 + 1, note_range(fmt, n1, n2))
         }
@@ -1705,13 +1711,12 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             ui.separator();
             if !show.fixtures.is_empty() {
                 table_head(ui, |ui| {
-                    // room for the ▸ of the device lines
-                    ui.add_space(ui.spacing().indent + ui.spacing().icon_spacing);
+                    fixed_cell(ui, ARROW_W, |_| {});
                     for (h, w) in [
                         t("Name", "Name"),
                         t("Hersteller", "Maker"),
-                        t("Kanal-Modus", "Channel mode"),
-                        t("Universum", "Universe"),
+                        t("Modus", "Ch. mode"),
+                        t("Uni.", "Uni."),
                         "DMX",
                         "MIDI",
                     ]
@@ -1719,7 +1724,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     .zip(LIVE_COLS)
                     {
                         fixed_cell(ui, w, |ui| {
-                            ui.label(RichText::new(h).strong());
+                            ui.label(RichText::new(h).strong().color(HEAD_TEXT));
                         });
                     }
                 });
@@ -1877,7 +1882,7 @@ fn run_test(show: &Show, shared: &Shared, st: &mut UiState, held: Option<TestTar
 
 fn tile_info_label(ti: TileInfo) -> &'static str {
     match ti {
-        TileInfo::Nothing => t("nichts", "nothing"),
+        TileInfo::Nothing => t("Nichts", "Nothing"),
         TileInfo::Address => t("DMX-Adresse", "DMX address"),
         TileInfo::Dimmer => "Dimmer %",
         TileInfo::Midi => t("MIDI-Noten", "MIDI notes"),
@@ -3964,7 +3969,9 @@ fn shaded_disc(p: &egui::Painter, c: egui::Pos2, r: f32, light: Color32, dark: C
 
 /// Live tab: column widths of the device lines – same names as in the patch
 /// (name | maker | channel mode | universe | DMX | MIDI)
-const LIVE_COLS: [f32; 6] = [200.0, 150.0, 130.0, 96.0, 100.0, 200.0];
+const LIVE_COLS: [f32; 6] = [170.0, 130.0, 110.0, 50.0, 80.0, 180.0];
+/// width of the ▸ column in front of a table row (Live and Patch)
+const ARROW_W: f32 = 22.0;
 
 /// Fixed-width cells, header and rows: the lists in Patch and Live as a real table
 /// (header strip, a line between the columns, a line under every row)
@@ -3977,6 +3984,33 @@ fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
+/// Text colour of table headings
+const HEAD_TEXT: Color32 = Color32::from_rgb(200, 212, 228);
+/// Lines between table cells and rows: clearly visible, not grey mush
+const TABLE_LINE: Color32 = Color32::from_gray(68);
+
+/// Background and frame of an opened table row (faders in Live, ▸ part in Patch):
+/// you see where it starts and ends
+fn expanded_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::NONE
+        .fill(Color32::from_rgb(30, 34, 40))
+        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(62, 78, 100)))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin { left: 10, right: 8, top: 6, bottom: 8 })
+        .outer_margin(egui::Margin { left: ARROW_W as i8 - 6, right: 0, top: 2, bottom: 6 })
+        .show(ui, add)
+        .inner
+}
+
+/// "53–60", or just "53" for one channel
+fn addr_range(a: usize, b: usize) -> String {
+    if a == b {
+        a.to_string()
+    } else {
+        format!("{a}–{b}")
+    }
+}
+
 /// One cell of exactly this width: what doesn't fit is cut off, the next cell starts where it should
 fn table_cell(ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)) {
     let h = ui.spacing().interact_size.y + 6.0;
@@ -3984,10 +4018,10 @@ fn table_cell(ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)) {
     // a child that doesn't move the parent's cursor back to the end of its content
     let inner = rect.shrink2(egui::vec2(5.0, 0.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    child.set_clip_rect(inner.expand2(egui::vec2(0.0, 2.0)).intersect(ui.clip_rect()));
+    // a bit of room around, so a focused text field's highlight isn't cut off
+    child.set_clip_rect(inner.expand2(egui::vec2(4.0, 2.0)).intersect(ui.clip_rect()));
     add(&mut child);
-    let line = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, line.color));
+    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, TABLE_LINE));
 }
 
 /// A table row: cells side by side without gaps, a line underneath
@@ -3996,17 +4030,17 @@ fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         ui.spacing_mut().item_spacing.x = 0.0;
         add(ui)
     });
-    let line = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, line.color));
+    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, TABLE_LINE));
     r.inner
 }
 
-/// The header row of a table: darker strip, bold names
+/// The header row of a table: a calm blue-grey strip with bold names and a clear line below
 fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let fill = ui.visuals().extreme_bg_color;
-    egui::Frame::NONE.fill(fill).show(ui, |ui| {
+    let r = egui::Frame::NONE.fill(Color32::from_rgb(40, 50, 64)).corner_radius(egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }).show(ui, |ui| {
         table_row(ui, add);
     });
+    let rect = r.response.rect;
+    ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, Color32::from_rgb(90, 112, 140)));
 }
 
 /// The maker cell: a manufacturer in plain text; „Meine Fixtures“, „Vorlage“ … in italic blue,
@@ -4086,49 +4120,64 @@ fn fader_block(
     let mode_txt = if ti.is_some_and(|ti| ti.ft.modes.len() > 1) {
         f.mode_name.clone()
     } else {
-        tf!("{} Kanäle", "{} channels", f.channels.len())
+        tf!("{} K.", "{} ch", f.channels.len())
     };
     let cols: [String; 6] = [
         device_display_name(&f.name, ti),
         maker_txt,
         mode_txt,
         f.universe.to_string(),
-        format!("{}–{}", f.address, f.address as usize + f.channels.len() - 1),
+        addr_range(f.address as usize, f.address as usize + f.channels.len() - 1),
         midi_range_text(show, f, fmt),
     ];
     ui.push_id(i, |ui| {
         let id = ui.make_persistent_id("fxblock");
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2)
-            .show_header(ui, |ui| {
-                let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (k, (txt, w)) in cols.iter().zip(LIVE_COLS).enumerate() {
-                    let mut rt = RichText::new(txt.as_str());
-                    rt = if dev_test {
-                        rt.color(RED)
-                    } else if dev_ovr {
-                        rt.color(YELLOW)
-                    } else if k == 1 && own_maker {
-                        rt.italics().color(BLUE)
-                    } else if k >= 3 {
-                        rt.color(BLUE)
-                    } else if k == 0 {
-                        rt.strong()
-                    } else {
-                        rt
-                    };
-                    fixed_cell(ui, w, |ui| {
-                        ui.label(rt).on_hover_text(txt.as_str());
-                    });
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2);
+        let open = state.is_open();
+        let mut toggle = false;
+        table_row(ui, |ui| {
+            let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
+            fixed_cell(ui, ARROW_W, |ui| {
+                if ui
+                    .add(egui::Button::new(if open { "▾" } else { "▸" }).frame(false))
+                    .on_hover_text(t("Fader des Geräts zeigen", "Show the device's faders"))
+                    .clicked()
+                {
+                    toggle = true;
                 }
-                if st.test_armed {
-                    // the device's test button sits at the right end of its line
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"));
-                    });
-                }
-            })
-            .body(|ui| {
+            });
+            for (k, (txt, w)) in cols.iter().zip(LIVE_COLS).enumerate() {
+                let mut rt = RichText::new(txt.as_str());
+                rt = if dev_test {
+                    rt.color(RED)
+                } else if dev_ovr {
+                    rt.color(YELLOW)
+                } else if k == 1 && own_maker {
+                    rt.italics().color(BLUE)
+                } else if k >= 3 {
+                    rt.color(BLUE)
+                } else if k == 0 {
+                    rt.strong()
+                } else {
+                    rt
+                };
+                fixed_cell(ui, w, |ui| {
+                    if ui.add(egui::Label::new(rt).sense(egui::Sense::click())).on_hover_text(txt.as_str()).clicked() {
+                        toggle = true;
+                    }
+                });
+            }
+            if st.test_armed {
+                // the device's test button sits at the right end of its line
+                ui.add_space(8.0);
+                test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"));
+            }
+        });
+        if toggle {
+            state.toggle(ui);
+        }
+        state
+            .show_body_unindented(ui, |ui| expanded_frame(ui, |ui| {
                 if buf.is_none() {
                     ui.colored_label(
                         YELLOW,
@@ -4222,7 +4271,12 @@ fn fader_block(
                             }
                         }
                         let out = vals[c];
-                        ui.label(ch.cap_at(out).map(|cap| describe_cap(cap, out, bpm)).unwrap_or_default());
+                        // only channels with real ranges have an „active range“ (one 0–255 capability isn't one)
+                        if ch.caps.len() > 1 {
+                            ui.label(ch.cap_at(out).map(|cap| describe_cap(cap, out, bpm)).unwrap_or_default());
+                        } else {
+                            ui.label(RichText::new("–").weak());
+                        }
                         let own_note = show.slot_note.contains_key(&(f.universe, slot));
                         let midi = RichText::new(match show.midi_for(f.universe, slot) {
                             Some((mc, n)) => format!("MIDI {} · {}", mc + 1, config::note_text(n, fmt)),
@@ -4354,7 +4408,7 @@ fn fader_block(
                         }
                     }
                 });
-            });
+            }));
     });
 }
 
@@ -4728,7 +4782,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
         return;
     }
     let n = e.count.max(1);
-    const MAX_COLS: usize = 32;
+    const MAX_COLS: usize = 16;
     let cols = n.min(MAX_COLS);
     let note_txt = |nn: u8| match fmt {
         NoteFmt::Number => nn.to_string(),
@@ -4750,11 +4804,6 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
         }
     }
     let one = chans.len() == 1;
-    let cell = |m: Option<(u8, u8)>| match m {
-        Some((_, nn)) if one => note_txt(nn),
-        Some((c, nn)) => format!("MIDI {}·{}", c + 1, note_txt(nn)),
-        None => "–".into(),
-    };
     ui.horizontal_wrapped(|ui| {
         if one {
             ui.label(RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1)).strong().color(BLUE));
@@ -4785,13 +4834,22 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
     });
     let mut set: Option<(usize, usize, Option<(u8, u8)>)> = None;
     egui::ScrollArea::horizontal().id_salt(("chm", id)).show(ui, |ui| {
-        egui::Grid::new(("chgrid", id)).striped(true).num_columns(2 + cols).min_col_width(26.0).show(ui, |ui| {
-            ui.label(RichText::new("#").strong());
-            ui.label(RichText::new(t("Funktion", "Function")).strong());
-            for k in 0..cols {
-                // one device: the column holds its MIDI notes; several: one column per device
-                let head = if n == 1 { t("MIDI-Note", "MIDI note").to_string() } else { e.instance_name(k) };
-                ui.label(RichText::new(head).strong()).on_hover_text(t("MIDI-Note dieses Geräts je Kanal", "MIDI note of this device per channel"));
+        egui::Grid::new(("chgrid", id)).striped(true).num_columns(2 + 2 * cols).min_col_width(26.0).show(ui, |ui| {
+            // several devices: their names above their two columns
+            if n > 1 {
+                ui.label("");
+                ui.label("");
+                for k in 0..cols {
+                    ui.label(RichText::new(e.instance_name(k)).strong().color(HEAD_TEXT));
+                    ui.label("");
+                }
+                ui.end_row();
+            }
+            ui.label(RichText::new("#").strong().color(HEAD_TEXT));
+            ui.label(RichText::new(t("Funktion", "Function")).strong().color(HEAD_TEXT));
+            for _ in 0..cols {
+                ui.label(RichText::new(t("MIDI-Kanal", "MIDI channel")).strong().color(HEAD_TEXT));
+                ui.label(RichText::new(t("MIDI-Note", "MIDI note")).strong().color(HEAD_TEXT));
             }
             ui.end_row();
             for (ci, name) in names.iter().enumerate() {
@@ -4801,34 +4859,47 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                     let own = e.note_override(k, ci);
                     let def = default_of(e, k, ci);
                     if *editing {
-                        let (mut c, mut nn) = own.or(def).unwrap_or((0, 0));
+                        let (c, mut nn) = own.or(def).unwrap_or((0, 0));
                         let mut c1 = c + 1;
-                        let changed = ui
+                        let a = ui
                             .scope(|ui| {
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                    let a = ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI ")).on_hover_text(t("MIDI-Kanal", "MIDI channel"));
-                                    let b = ui.add(egui::DragValue::new(&mut nn).range(0..=127)).on_hover_text(t("Note", "Note"));
-                                    a.changed() || b.changed()
-                                })
-                                .inner
+                                ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI ")).on_hover_text(t("MIDI-Kanal", "MIDI channel")).changed()
                             })
                             .inner;
-                        if changed {
-                            c = c1 - 1;
+                        let b2 = ui
+                            .scope(|ui| {
+                                if own.is_some() {
+                                    tint_widgets(ui, YELLOW);
+                                }
+                                ui.add(egui::DragValue::new(&mut nn).range(0..=127)).on_hover_text(t("Note", "Note")).changed()
+                            })
+                            .inner;
+                        if a || b2 {
+                            let c = c1 - 1;
                             set = Some((k, ci, if Some((c, nn)) == def { None } else { Some((c, nn)) }));
                         }
                     } else {
-                        let txt = RichText::new(cell(own.or(def))).monospace();
-                        let r = ui.label(if own.is_some() { txt.color(YELLOW).strong() } else { txt });
+                        let m = own.or(def);
+                        let col = |txt: String| {
+                            let r = RichText::new(txt).monospace();
+                            if own.is_some() {
+                                r.color(YELLOW).strong()
+                            } else {
+                                r
+                            }
+                        };
+                        let r1 = ui.label(col(m.map_or("–".into(), |(c, _)| format!("MIDI {}", c + 1))));
+                        let r2 = ui.label(col(m.map_or("–".into(), |(_, nn)| note_txt(nn))));
                         if own.is_some() {
-                            r.on_hover_text(match def {
+                            let tip = match def {
                                 Some((dc, dn)) => tf!("Eigene Note – sonst wäre es MIDI {}·{}", "Custom note – otherwise MIDI {}·{}", dc + 1, dn),
                                 None => t("Eigene Note", "Custom note").to_string(),
-                            });
+                            };
+                            r1.on_hover_text(tip.clone());
+                            r2.on_hover_text(tip);
                         }
                     }
                 }
@@ -5339,7 +5410,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         }
         let n = st.patch.len();
         // fixed column widths: header and rows line up without a grid, so a row can open below
-        const W: [f32; 10] = [18.0, 170.0, 130.0, 180.0, 110.0, 82.0, 96.0, 52.0, 90.0, 170.0];
+        const W: [f32; 9] = [ARROW_W, 150.0, 120.0, 96.0, 48.0, 78.0, 44.0, 84.0, 170.0];
+        const ORDER_W: f32 = 64.0;
         // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
         let ranges: Vec<Vec<(u16, usize, usize)>> = st
             .patch
@@ -5382,19 +5454,22 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 "",
                 t("Name", "Name"),
                 t("Hersteller", "Maker"),
-                "Fixture",
-                t("Kanal-Modus", "Channel mode"),
-                t("Universum", "Universe"),
-                t("Startadresse", "Start address"),
+                t("Modus", "Ch. mode"),
+                t("Uni.", "Uni."),
+                t("Startadr.", "Start addr."),
                 t("Anz.", "Qty."),
                 "DMX",
                 "MIDI",
             ];
             for (w, hd) in W.iter().zip(heads) {
                 cell(ui, *w, &mut |ui| {
-                    ui.label(RichText::new(hd).strong());
+                    ui.label(RichText::new(hd).strong().color(HEAD_TEXT));
                 });
             }
+            cell(ui, ORDER_W, &mut |ui| {
+                ui.label(RichText::new(t("Reihenf.", "Order")).strong().color(HEAD_TEXT))
+                    .on_hover_text(t("Zeile innerhalb ihrer Gruppe verschieben", "Move the line within its group"));
+            });
         });
         // groups for sorting (Stage Left, Blinder …): a heading above each group
         let any_group = st.patch.iter().any(|e| !e.group.trim().is_empty());
@@ -5489,40 +5564,32 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             maker_label(ui, ti);
                         }
                         None => {
-                            ui.label("");
+                            // the fixture file is gone: say so, and one click opens the line to pick another
+                            if ui
+                                .add(egui::Button::new(RichText::new(t("⚠ Fixture fehlt", "⚠ Fixture missing")).color(RED)).frame(false))
+                                .on_hover_text(tf!(
+                                    "„{}“ gibt es nicht (mehr). Klick: andere Fixture wählen.",
+                                    "“{}” doesn't exist (any more). Click: choose another fixture.",
+                                    e.fixture
+                                ))
+                                .clicked()
+                            {
+                                if !open {
+                                    toggle = true;
+                                }
+                            }
                         }
                     });
-                    cell(ui, W[3], &mut |ui| {
-                        let fx_label = tinfo
-                            .map(|ti| brand_model(ti).1)
-                            .unwrap_or_else(|| tf!("‹fehlt: {}›", "‹missing: {}›", e.fixture));
-                        egui::ComboBox::from_id_salt(("fx", i))
-                            .selected_text(fx_label)
-                            .width(W[3] - 8.0)
-                            .show_ui(ui, |ui| {
-                                // templates are starting points for own fixtures, not devices
-                                let cur = e.fixture.clone();
-                                for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == cur) {
-                                    if ui
-                                        .selectable_label(e.fixture == ti.ft.id, format!("{}  ({})", ti.ft.name, type_src(ti)))
-                                        .clicked()
-                                    {
-                                        e.fixture = ti.ft.id.clone();
-                                        e.mode = None;
-                                    }
-                                }
-                            });
-                    });
-                    cell(ui, W[4], &mut |ui| match tinfo.filter(|ti| ti.ft.modes.len() > 1) {
+                    cell(ui, W[3], &mut |ui| match tinfo.filter(|ti| ti.ft.modes.len() > 1) {
                         Some(ti) => {
                             let cur_mode = config::pick_mode(&ti.ft, e.mode.as_deref());
                             let cur = cur_mode.map(|m| m.name.clone()).unwrap_or_else(|| "?".into());
                             let cur_label = cur_mode
-                                .map(|m| tf!("{} Kanäle", "{} channels", m.channels.len()))
+                                .map(|m| tf!("{} K.", "{} ch", m.channels.len()))
                                 .unwrap_or_else(|| "?".into());
                             egui::ComboBox::from_id_salt(("mode", i))
                                 .selected_text(cur_label)
-                                .width(W[4] - 8.0)
+                                .width(W[3] - 8.0)
                                 .show_ui(ui, |ui| {
                                     for m in &ti.ft.modes {
                                         if ui
@@ -5539,27 +5606,27 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                         None => {
                             let n = show.entry_channels(e);
-                            ui.label(if n > 0 { tf!("{n} Kanäle", "{n} channels") } else { "–".into() })
+                            ui.label(if n > 0 { tf!("{n} K.", "{n} ch") } else { "–".into() })
                                 .on_hover_text(t(
                                     "Dieses Gerät hat nur eine Kanalbelegung.",
                                     "This device has only one channel layout.",
                                 ));
                         }
                     });
-                    cell(ui, W[5], &mut |ui| {
+                    cell(ui, W[4], &mut |ui| {
                         ui.add(egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE))
                             .on_hover_text(t("Universum", "Universe"));
                     });
-                    cell(ui, W[6], &mut |ui| {
+                    cell(ui, W[5], &mut |ui| {
                         ui.add(egui::DragValue::new(&mut e.address).range(1..=512))
                             .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
                     });
-                    cell(ui, W[7], &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut e.count).range(1..=512))
+                    cell(ui, W[6], &mut |ui| {
+                        ui.add_sized([W[6] - 12.0, 18.0], egui::DragValue::new(&mut e.count).range(1..=512))
                             .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
                     });
                     let len = show.entry_channels(e);
-                    cell(ui, W[8], &mut |ui| {
+                    cell(ui, W[7], &mut |ui| {
                         // start address (yellow, like the address plan) – end of the last device
                         let cnt = e.count.max(1);
                         let step = e.spacing.unwrap_or(len.max(1));
@@ -5594,7 +5661,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     // which notes play this line – the key question while programming
-                    cell(ui, W[9], &mut |ui| {
+                    cell(ui, W[8], &mut |ui| {
                         let last_slot = ranges[i].iter().map(|r| r.2).max().unwrap_or(1).saturating_sub(1);
                         let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
                         if !e.notes.is_empty() {
@@ -5602,6 +5669,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 .on_hover_text(tf!("{} Kanäle mit eigener MIDI-Note (▸ aufklappen)", "{} channels with a custom MIDI note (▸ expand)", e.notes.len()));
                         }
                         match (show.default_midi_for(e.universe, first_slot), show.default_midi_for(e.universe, last_slot)) {
+                            (Some((c0, n0)), Some((c1, n1))) if c0 == c1 && n0 == n1 => {
+                                ui.label(RichText::new(tf!("MIDI {} · Note {n0}", "MIDI {} · note {n0}", c0 + 1)).color(BLUE))
+                                    .on_hover_text(tf!("MIDI-Kanal {}, Note {n0}", "MIDI channel {}, note {n0}", c0 + 1));
+                            }
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
                                 ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(BLUE))
                                     .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}", "MIDI channel {}, notes {n0} to {n1}", c0 + 1));
@@ -5618,15 +5689,18 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                         }
                     });
+                    // moving stays inside the group (the group itself moves at its heading)
+                    cell(ui, ORDER_W, &mut |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui.add_enabled(up_ok, egui::Button::new("⏶")).on_hover_text(t("Nach oben", "Up")).clicked() {
+                            action = Some(RowAction::Up(i));
+                        }
+                        if ui.add_enabled(down_ok, egui::Button::new("⏷")).on_hover_text(t("Nach unten", "Down")).clicked() {
+                            action = Some(RowAction::Down(i));
+                        }
+                    });
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.add_space(6.0);
-                    // moving stays inside the group (the group itself moves at its heading)
-                    if ui.add_enabled(up_ok, egui::Button::new("⏶")).clicked() {
-                        action = Some(RowAction::Up(i));
-                    }
-                    if ui.add_enabled(down_ok, egui::Button::new("⏷")).clicked() {
-                        action = Some(RowAction::Down(i));
-                    }
                     let own = tinfo.is_some_and(|ti| !ti.template && !ti.from_library && !ti.is_qxf && !ti.embedded);
                     if ui
                         .add_enabled(tinfo.is_some(), egui::Button::new(t("Bearbeiten", "Edit")))
@@ -5664,7 +5738,41 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                         });
                     }
-                    ui.indent(("chind", i), |ui| {
+                    expanded_frame(ui, |ui| {
+                        // the fixture of the line (also the way out when its file is missing)
+                        ui.horizontal(|ui| {
+                            ui.label("Fixture:");
+                            let tinfo = show.type_info(&st.patch[i].fixture);
+                            let fx_label = tinfo
+                                .map(|ti| {
+                                    let (b, m) = brand_model(ti);
+                                    format!("{b} · {m}")
+                                })
+                                .unwrap_or_else(|| tf!("‹fehlt: {}› – bitte wählen", "‹missing: {}› – please choose", st.patch[i].fixture));
+                            let e = &mut st.patch[i];
+                            let r = egui::ComboBox::from_id_salt(("fx", i))
+                                .selected_text(if tinfo.is_some() { RichText::new(fx_label) } else { RichText::new(fx_label).color(RED) })
+                                .width(320.0)
+                                .height(400.0)
+                                .show_ui(ui, |ui| {
+                                    // templates are starting points for own fixtures, not devices
+                                    let cur = e.fixture.clone();
+                                    for ti in show.types.iter().filter(|ti| !ti.template || ti.ft.id == cur) {
+                                        if ui
+                                            .selectable_label(e.fixture == ti.ft.id, format!("{}  ({})", ti.ft.name, type_src(ti)))
+                                            .clicked()
+                                        {
+                                            e.fixture = ti.ft.id.clone();
+                                            e.mode = None;
+                                        }
+                                    }
+                                })
+                                .response;
+                            r.on_hover_text(t(
+                                "Andere Fixture für diese Zeile – Name, Adresse und Gruppe bleiben. Mehr Auswahl: „+ Gerät hinzufügen“ → Fixture-Bibliothek.",
+                                "Another fixture for this line – name, address and group stay. More choice: “+ Add device” → Fixture Library.",
+                            ));
+                        });
                         // group for sorting: type a new one or pick an existing one
                         ui.horizontal(|ui| {
                             ui.label(t("Gruppe:", "Group:"));

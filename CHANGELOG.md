@@ -23,6 +23,33 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **A patch carries copies of its own fixtures.** A deleted fixture or a patch handed to someone
   else keeps working; *Add to “My Fixtures”* turns the copy into a file again.
 
+### First start and usability round
+- **Example patch on first start:** 2 RGB PARs (group *Stage Front*) and an RGBW wash
+  (*Stage Rear*), so faders, stage view, groups and MIDI notes are visible right away. A card in
+  *Live* says what it is and how to replace it.
+- **Stage view:** the preview in *Live* has a *View* menu – *Stage* puts every group at its place
+  (front / middle / rear × left / centre / right, chosen at the group heading in *Patch*), *List*
+  shows all devices side by side as before.
+- **Help box in Settings:** how MIDI becomes light (one note = one DMX channel, 128 notes = one
+  block, 4 blocks = one universe), the limits (16 MIDI channels = at most 4 full universes,
+  velocity steps of 2, sACN counts from 1), the colours and the terms. Settings start with the
+  outputs, then the MIDI mapping.
+- **Status at a glance:** one output pill in the header (✔ green sending · ⚠ yellow check it ·
+  ✖ red not getting out; details on hover, click = settings) and a MIDI lamp that flashes with
+  every incoming message. States carry a sign as well as a colour.
+- **Tables:** calmer blue-grey heading with a clear edge, visible lines, an opened device sits in
+  a frame; narrower columns and short labels (*Ch. mode*, *12 ch*, *Uni.*); the *Fixture*
+  column is gone (change it in the ▸ part of the line); one channel shows *53*, one note
+  *note 52*; *Active range* only for channels that really have ranges; custom notes with separate
+  *MIDI channel* and *MIDI note* columns.
+- **Fewer slips:** Ctrl+S saves the patch or the fixture, Esc closes windows; click the ⚠ of an
+  overlapping line to move it to the next free address; a missing fixture says so in the line
+  and the ▸ part offers another one; **unsaved patch changes survive closing the plugin or
+  REAPER** (kept in `drafts/`, back on next open).
+- **Art-Net Monitor:** opens with the plain view; the phosphor scope (Tinotronix) is an option in
+  *Settings → Display*.
+- Brighter hint text and slightly larger small text – readable on a dark stage.
+
 ### Easier
 - **Patch:** the patch file in one line (*Save* turns yellow when there are changes; the rest sits
   behind *⋯*); one *+ Add device* window with search (*My Fixtures · Fixture Library*); every

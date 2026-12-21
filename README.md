@@ -138,7 +138,16 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   (e.g. *Stage Left* / *Stage Right*) and its own start address.
 - **Groups** (▸ in front of a device line → *Group*): sort lines into groups such as *Stage Left*,
   *Stage Right*, *Blinder* or *Ambience*. Patch, Live and the stage view are ordered by them (move a
-  whole group at its heading); the stage shows the groups side by side. In the file: `group=Stage Left`.
+  whole group at its heading). In the file: `group=Stage Left`.
+- **Stage view** (*Live → Stage → View: Stage*): every group stands at its place – pick
+  *Stage place* (front / middle / rear × left / centre / right) at the group heading in *Patch*.
+  In the file: `stage=front-left`. *View: List* shows all devices side by side.
+- **First start:** an example patch (2 RGB PARs in *Stage Front*, an RGBW wash in *Stage Rear*)
+  shows everything at once; replace it with your own devices. *Settings* starts with a help box:
+  one note = one DMX channel, 128 notes = one block, 4 blocks (4 MIDI channels) = one universe,
+  16 MIDI channels = at most 4 full universes per plugin.
+- **Unsaved changes** to a patch are kept in `drafts/` and come back after closing the plugin or
+  REAPER; *Ctrl+S* saves.
   To drive several channels with one note, give them the same custom MIDI note.
 - **Address plan** (*Patch → Devices → Address plan …*, opens in its own window): one row per fixture with the start address (for the
   display) and the DIP switches side by side, output and MIDI notes; copy as text, *Save as PDF*

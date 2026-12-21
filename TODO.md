@@ -14,7 +14,7 @@
 
 ## Next
 
-- [ ] **Live table polish (seen in rc.4):**
+- [x] **Live table polish (seen in rc.4):**
   - header columns sit ~8 px right of the row columns (the space for ▸ in the header is wider
     than the real icon); the ▸ sits higher than the row text
   - singular/plural: “1 channels” → “1 channel”; a single address “53–53” → “53”; one note
@@ -22,9 +22,9 @@
   - old group line in a patch: say that saving the patch removes it (“… – saving the patch removes
     the line”)
   - “Info below tiles: nothing” → capital (“Nothing”), same wording as in Settings
-- [ ] **Patch table: drop the Fixture column** (redundant next to Name + Maker). Changing the
+- [x] **Patch table: drop the Fixture column** (redundant next to Name + Maker). Changing the
   fixture of a line moves into the ▸ expansion (combo there); Name, Maker, Channel mode … stay.
-- [ ] **Patch (and Live) columns narrower, shorter labels:**
+- [x] **Patch (and Live) columns narrower, shorter labels:**
   - “Channel mode” → “Ch. mode”; cell “12 channels” → “12 ch”
   - “Universe” → “Uni.”
   - all columns clearly narrower – lots of width for little information
@@ -32,13 +32,13 @@
   - Start address: a bit narrower (keep the name)
   - MIDI cell stays “MIDI 1 · notes 0–11” (clear enough – revised)
   - heading “Order” above the ⏶⏷ arrows on the right
-- [ ] **Tables: clearer edges, less grey mush (Patch and Live):**
+- [x] **Tables: clearer edges, less grey mush (Patch and Live):**
   - header row more clearly set off; not black – a calmer tinted dark (e.g. blue-grey)
   - an expanded device (e.g. the faders of Warp M in Live, the ▸ part in Patch) needs a visible
     frame/background, so you see where it starts and ends
   - focused text field in a table cell: its highlight is cut off at the cell edge (clip rect too
     tight – expand it horizontally too)
-- [ ] **QLC+ library check (rc.4, 1781 fixtures, `tools/check_library.py`):** structurally clean – no
+- [x] **QLC+ library check (rc.4, 1781 fixtures, `tools/check_library.py`):** structurally clean – no
   broken XML, no overlapping/gapped/out-of-range ranges, no modes with unknown channels. Found:
   - real copy-paste errors: ADB Warp M (ch. “…(Channel 3)” has range “…(Channel 1)”, channel names
     “Shutter D In/Out 3” and “…(Channe 2)”); Sagitter Prince “Reserved 3”
@@ -48,15 +48,15 @@
   - ~85 single ranges named a bit differently from their channel (e.g. Eurolite PIX-12 “Red Pixel
     1+2” → “Red 1”) – harmless, and hidden by the “active range only where ranges exist” rule
   - idea: report the real errors upstream to QLC+ (issue/PR), so they get fixed at the source
-- [ ] **Custom notes matrix:** split the heading into “MIDI channel” and “MIDI note” (two columns,
+- [x] **Custom notes matrix:** split the heading into “MIDI channel” and “MIDI note” (two columns,
   there is room); the cells keep “MIDI 1” + note.
-- [ ] **Live “Active range” only where ranges exist:** a channel with a single 0–255 capability (most
+- [x] **Live “Active range” only where ranges exist:** a channel with a single 0–255 capability (most
   QLC+ channels) has no ranges – show “–” instead of repeating its name. Seen with ADB Warp M:
   its QLC+ definition has copy-paste names (channel 41 “…(Channel 3)” has the capability
   “…(Channel 1)”, channel 31 “Shutter D In/Out 3” → “Shutter D In/Out”) – library data, not our
   bug; with the rule above those disappear from the range column.
 
-- [ ] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
+- [x] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
   display (Tinotronix)”), off by default.
 

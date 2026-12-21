@@ -67,6 +67,10 @@
   - In every patch line a **Group** dropdown (own column, after Name): “–” + all groups +
     “New group …”. Replaces typing the name in the ▸ part.
   - Stage place then lives in the manager (heading in the table keeps a short label).
+- [ ] **Patch ▸ part: drop the Fixture dropdown (rc.6):** not needed – the fixture is chosen when
+  adding a device, *Edit* opens it. Show a fixture picker only when the fixture is **missing**
+  (red line “Fixture missing – choose another …”). Also: the first line of the ▸ frame is cut off
+  at the top edge (frame top margin too small).
 - [x] **Tinotronix as an option, not the default** (next release): the Art-Net Monitor opens with
   the plain view; the phosphor scope (Tinotronix) is switched on in *Settings* (e.g. “Phosphor
   display (Tinotronix)”), off by default.

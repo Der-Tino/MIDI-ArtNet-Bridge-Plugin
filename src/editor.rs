@@ -388,7 +388,7 @@ const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
      "Alle Art-Net-Sender, die dieser Rechner sieht (Broadcasts und Pakete an diesen PC), plus die eigene Ausgabe dieser Bridge. Unicast zwischen anderen Geräten kommt hier nicht an. Die markierte Zeile zeigt das Scope unten; ein Klick wechselt. Rot: zwei Sender auf einem Universum. Hinweis (Windows): Solange der Monitor zuhört, kann ein anderes Art-Net-Programm auf diesem PC (z. B. QLC+, Visualisierung) Unicast-Pakete verpassen – Monitor schließen bzw. „Im Hintergrund laufen“ ausschalten, wenn es die braucht.",
      "Every Art-Net sender this computer sees (broadcasts and packets to this PC), plus this bridge's own output. Unicast between other devices does not arrive here. The marked row is what the scope below shows; click to switch. Red: two senders on one universe. Note (Windows): while the monitor listens, another Art-Net program on this PC (e.g. QLC+, a visualiser) may miss unicast packets – close the monitor or switch “Run in background” off if that program needs them."),
     ("Patches", "Patches", "Ein Patch ist eine gespeicherte Geräteliste. Jede Plugin-Instanz merkt sich ihren aktiven Patch im DAW-Projekt.", "A patch is a saved list of devices. Each plugin instance remembers its active patch in the DAW project."),
-    ("Geräte", "Devices", "Welche Lampen wo hängen: Gerätetyp, Universum, Startadresse und Anzahl. Daraus ergibt sich, welche MIDI-Note welchen DMX-Kanal steuert.", "Which fixtures hang where: type, universe, start address and amount. This decides which MIDI note drives which DMX channel."),
+    ("Geräte", "Devices", "Welche Geräte wo hängen: Fixture, Universum, Startadresse und Anzahl. Daraus ergibt sich, welche MIDI-Note welchen DMX-Kanal steuert.", "Which devices hang where: fixture, universe, start address and amount. This decides which MIDI note drives which DMX channel."),
     ("Gruppen", "Groups", "Profi-Funktion: eine Note steuert mehrere Kanäle gleichzeitig (z. B. alle Dimmer), gespielt auf einem eigenen MIDI-Kanal.", "Pro feature: one note drives several channels at once (e.g. all dimmers), played on its own MIDI channel."),
     ("Ausgänge je Universum", "Outputs per universe", "Wohin jedes Universum geht: Art-Net (an eine IP oder Broadcast), ein USB-DMX-Adapter oder aus.", "Where each universe goes: Art-Net (to an IP or broadcast), a USB DMX adapter, or off."),
     ("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block", "Welcher MIDI-Kanal welches Universum steuert. Ein Kanal hat 128 Noten = 128 DMX-Kanäle = ein Block; ein Universum hat 4 Blöcke.", "Which MIDI channel drives which universe. A channel has 128 notes = 128 DMX channels = one block; a universe has 4 blocks."),
@@ -1192,7 +1192,7 @@ fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
                 st.tab = Tab::Settings;
             }
             ui.end_row();
-            step(ui, has_devices, 2, t("Geräte hinzufügen: welche Lampen wo hängen", "Add devices: which fixtures hang where"));
+            step(ui, has_devices, 2, t("Geräte hinzufügen: welche Geräte wo hängen", "Add devices: which devices hang where"));
             if ui.button(t("+ Gerät hinzufügen …", "+ Add device …")).clicked() {
                 st.tab = Tab::Patch;
                 st.add_win = true;
@@ -5226,7 +5226,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
     let mut open = !ui.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Window::new(t(
         "Adress-Plan – was an jeder Lampe einzustellen ist",
-        "Address plan – what to set on each fixture",
+        "Address plan – what to set on each device",
     ))
     .id(egui::Id::new("addrplan"))
     .open(&mut open)
@@ -5329,7 +5329,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                             .size(15.0)
                             .color(if r.problem { RED } else { BLUE }),
                     )
-                    .on_hover_text(t("Diese Startadresse an der Lampe einstellen", "Set this start address on the fixture"));
+                    .on_hover_text(t("Diese Startadresse an der Lampe einstellen", "Set this start address on the device"));
                     ui.label(
                         RichText::new(format!("–{}", r.address as usize + r.len.max(1) - 1))
                             .monospace()
@@ -5482,7 +5482,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             open_plan = helped(
                 ui.button(t("Adress-Plan …", "Address plan …")),
                 "Was an jeder Lampe einzustellen ist: Startadresse und DIP-Schalter – zum Kopieren oder Drucken.",
-                "What to set on each fixture: start address and DIP switches – to copy or print.",
+                "What to set on each device: start address and DIP switches – to copy or print.",
             )
             .clicked();
         },
@@ -5726,8 +5726,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             let n = show.entry_channels(e);
                             ui.label(if n > 0 { tf!("{n} K.", "{n} ch") } else { "–".into() })
                                 .on_hover_text(t(
-                                    "Dieses Gerät hat nur eine Kanalbelegung.",
-                                    "This device has only one channel layout.",
+                                    "Diese Fixture hat nur einen Modus.",
+                                    "This fixture has only one mode.",
                                 ));
                         }
                     });
@@ -7471,10 +7471,87 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
     });
 }
 
+/// The help box at the top of the settings: how MIDI becomes light, the limits, the colours
+fn settings_help(ui: &mut egui::Ui, show: &Show) {
+    let used = show.midi.iter().filter(|m| m.is_some()).count();
+    egui::CollapsingHeader::new(RichText::new(t("ⓘ So wird aus MIDI Licht – Universen, Blöcke, Grenzen", "ⓘ How MIDI becomes light – universes, blocks, limits")).strong().color(BLUE))
+        .id_salt("settingshelp")
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(28, 36, 48))
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(62, 86, 120)))
+                .corner_radius(6.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let p = |ui: &mut egui::Ui, de: &str, en: &str| {
+                        ui.label(if i18n::en() { en } else { de });
+                    };
+                    ui.label(RichText::new(t("Grundidee", "The idea")).strong());
+                    p(ui,
+                      "• Jede MIDI-Note steuert genau einen DMX-Kanal. Die Velocity ist der Wert (0–127 → 0–255), Note aus = Ruhewert des Kanals.",
+                      "• Every MIDI note drives exactly one DMX channel. The velocity is the value (0–127 → 0–255), note off = the channel's rest value.");
+                    p(ui,
+                      "• Ein MIDI-Kanal hat 128 Noten – er steuert also 128 DMX-Kanäle am Stück. Das nennen wir einen Block.",
+                      "• A MIDI channel has 128 notes – so it drives 128 DMX channels in a row. We call that a block.");
+                    p(ui,
+                      "• Ein DMX-Universum hat 512 Kanäle = 4 Blöcke. Ein volles Universum braucht also 4 MIDI-Kanäle: \
+                       Block 1 = DMX 1–128, Block 2 = 129–256, Block 3 = 257–384, Block 4 = 385–512.",
+                      "• A DMX universe has 512 channels = 4 blocks. A full universe takes 4 MIDI channels: \
+                       block 1 = DMX 1–128, block 2 = 129–256, block 3 = 257–384, block 4 = 385–512.");
+                    p(ui,
+                      "• Standard: MIDI 1–4 → Universum 0 (Blöcke 1–4), MIDI 5–8 → Universum 1. Welche Note eine Lampe hat, steht im Patch in der Spalte MIDI.",
+                      "• Default: MIDI 1–4 → universe 0 (blocks 1–4), MIDI 5–8 → universe 1. Which notes a device has is shown in the patch, column MIDI.");
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t("Grenzen", "Limits")).strong());
+                    p(ui,
+                      "• 16 MIDI-Kanäle × 128 Noten = 2048 DMX-Kanäle = höchstens 4 volle Universen pro Plugin. Mehr: ein zweites Plugin auf einer anderen Spur.",
+                      "• 16 MIDI channels × 128 notes = 2048 DMX channels = at most 4 full universes per plugin. More: a second plugin on another track.");
+                    p(ui,
+                      "• Velocity hat nur 128 Stufen: DMX-Werte gehen in 2er-Schritten. Feiner und für Fades: MIDI-CC (CC-Nummer = Note) oder Poly-Aftertouch.",
+                      "• Velocity has only 128 steps: DMX values move in steps of 2. Finer and for fades: MIDI CC (CC number = note) or poly aftertouch.");
+                    p(ui,
+                      "• Eigene MIDI-Noten (Patch ▸ „Eigene Belegung“) legen einzelne Kanäle auf eine andere Note – die Note steuert dann nur noch diesen Kanal.",
+                      "• Custom MIDI notes (patch ▸ “Custom notes”) put single channels on another note – that note then drives only this channel.");
+                    p(ui,
+                      "• Universen zählen hier ab 0 wie bei Art-Net. sACN zählt ab 1: Universum 0 hier = sACN-Universum 1. DMX sendet höchstens 44-mal pro Sekunde.",
+                      "• Universes count from 0 here, as in Art-Net. sACN counts from 1: universe 0 here = sACN universe 1. DMX sends at most 44 times a second.");
+                    ui.label(RichText::new(tf!("Gerade belegt: {used} von 16 MIDI-Kanälen.", "In use now: {used} of 16 MIDI channels.")).color(BLUE));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t("Farben und Zeichen", "Colours and signs")).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(GREEN, t("✔ grün = läuft", "✔ green = running"));
+                        ui.label("·");
+                        ui.colored_label(YELLOW, t("⚠ gelb = geändert, übersteuert oder prüfen", "⚠ yellow = changed, overridden or check it"));
+                        ui.label("·");
+                        ui.colored_label(RED, t("✖ rot = Fehler, Blackout oder Test", "✖ red = error, blackout or test"));
+                        ui.label("·");
+                        ui.colored_label(BLUE, t("blau = Info (Adressen, Noten, „Meine Fixtures“)", "blue = info (addresses, notes, “My Fixtures”)"));
+                    });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t("Begriffe", "Terms")).strong());
+                    p(ui,
+                      "Gerät = ein Licht im Patch (z. B. „PAR 1“). Fixture = die Beschreibung eines Gerätetyps: welcher Kanal was macht. \
+                       Modus = eine Kanal-Belegung der Fixture (z. B. 8 Kanäle). Startadresse = erster DMX-Kanal des Geräts. \
+                       Gruppe = zum Sortieren und für die Bühnenansicht.",
+                      "Device = one light in the patch (e.g. “PAR 1”). Fixture = the description of a device type: which channel does what. \
+                       Mode = one channel layout of the fixture (e.g. 8 channels). Start address = the device's first DMX channel. \
+                       Group = for sorting and for the stage view.");
+                });
+        });
+}
+
 fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
     let mut ip_ok = true;
 
-    // ---- row 1: Art-Net (left) | nodes on the network (right) ----
+    // order by how often it's needed: how it all fits together, where the light goes,
+    // which MIDI drives what – then looks, folder, REAPER, about
+    settings_help(ui, show);
+    ui.add_space(6.0);
+    outputs_section(ui, show, shared, st, &mut ip_ok);
+    ui.add_space(6.0);
+    // ---- Art-Net details (left) | nodes on the network (right) ----
     if let Some(s) = st.settings.as_mut() {
         let ip_text = &mut st.ip_text;
         ui.columns(2, |cols| {
@@ -7547,6 +7624,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     }
 
     ui.add_space(6.0);
+
 
     // ---- row 2: MIDI mapping as a list – only what is in use, more on demand ----
     if let Some(s) = st.settings.as_mut() {
@@ -7628,8 +7706,6 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
         });
     }
 
-    ui.add_space(6.0);
-    outputs_section(ui, show, shared, st, &mut ip_ok);
 
     // ---- save / discard settings ----
     let dirty = st.settings != st.settings_base;

@@ -2,7 +2,7 @@
 
 Only what changed for users – beta-to-beta back-and-forth is left out.
 
-## 1.2.0 (release candidate)
+## 1.2.0 (2026-12-22)
 
 ### Built for the stage
 - Saving during a show no longer drops the light: a reload keeps every channel whose assignment

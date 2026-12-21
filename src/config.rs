@@ -1360,6 +1360,35 @@ pub fn patch_path(dir: &Path, name: &str) -> PathBuf {
     }
 }
 
+/// Unsaved changes of a patch, kept while the plugin is closed: drafts/<name>.dmxpatch
+/// (written while there are changes, removed on save or discard)
+pub fn draft_path(dir: &Path, name: &str) -> PathBuf {
+    let stem = if name.is_empty() { "patch".to_string() } else { name.to_string() };
+    dir.join("drafts").join(format!("{stem}.{PATCH_EXT}"))
+}
+
+/// Write the draft of a patch (creates drafts/ if needed)
+pub fn write_draft(dir: &Path, name: &str, entries: &[PatchEntry]) -> Result<(), String> {
+    let p = draft_path(dir, name);
+    if let Some(d) = p.parent() {
+        fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    write_patch(dir, &p, entries, &[])
+}
+
+/// Remove the draft of a patch (nothing happens if there is none)
+pub fn remove_draft(dir: &Path, name: &str) {
+    let _ = fs::remove_file(draft_path(dir, name));
+}
+
+/// Patch lines of a draft, if there is one
+pub fn read_draft(dir: &Path, name: &str) -> Option<Vec<PatchEntry>> {
+    let text = read_text(&draft_path(dir, name)).ok()?;
+    let mut sh = Show::empty(dir.to_path_buf());
+    parse_patch(&mut sh, &split_embedded(&text).0, &HashMap::new());
+    Some(sh.patch)
+}
+
 /// Display file name relative to the config folder
 pub fn patch_label(name: &str) -> String {
     if name.is_empty() {

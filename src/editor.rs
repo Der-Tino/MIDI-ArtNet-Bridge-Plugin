@@ -162,6 +162,14 @@ struct UiState {
     rate_t: f64,
     rate_pkts: u64,
     rate: f32,
+    /// unsaved patch changes survive closing the plugin: drafts/<patch>.dmxpatch
+    draft_checked: Option<String>,
+    draft_last: Option<Vec<PatchEntry>>,
+    draft_t: f64,
+    draft_restored: bool,
+    /// MIDI lamp: event count seen last frame, and when the last new event came
+    midi_seen: u32,
+    midi_flash: f64,
 
     show_ptr: usize,
     prefs: UiPrefs,
@@ -257,6 +265,14 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 vec!["ShareTechMono".to_owned(), "Hack".to_owned()],
             );
             ctx.set_fonts(fonts);
+            // readable on a dark stage from a distance: brighter normal and hint text, small text not tiny
+            ctx.style_mut(|style| {
+                style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(185);
+                style.visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(200);
+                if let Some(f) = style.text_styles.get_mut(&egui::TextStyle::Small) {
+                    f.size = f.size.max(11.0);
+                }
+            });
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
             ctx.request_repaint();
@@ -284,6 +300,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             let show: Option<Arc<Show>> = shared.show.lock().ok().and_then(|g| g.clone());
             if let Some(s) = &show {
                 sync_with_show(st, s);
+                draft_tick(st, s, now);
             }
             let master = master_value(&shared);
 
@@ -464,6 +481,39 @@ fn sync_with_show(st: &mut UiState, show: &Arc<Show>) {
             }
             fx.base = Some(loaded);
         }
+    }
+}
+
+/// Unsaved patch changes are written to drafts/ every few seconds and come back after the
+/// plugin (or REAPER) was closed; saving or discarding removes the draft.
+fn draft_tick(st: &mut UiState, show: &Show, now: f64) {
+    if st.draft_checked.as_deref() != Some(show.patch_name.as_str()) {
+        st.draft_checked = Some(show.patch_name.clone());
+        st.draft_last = None;
+        st.draft_t = now;
+        if st.patch == st.patch_base {
+            match config::read_draft(&show.dir, &show.patch_name) {
+                Some(d) if d != show.patch && !d.is_empty() => {
+                    st.patch = d.clone();
+                    st.draft_last = Some(d);
+                    st.draft_restored = true;
+                }
+                Some(_) => config::remove_draft(&show.dir, &show.patch_name),
+                None => {}
+            }
+        }
+        return;
+    }
+    if now - st.draft_t < 2.0 {
+        return;
+    }
+    st.draft_t = now;
+    if st.patch != st.patch_base {
+        if st.draft_last.as_ref() != Some(&st.patch) && config::write_draft(&show.dir, &show.patch_name, &st.patch).is_ok() {
+            st.draft_last = Some(st.patch.clone());
+        }
+    } else if st.draft_last.take().is_some() {
+        config::remove_draft(&show.dir, &show.patch_name);
     }
 }
 
@@ -944,11 +994,11 @@ fn header_rows(
                     live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
                     // short notice right next to the switch – no extra header line
                     if shared.bypassed.load(Relaxed) {
-                        ui.colored_label(RED, t("BYPASS – Licht aus, nichts wird gesendet", "BYPASS – light off, nothing is sent"));
+                        ui.colored_label(RED, t("✖ BYPASS – Licht aus, nichts wird gesendet", "✖ BYPASS – light off, nothing is sent"));
                     } else if !shared.out_on.load(Relaxed) {
-                        ui.colored_label(YELLOW, t("aus – nichts wird gesendet", "off – nothing is sent"));
+                        ui.colored_label(YELLOW, t("⚠ aus – nichts wird gesendet", "⚠ off – nothing is sent"));
                     } else if shared.blackout_on.load(Relaxed) {
-                        ui.colored_label(RED, t("BLACKOUT aktiv", "BLACKOUT active"));
+                        ui.colored_label(RED, t("✖ BLACKOUT aktiv", "✖ BLACKOUT active"));
                     }
                 },
             );
@@ -971,6 +1021,7 @@ fn header_rows(
         }
         ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
         ui.label("·");
+        midi_lamp(ui, shared, st);
         ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
         if errors > 0 {
             ui.label("·");
@@ -1227,13 +1278,14 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             let out_on = shared.out_on.load(Relaxed);
             let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
             let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
+            midi_lamp(ui, shared, st);
             if shared.bypassed.load(Relaxed) {
-                ui.colored_label(RED, "BYPASS");
+                ui.colored_label(RED, "✖ BYPASS");
             } else if !out_on {
-                ui.colored_label(YELLOW, t("Ausgabe aus", "Output off"));
+                ui.colored_label(YELLOW, t("⚠ Ausgabe aus", "⚠ Output off"));
             } else {
                 if shared.blackout_on.load(Relaxed) {
-                    ui.colored_label(RED, "BLACKOUT");
+                    ui.colored_label(RED, "✖ BLACKOUT");
                 }
                 if usb_ok {
                     ui.colored_label(GREEN, "USB ✔");
@@ -1298,76 +1350,118 @@ fn output_status_line(
             }
         }
     }
+    // every output as one detail line (shown on hover) with its state
+    let mut lines: Vec<(Color32, String)> = Vec::new();
+    for (k, us) in &outs {
+        let ulist = us.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ");
+        let pre = format!("Uni. {ulist} →");
+        let rate_col = if st.rate > 0.5 { GREEN } else { YELLOW };
+        match k {
+            OutKind::ArtNet(ip) => {
+                let dest = ip.map(|i| i.to_string()).unwrap_or_else(|| target.to_string());
+                lines.push((rate_col, tf!("{pre} Art-Net {dest} ({:.0} Pakete/s)", "{pre} Art-Net {dest} ({:.0} packets/s)", st.rate)));
+            }
+            OutKind::Off => lines.push((Color32::from_gray(150), tf!("{pre} aus", "{pre} off"))),
+            OutKind::Sacn(_) => lines.push((rate_col, tf!("{pre} {} ({:.0} Pakete/s)", "{pre} {} ({:.0} packets/s)", k.label(), st.rate))),
+            OutKind::Osc(_) => lines.push((rate_col, format!("{pre} {}", k.label()))),
+            _ => match statuses.iter().find(|x| x.kind == *k) {
+                Some(x) => {
+                    let short = match x.level {
+                        crate::usb::UsbLevel::Ok => t("✔ verbunden", "✔ connected"),
+                        crate::usb::UsbLevel::Warn => t("⚠ nicht bestätigt", "⚠ not confirmed"),
+                        crate::usb::UsbLevel::Error => t("✖ nicht verbunden", "✖ not connected"),
+                    };
+                    lines.push((usb_color(x.level), format!("{pre} {} {short} – {}", k.label(), x.text)));
+                }
+                None => lines.push((YELLOW, tf!("{pre} {} startet …", "{pre} {} starting …", k.label()))),
+            },
+        }
+    }
+    // one pill: green ✔ all good, yellow ⚠ look at it, red ✖ the light doesn't get out
+    let worst_usb = statuses
+        .iter()
+        .filter(|x| outs.iter().any(|(k, _)| *k == x.kind))
+        .map(|x| x.level)
+        .max_by_key(|l| match l {
+            crate::usb::UsbLevel::Ok => 0,
+            crate::usb::UsbLevel::Warn => 1,
+            crate::usb::UsbLevel::Error => 2,
+        });
+    let net = outs.iter().any(|(k, _)| matches!(k, OutKind::ArtNet(_) | OutKind::Sacn(_)));
+    let (col, text) = if shared.bypassed.load(Relaxed) {
+        (RED, t("✖ Bypass – nichts wird gesendet", "✖ Bypass – nothing is sent").to_string())
+    } else if !shared.out_on.load(Relaxed) {
+        (YELLOW, t("⚠ Ausgabe aus", "⚠ Output off").to_string())
+    } else if outs.is_empty() {
+        (YELLOW, t("⚠ Kein MIDI-Kanal zugeordnet", "⚠ No MIDI channel mapped").to_string())
+    } else if worst_usb == Some(crate::usb::UsbLevel::Error) {
+        (RED, t("✖ USB-DMX nicht verbunden", "✖ USB DMX not connected").to_string())
+    } else if worst_usb == Some(crate::usb::UsbLevel::Warn) || (net && st.rate <= 0.5) {
+        (YELLOW, t("⚠ Ausgabe prüfen", "⚠ Check the output").to_string())
+    } else if net {
+        (GREEN, tf!("✔ Sendet · {:.0}/s", "✔ Sending · {:.0}/s", st.rate))
+    } else {
+        (GREEN, t("✔ Sendet", "✔ Sending").to_string())
+    };
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(t("Ausgänge:", "Outputs:")).strong());
-        if outs.is_empty() {
-            ui.colored_label(
-                YELLOW,
-                t(
-                    "keine – kein MIDI-Kanal zugeordnet",
-                    "none – no MIDI channel mapped",
-                ),
-            );
-        }
-        for (i, (k, us)) in outs.iter().enumerate() {
-            if i > 0 {
-                ui.label("·");
+        ui.label(RichText::new(t("Ausgabe:", "Output:")).strong());
+        let pill = egui::Button::new(RichText::new(text).strong().color(col))
+            .fill(col.gamma_multiply(0.16))
+            .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.8)))
+            .corner_radius(10.0);
+        let r = ui.add(pill).on_hover_ui(|ui| {
+            ui.label(RichText::new(t("Ausgänge", "Outputs")).strong());
+            if lines.is_empty() {
+                ui.label(t("keine – kein MIDI-Kanal zugeordnet", "none – no MIDI channel mapped"));
             }
-            let ulist = us
-                .iter()
-                .map(|u| u.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let pre = format!("Uni. {ulist} →");
-            match k {
-                OutKind::ArtNet(ip) => {
-                    let dest = ip
-                        .map(|i| i.to_string())
-                        .unwrap_or_else(|| target.to_string());
-                    let col = if st.rate > 0.5 { GREEN } else { YELLOW };
-                    ui.label(format!("{pre} Art-Net {dest}"));
-                    ui.colored_label(col, tf!("({:.0} Pakete/s)", "({:.0} packets/s)", st.rate));
-                }
-                OutKind::Off => {
-                    ui.label(RichText::new(tf!("{pre} aus", "{pre} off")).weak());
-                }
-                // network outputs without an answer to wait for: shown like Art-Net
-                OutKind::Sacn(_) | OutKind::Osc(_) => {
-                    let col = if st.rate > 0.5 { GREEN } else { YELLOW };
-                    ui.label(format!("{pre} {}", k.label()));
-                    if matches!(k, OutKind::Sacn(_)) {
-                        ui.colored_label(col, tf!("({:.0} Pakete/s)", "({:.0} packets/s)", st.rate));
-                    }
-                }
-                _ => match statuses.iter().find(|x| x.kind == *k) {
-                    Some(x) => {
-                        ui.label(pre);
-                        let short = match x.level {
-                            crate::usb::UsbLevel::Ok => t("✔ verbunden", "✔ connected"),
-                            crate::usb::UsbLevel::Warn => t("? nicht bestätigt", "? not confirmed"),
-                            crate::usb::UsbLevel::Error => {
-                                t("✖ nicht verbunden", "✖ not connected")
-                            }
-                        };
-                        ui.label(k.label());
-                        ui.colored_label(usb_color(x.level), short)
-                            .on_hover_text(x.text.as_str());
-                        // the details (port, firmware, error) only on hover: the header keeps its height
-                    }
-                    None => {
-                        ui.label(format!("{pre} {}", k.label()));
-                        ui.label(RichText::new(t("startet …", "starting …")).weak());
-                    }
-                },
+            for (c, l) in &lines {
+                ui.colored_label(*c, l.as_str());
             }
-        }
-        if ui
-            .small_button(t("Ausgänge einstellen …", "Set up outputs …"))
-            .clicked()
-        {
+            ui.add_space(4.0);
+            ui.label(RichText::new(t("Klick: Ausgänge einstellen", "Click: set up outputs")).weak());
+        });
+        if r.clicked() {
             st.tab = Tab::Settings;
         }
+        // short summary next to it: where it goes
+        let summary: Vec<String> = outs
+            .iter()
+            .filter(|(k, _)| !matches!(k, OutKind::Off))
+            .map(|(k, _)| match k {
+                OutKind::ArtNet(ip) => format!("Art-Net {}", ip.map(|i| i.to_string()).unwrap_or_else(|| target.to_string())),
+                _ => k.label(),
+            })
+            .collect();
+        if !summary.is_empty() {
+            ui.label(RichText::new(summary.join(" · ")).color(BLUE));
+        }
     });
+}
+
+/// MIDI lamp: lights up with every incoming MIDI message and fades out
+fn midi_lamp(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
+    let now = ui.input(|i| i.time);
+    let n = shared.event_count.load(Relaxed);
+    if n != st.midi_seen {
+        st.midi_seen = n;
+        st.midi_flash = now;
+    }
+    let age = (now - st.midi_flash) as f32;
+    let glow = if n == 0 { 0.0 } else { (1.0 - age / 0.35).clamp(0.0, 1.0) };
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    let off = Color32::from_gray(55);
+    let c = if glow > 0.0 { off.lerp_to_gamma(GREEN, 0.35 + 0.65 * glow) } else if n > 0 { Color32::from_rgb(40, 80, 50) } else { off };
+    ui.painter().circle_filled(r.center(), 5.0, c);
+    ui.painter().circle_stroke(r.center(), 5.0, egui::Stroke::new(1.0, Color32::from_gray(25)));
+    resp.on_hover_text(if n == 0 {
+        t("MIDI: noch nichts empfangen. Läuft die Spur in Reaper, und geht ihr MIDI in dieses Plugin?", "MIDI: nothing received yet. Is the track playing in Reaper, and does its MIDI go into this plugin?")
+    } else {
+        t("MIDI: leuchtet bei jeder Nachricht auf", "MIDI: lights up with every message")
+    });
+    ui.label(RichText::new("MIDI").small().strong());
+    if glow > 0.0 {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String {
@@ -4523,7 +4617,9 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             } else {
                 egui::Button::new(t("Speichern", "Save"))
             };
-            if ui.add_enabled(dirty, save_btn).clicked() {
+            // Ctrl+S (Cmd+S on a Mac) saves too
+            let ctrl_s = dirty && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+            if ui.add_enabled(dirty, save_btn).on_hover_text(t("Strg+S", "Ctrl+S")).clicked() || ctrl_s {
                 let file = show.patch_file.clone();
                 let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
                     .map(|_| tf!("{file} gespeichert", "{file} saved"));
@@ -4543,7 +4639,15 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 st.groups_base = show.groups.clone();
             }
             if dirty {
-                ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
+                ui.colored_label(YELLOW, t("⚠ ungespeicherte Änderungen", "⚠ unsaved changes"));
+                if st.draft_restored {
+                    ui.colored_label(BLUE, t("(vom letzten Mal wiederhergestellt)", "(restored from last time)")).on_hover_text(t(
+                        "Das Plugin wurde mit ungespeicherten Änderungen geschlossen. Sie sind wieder da – speichern oder verwerfen.",
+                        "The plugin was closed with unsaved changes. They are back – save or discard them.",
+                    ));
+                }
+            } else {
+                st.draft_restored = false;
             }
             // everything else about the patch file sits behind ⋯
             ui.menu_button(t("⋯ Patch-Datei", "⋯ Patch file"), |ui| {
@@ -5119,7 +5223,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
     if !st.plan_open {
         return;
     }
-    let mut open = true;
+    let mut open = !ui.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Window::new(t(
         "Adress-Plan – was an jeder Lampe einzustellen ist",
         "Address plan – what to set on each fixture",
@@ -5397,7 +5501,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             let mut undo = ctrl_z;
             ui.horizontal(|ui| {
                 ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
-                undo |= ui.button(t("Rückgängig", "Undo")).on_hover_text("Ctrl+Z").clicked();
+                undo |= ui.button(t("Rückgängig", "Undo")).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
                 if ui.small_button("×").clicked() {
                     st.patch_removed = None;
                 }
@@ -5446,6 +5550,20 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     v.push(t("(Geräte dieser Zeile untereinander)", "(devices of this line with each other)").into());
                 }
                 v
+            })
+            .collect();
+        // a line that overlaps or runs past 512: where it would fit (the other lines stay)
+        let free_for: Vec<Option<u16>> = (0..n)
+            .map(|i| {
+                let e = &st.patch[i];
+                let len = show.entry_channels(e).max(1);
+                let total = (e.count.max(1) - 1) * e.spacing.unwrap_or(len) + len;
+                let last = e.address as usize + total - 1;
+                if overlaps[i].is_empty() && last <= 512 {
+                    return None;
+                }
+                let others: Vec<PatchEntry> = st.patch.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, x)| x.clone()).collect();
+                show.next_free_address(&others, e.universe, total)
             })
             .collect();
         let cell = |ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)| table_cell(ui, w, add);
@@ -5642,22 +5760,34 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 .color(if bad { RED } else { BLUE }),
                         );
                         let end_col = if bad { RED } else { ui.visuals().weak_text_color() };
-                        let r = ui.label(RichText::new(format!("–{last}")).monospace().color(end_col));
+                        // not only red: a sign too (colour-blind, bad light on stage)
+                        let r = ui.label(RichText::new(format!("–{last}{}", if bad { " ⚠" } else { "" })).monospace().color(end_col));
                         let tip = if cnt > 1 {
                             tf!("{cnt} Geräte × {len} Kanäle", "{cnt} devices × {len} channels")
                         } else {
                             tf!("{len} Kanäle", "{len} channels")
                         };
-                        if !over.is_empty() {
-                            r.on_hover_text(tf!(
-                                "{tip} – überschneidet sich mit: {}",
-                                "{tip} – overlaps with: {}",
-                                over.join(", ")
-                            ));
+                        let fix = if !over.is_empty() {
+                            tf!("{tip} – überschneidet sich mit: {}", "{tip} – overlaps with: {}", over.join(", "))
                         } else if bad {
-                            r.on_hover_text(tf!("{tip} – endet nach Kanal 512", "{tip} – ends after channel 512"));
+                            tf!("{tip} – endet nach Kanal 512", "{tip} – ends after channel 512")
                         } else {
-                            r.on_hover_text(tip);
+                            tip
+                        };
+                        match free_for[i] {
+                            // click the ⚠: the line moves to the next free address
+                            Some(a) if bad => {
+                                if r.interact(egui::Sense::click())
+                                    .on_hover_text(tf!("{fix}\nKlick: auf die nächste freie Adresse {a} setzen", "{fix}\nClick: move to the next free address {a}"))
+                                    .clicked()
+                                {
+                                    e.address = a;
+                                    e.addresses.clear();
+                                }
+                            }
+                            _ => {
+                                r.on_hover_text(fix);
+                            }
                         }
                     });
                     // which notes play this line – the key question while programming
@@ -5970,7 +6100,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
     if !st.add_win {
         return;
     }
-    let mut open = true;
+    let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut added: Option<String> = None;
     egui::Window::new(t("Gerät hinzufügen", "Add device"))
         .id(egui::Id::new("addwin"))
@@ -6417,7 +6547,8 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             } else {
                 t("Speichern", "Save")
             };
-            save = ui.add_enabled(dirty, egui::Button::new(save_label)).clicked();
+            let ctrl_s = dirty && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+            save = ui.add_enabled(dirty, egui::Button::new(save_label)).on_hover_text(t("Strg+S", "Ctrl+S")).clicked() || ctrl_s;
             discard = ui
                 .add_enabled(dirty && fx.base.is_some(), egui::Button::new(t("Änderungen verwerfen", "Discard changes")))
                 .clicked();

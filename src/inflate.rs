@@ -222,3 +222,19 @@ pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zlib_stream() {
+        // zlib.compress(b"MIDI ArtNet Bridge")
+        let z = [
+            120, 156, 243, 245, 116, 241, 84, 112, 44, 42, 241, 75, 45, 81, 112, 42, 202, 76, 73, 79, 5, 0, 53, 31, 5, 255,
+        ];
+        assert_eq!(zlib_decompress(&z).unwrap(), b"MIDI ArtNet Bridge");
+        assert!(zlib_decompress(&z[..5]).is_err());
+        assert!(zlib_decompress(b"nope").is_err());
+    }
+}

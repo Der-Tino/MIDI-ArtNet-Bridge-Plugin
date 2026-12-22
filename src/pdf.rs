@@ -302,3 +302,27 @@ pub fn address_plan(title: &str, patch: &str, legend: &str, heads: [&str; 5], li
     foot(&mut p, page);
     p.finish()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_plan_is_a_pdf() {
+        let lines = vec![PlanLine { name: "PAR 1".into(), uni_out: "0 → Art-Net".into(), address: 1, len: 3, midi: "MIDI 1 · 0–2".into(), problem: false }];
+        let pdf = address_plan("Adress-Plan", "Default", "Legende", ["a", "b", "c", "d", "e"], &lines, "Fuß");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.windows(5).any(|w| w == b"%%EOF"));
+    }
+
+    #[test]
+    fn text_fits_its_width() {
+        let long = "Ein sehr langer Gerätename, der nicht in die Spalte passt";
+        let f = fit(long, 60.0, 10.0, false);
+        assert!(text_width(&f, 10.0, false) <= 60.0 + 0.01);
+        assert!(f.chars().count() < long.chars().count());
+        for l in wrap(long, 80.0, 10.0, false) {
+            assert!(text_width(&l, 10.0, false) <= 80.0 + 0.01 || !l.contains(' '), "{l}");
+        }
+    }
+}

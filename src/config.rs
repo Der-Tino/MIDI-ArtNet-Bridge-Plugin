@@ -3036,3 +3036,272 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A fresh, not yet existing config folder for one test
+    pub(crate) fn tmp_dir(tag: &str) -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "dmx-bridge-test-{}-{tag}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    /// First start (writes the examples), then the default patch replaced by `patch`
+    pub(crate) fn show_with_patch(tag: &str, patch: &str) -> (PathBuf, Show) {
+        let dir = tmp_dir(tag);
+        let _ = load_show(&dir, "");
+        fs::write(patch_path(&dir, ""), patch).unwrap();
+        let show = load_show(&dir, "");
+        (dir, show)
+    }
+
+    fn warns(show: &Show) -> usize {
+        show.messages.iter().filter(|m| m.level == Level::Warn).count()
+    }
+
+    fn parse_entries(text: &str) -> Vec<PatchEntry> {
+        let mut sh = Show::empty(PathBuf::new());
+        parse_patch(&mut sh, &split_embedded(text).0, &HashMap::new());
+        sh.patch
+    }
+
+    #[test]
+    fn first_start_loads_the_example_patch() {
+        let dir = tmp_dir("example");
+        let show = load_show(&dir, "");
+        assert_eq!(show.error_count(), 0, "{:?}", show.messages.iter().map(|m| &m.text).collect::<Vec<_>>());
+        assert_eq!(show.patch.len(), 2);
+        assert_eq!(show.fixtures.len(), 3, "2 PARs + 1 wash");
+        assert_eq!(show.fixtures[0].group, "Stage Front");
+        assert_eq!(show.fixtures[2].group, "Stage Rear");
+        assert_eq!(show.fixtures[0].stage, stage_from_key("front"));
+        assert_eq!(show.fixtures[2].stage, stage_from_key("rear"));
+        // PAR 1 at 1, PAR 2 right behind it, the wash at 7
+        assert_eq!(show.fixtures[0].address, 1);
+        assert_eq!(show.fixtures[1].address, 1 + show.fixtures[0].channels.len() as u16);
+        assert_eq!(show.fixtures[2].address, 7);
+        // MIDI 1 → universe 0 block 1: note = DMX channel - 1
+        assert_eq!(show.midi_for(0, show.fixtures[0].slot(0)), Some((0, 0)));
+        assert_eq!(show.midi_for(0, show.fixtures[2].slot(0)), Some((0, 6)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn default_midi_map_is_four_channels_per_universe() {
+        let m = default_midi_map();
+        assert_eq!(m[0], Some(MidiTarget { universe: 0, block: 0 }));
+        assert_eq!(m[3], Some(MidiTarget { universe: 0, block: 3 }));
+        assert_eq!(m[4], Some(MidiTarget { universe: 1, block: 0 }));
+        assert_eq!(m[7], Some(MidiTarget { universe: 1, block: 3 }));
+        assert!(m[8..].iter().all(|x| x.is_none()));
+        assert_eq!(m[3].unwrap().first_slot(), 384);
+    }
+
+    #[test]
+    fn notes_follow_blocks_and_universes() {
+        let (dir, show) = show_with_patch(
+            "blocks",
+            "A | generic_par_rgb | 0 | 129\nB | generic_par_rgb | 1 | 1\nC | generic_par_rgb | 0 | 512\n",
+        );
+        // DMX 129 = block 2 = MIDI channel 2, note 0
+        assert_eq!(show.midi_for(0, 128), Some((1, 0)));
+        // universe 1 starts at MIDI channel 5
+        assert_eq!(show.midi_for(1, 0), Some((4, 0)));
+        // C runs past 512: that is an error, not a silent cut
+        assert!(show.error_count() >= 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_note_wins_and_frees_its_default() {
+        let (dir, show) = show_with_patch("notes", "PAR | generic_par_rgb | 0 | 1 | noten=1.1=2:60, 1.2=1:0\n");
+        assert_eq!(show.error_count(), 0);
+        assert_eq!(show.patch[0].notes.len(), 2);
+        // channel 1 on MIDI 2 note 60
+        assert_eq!(show.midi_for(0, 0), Some((1, 60)));
+        // channel 2 took MIDI 1 note 0
+        assert_eq!(show.midi_for(0, 1), Some((0, 0)));
+        // channel 3 keeps its default
+        assert_eq!(show.midi_for(0, 2), Some((0, 2)));
+        assert_eq!(show.default_midi_for(0, 1), Some((0, 1)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bad_custom_note_is_an_error() {
+        let (dir, show) = show_with_patch("badnote", "PAR | generic_par_rgb | 0 | 1 | notes=1.1=17:60\n");
+        assert!(show.error_count() >= 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_group_lines_are_ignored_with_a_warning() {
+        let (dir, show) = show_with_patch("oldgroup", "PAR | generic_par_rgb | 0 | 1\ngruppe Rot | PAR:1\n");
+        assert_eq!(show.error_count(), 0);
+        assert_eq!(show.patch.len(), 1);
+        assert!(warns(&show) >= 1);
+        // the line is gone after writing the patch
+        let p = dir.join("out.dmxpatch");
+        write_patch(&dir, &p, &show.patch, &[]).unwrap();
+        assert!(!fs::read_to_string(&p).unwrap().to_lowercase().contains("gruppe rot"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn broken_lines_are_reported() {
+        let (dir, show) = show_with_patch("broken", "only | two\nPAR | does_not_exist | 0 | 1\nX | generic_par_rgb | 0 | 1 | stage=balcony\n");
+        assert!(show.error_count() >= 2, "short line and missing fixture");
+        assert!(warns(&show) >= 1, "unknown stage place");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn patch_survives_write_and_read() {
+        let dir = tmp_dir("roundtrip");
+        let show = load_show(&dir, "");
+        let mut entries = show.patch.clone();
+        entries[0].labels = vec!["Links".into(), "Rechts".into()];
+        entries[0].notes.push(NoteOverride { device: 1, channel: 2, midi_ch: 3, note: 99 });
+        entries[1].group = "Hinten".into();
+        entries[1].stage = 3;
+        let p = dir.join("copy.dmxpatch");
+        write_patch(&dir, &p, &entries, &[]).unwrap();
+        let back = parse_entries(&fs::read_to_string(&p).unwrap());
+        assert_eq!(back, entries);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn drafts_come_back_and_go_away() {
+        let dir = tmp_dir("draft");
+        let show = load_show(&dir, "");
+        assert!(read_draft(&dir, "").is_none());
+        let mut e = show.patch.clone();
+        e[0].name = "Geändert".into();
+        write_draft(&dir, "", &e).unwrap();
+        assert_eq!(read_draft(&dir, "").unwrap(), e);
+        remove_draft(&dir, "");
+        assert!(read_draft(&dir, "").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn embedded_fixture_blocks_are_split_off() {
+        let text = format!("A | x | 0 | 1\n{EMBED_BEGIN}mine.fixture\nname = Mine\n1 = red\n{EMBED_END}\nB | y | 0 | 9\n");
+        let (body, embeds) = split_embedded(&text);
+        assert_eq!(body, "A | x | 0 | 1\nB | y | 0 | 9\n");
+        assert_eq!(embeds.len(), 1);
+        assert_eq!(embeds[0].0, "mine.fixture");
+        assert_eq!(embeds[0].1, "name = Mine\n1 = red\n");
+        assert_eq!(embed_id("folder/Mine.fixture"), "mine");
+        // a block without its end line is kept anyway
+        let (_, e2) = split_embedded(&format!("{EMBED_BEGIN}x.fixture\n1 = red\n"));
+        assert_eq!(e2.len(), 1);
+    }
+
+    #[test]
+    fn stage_places() {
+        for (i, (key, _, _)) in STAGE_POS.iter().enumerate() {
+            assert_eq!(stage_from_key(key) as usize, i + 1);
+        }
+        assert_eq!(stage_from_key("Front Left"), stage_from_key("front-left"));
+        assert_eq!(stage_from_key("balcony"), 0);
+        assert_eq!(stage_label(0), "");
+        assert!(!stage_label(5).is_empty());
+    }
+
+    #[test]
+    fn output_names_and_aliases() {
+        assert_eq!(OutKind::parse("artnet").unwrap(), OutKind::ArtNet(None));
+        assert_eq!(OutKind::parse("artnet 10.0.0.5").unwrap(), OutKind::ArtNet(Some(Ipv4Addr::new(10, 0, 0, 5))));
+        assert_eq!(OutKind::parse("e131").unwrap(), OutKind::Sacn(None));
+        assert_eq!(OutKind::parse("dmxking COM3").unwrap(), OutKind::EnttecPro("COM3".into()));
+        assert_eq!(OutKind::parse("enttec-pro auto").unwrap(), OutKind::EnttecPro(String::new()));
+        assert_eq!(OutKind::parse("stageprofi").unwrap(), OutKind::Dmx4all(String::new()));
+        assert_eq!(OutKind::parse("eurolite").unwrap(), OutKind::EurolitePro(String::new()));
+        assert_eq!(OutKind::parse("aus").unwrap(), OutKind::Off);
+        assert_eq!(OutKind::parse("ola").unwrap(), OutKind::Ola);
+        match OutKind::parse("osc 192.168.1.2").unwrap() {
+            OutKind::Osc(a) => assert_eq!(a.port(), crate::netout::OSC_DEFAULT_PORT),
+            o => panic!("{o:?}"),
+        }
+        assert!(OutKind::parse("artnet 999.1.1.1").is_err());
+        assert!(OutKind::parse("laser").is_err());
+    }
+
+    #[test]
+    fn next_free_address_skips_used_channels() {
+        let dir = tmp_dir("free");
+        let show = load_show(&dir, "");
+        let wash = &show.fixtures[2];
+        let end = wash.address + wash.channels.len() as u16;
+        assert_eq!(show.next_free_address(&show.patch, 0, 4), Some(end));
+        // an empty universe starts at 1
+        assert_eq!(show.next_free_address(&show.patch, 1, 4), Some(1));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ui_prefs_round_trip() {
+        let dir = tmp_dir("prefs");
+        fs::create_dir_all(&dir).unwrap();
+        let mut p = read_ui_prefs(&dir);
+        assert!(!p.phosphor, "the Tinotronix scope is an option, not the default");
+        assert!(p.stage_view);
+        p.stage_view = false;
+        p.example_hint_closed = true;
+        p.phosphor = true;
+        p.value_fmt = 2;
+        write_ui_prefs(&dir, &p).unwrap();
+        let q = read_ui_prefs(&dir);
+        assert!(!q.stage_view && q.example_hint_closed && q.phosphor);
+        assert_eq!(q.value_fmt, 2);
+        // the old „monitor = phosphor“ of rc.5 and older no longer switches it on
+        fs::write(dir.join("ui.txt"), "monitor = phosphor\n").unwrap();
+        assert!(!read_ui_prefs(&dir).phosphor);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn patch_names_stay_inside_the_folder() {
+        for bad in ["../evil", "a/b", "c:\\x", ".."] {
+            let s = sanitize_patch_name(bad);
+            assert!(!s.contains('/') && !s.contains('\\') && !s.contains(".."), "{bad} → {s}");
+        }
+        assert_eq!(patch_path(Path::new("cfg"), ""), Path::new("cfg").join(format!("patch.{PATCH_EXT}")));
+    }
+
+    #[test]
+    fn own_fixture_text_round_trip() {
+        let dir = tmp_dir("fixture");
+        let show = load_show(&dir, "");
+        let chans = show.fixtures[2].channels.clone();
+        let text = fixture_to_text("Test Wash", &chans, None);
+        let mut sh = Show::empty(dir.clone());
+        let ft = parse_fixture(&mut sh, "test_wash", "test_wash.fixture", &text).expect("parses");
+        assert_eq!(sh.error_count(), 0);
+        let back = &ft.modes[0].channels;
+        assert_eq!(back.len(), chans.len());
+        for (a, b) in back.iter().zip(&chans) {
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.rest, b.rest);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn colours_and_note_names() {
+        assert!(parse_color("#ff8000").is_some());
+        assert!(parse_color("nonsense").is_none());
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(parse_range("10-20"), Some((10, 20)));
+    }
+}

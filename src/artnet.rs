@@ -471,3 +471,40 @@ fn discover(shared: &Shared) -> std::io::Result<usize> {
     }
     Ok(found)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artdmx_header() {
+        let mut p = [0u8; PACKET_LEN];
+        write_header(&mut p);
+        assert_eq!(&p[..8], b"Art-Net\0");
+        assert_eq!((p[8], p[9]), (0x00, 0x50), "OpDmx, little endian");
+        assert_eq!(p[11], 14, "protocol version");
+        assert_eq!(u16::from_be_bytes([p[16], p[17]]) as usize, DMX_SIZE);
+        assert_eq!(PACKET_LEN, 18 + 512);
+    }
+
+    #[test]
+    fn artpoll_and_reply() {
+        let p = artpoll_packet();
+        assert_eq!(&p[..8], b"Art-Net\0");
+        assert_eq!((p[8], p[9]), (0x00, 0x20));
+        let mut r = vec![0u8; 239];
+        r[..8].copy_from_slice(b"Art-Net\0");
+        r[9] = 0x21;
+        r[10..14].copy_from_slice(&[192, 168, 1, 50]);
+        r[26..30].copy_from_slice(b"Node");
+        r[44..52].copy_from_slice(b"DMX Node");
+        let n = parse_poll_reply(&r).expect("valid ArtPollReply");
+        assert_eq!(n.ip, Ipv4Addr::new(192, 168, 1, 50));
+        assert_eq!(n.short_name, "Node");
+        assert_eq!(n.long_name, "DMX Node");
+        // too short or another opcode
+        assert!(parse_poll_reply(&r[..50]).is_none());
+        r[9] = 0x50;
+        assert!(parse_poll_reply(&r).is_none());
+    }
+}

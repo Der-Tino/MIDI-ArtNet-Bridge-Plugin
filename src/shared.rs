@@ -626,3 +626,88 @@ impl Shared {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::tests::show_with_patch;
+
+    fn bridge(tag: &str, patch: &str) -> (std::path::PathBuf, Show, Arc<Shared>, usize) {
+        let (dir, show) = show_with_patch(tag, patch);
+        let sh = Arc::new(Shared::default());
+        sh.apply_show(&show);
+        let b = sh.buffer_for_universe(0).expect("universe 0 has a buffer");
+        (dir, show, sh, b)
+    }
+
+    #[test]
+    fn velocity_becomes_dmx_value() {
+        assert_eq!(to_dmx(0.0), 0);
+        assert_eq!(to_dmx(0.5), 128);
+        assert_eq!(to_dmx(1.0), 255);
+        assert_eq!(to_dmx(2.0), 255);
+        assert_eq!(to_dmx(-1.0), 0);
+    }
+
+    #[test]
+    fn note_on_off_and_release() {
+        let (dir, show, sh, b) = bridge("noteon", "PAR | generic_par_rgb | 0 | 1\n");
+        sh.note_on(0, 0, 1.0);
+        sh.note_on(0, 1, 0.5);
+        assert_eq!(sh.raw_value(b, 0), 255);
+        assert_eq!(sh.raw_value(b, 1), 128);
+        assert!(sh.event_count.load(Relaxed) >= 2);
+        // note off → the channel's rest value from the fixture
+        sh.note_off(0, 0);
+        assert_eq!(sh.raw_value(b, 0), show.slot_info(0, 0).0);
+        // velocity 0 counts as note off
+        sh.note_on(0, 1, 0.0);
+        assert_eq!(sh.raw_value(b, 1), show.slot_info(0, 1).0);
+        // CC n sets the slot of note n
+        sh.cc(0, 2, 1.0);
+        assert_eq!(sh.raw_value(b, 2), 255);
+        // All Notes Off (CC 123) sends the whole MIDI channel back to rest
+        sh.cc(0, 123, 0.0);
+        assert_eq!(sh.raw_value(b, 2), show.slot_info(0, 2).0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn second_midi_channel_is_the_second_block() {
+        let (dir, _show, sh, b) = bridge("block2", "PAR | generic_par_rgb | 0 | 129\n");
+        sh.note_on(1, 0, 1.0);
+        assert_eq!(sh.raw_value(b, 128), 255);
+        assert_eq!(sh.raw_value(b, 0), 0);
+        // an unmapped MIDI channel does nothing
+        sh.note_on(15, 0, 1.0);
+        assert_eq!(sh.raw_value(b, 0), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_note_drives_its_channel_only() {
+        let (dir, _show, sh, b) = bridge("custom", "PAR | generic_par_rgb | 0 | 1 | notes=1.1=2:60\n");
+        sh.note_on(1, 60, 1.0);
+        assert_eq!(sh.raw_value(b, 0), 255);
+        sh.note_off(1, 60);
+        // the default note of that channel is free now and no longer drives it
+        sh.note_on(0, 0, 1.0);
+        assert_ne!(sh.raw_value(b, 0), 255);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn master_dims_colour_channels() {
+        let (dir, _show, sh, b) = bridge("master", "PAR | generic_par_rgb | 0 | 1\n");
+        sh.note_on(0, 0, 1.0);
+        assert_eq!(sh.output_value(b, 0, 1.0), 255);
+        let half = sh.output_value(b, 0, 0.5);
+        assert!((127..=128).contains(&half), "{half}");
+        assert_eq!(sh.output_value(b, 0, 0.0), 0);
+        sh.set_master(0.25);
+        assert!((sh.master() - 0.25).abs() < 1e-6);
+        sh.blackout_on.store(true, Relaxed);
+        assert_eq!(sh.effective_master(), 0.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

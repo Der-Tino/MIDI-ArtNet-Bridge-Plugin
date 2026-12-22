@@ -64,6 +64,12 @@ jobs:
         with:
           key: ${{ matrix.name }}
 
+      # Tests (patch files, MIDI → DMX, packets, QLC+ library …) – on Linux and Windows,
+      # before anything is built or released
+      - name: Tests
+        if: matrix.name == 'linux' || matrix.name == 'windows'
+        run: cargo test --release --lib
+
       - name: Bauen
         run: ${{ matrix.cmd }}
 

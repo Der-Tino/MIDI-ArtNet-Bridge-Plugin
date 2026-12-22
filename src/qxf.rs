@@ -539,3 +539,45 @@ pub fn to_qxf(manufacturer: &str, name: &str, channels: &[crate::config::Fixture
     out.push_str(" </Mode>\n</FixtureDefinition>\n");
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_and_import_give_the_same_channels() {
+        let dir = crate::config::tests::tmp_dir("qxf");
+        let show = crate::config::load_show(&dir, "");
+        let chans = show.fixtures[2].channels.clone();
+        let xml = to_qxf("Test & Co", "Wash <RGBW>", &chans);
+        let (ft, _warn) = parse_qxf("wash", &xml).expect("own export parses");
+        assert_eq!(ft.maker, "Test & Co");
+        let back = &ft.modes[0].channels;
+        assert_eq!(back.len(), chans.len());
+        for (a, b) in back.iter().zip(&chans) {
+            assert_eq!(a.kind, b.kind, "{}", b.label);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn not_a_fixture() {
+        assert!(parse_qxf("x", "<Workspace/>").is_err());
+        assert!(parse_qxf("x", "no xml at all <").is_err());
+    }
+
+    #[test]
+    fn whole_bundled_library_parses() {
+        let lib = crate::library::get().expect("bundled library loads");
+        assert!(lib.entries.len() > 1500, "{} fixtures", lib.entries.len());
+        let mut bad = Vec::new();
+        for e in lib.entries.iter().filter(|e| e.file.ends_with(".qxf")) {
+            match parse_qxf(&e.file, &lib.text(e)) {
+                Ok((ft, _)) if !ft.modes.is_empty() => {}
+                Ok(_) => bad.push(format!("{}: no modes", e.file)),
+                Err(err) => bad.push(format!("{}: {err}", e.file)),
+            }
+        }
+        assert!(bad.is_empty(), "{} broken: {:?}", bad.len(), &bad[..bad.len().min(10)]);
+    }
+}

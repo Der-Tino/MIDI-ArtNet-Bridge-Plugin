@@ -3392,16 +3392,17 @@ fn monitor_scope(
             let rh = egui::vec2(half.x * cs - half.y * sn, half.x * sn + half.y * cs);
             (center - rh, ang)
         };
-        for pass in 0..3 {
+        // white letters with a black shine straight below them – no outline, no sideways shadow
+        // (light comes from above, the disc is flat)
+        for pass in 0..2 {
             for i in 0..glyphs.len() {
                 let offs: &[egui::Vec2] = match pass {
-                    0 => &[egui::vec2(1.1, 1.0), egui::vec2(0.7, 0.7)],
-                    1 => &[egui::vec2(-0.6, 0.0), egui::vec2(0.6, 0.0), egui::vec2(0.0, -0.6), egui::vec2(0.0, 0.6)],
+                    0 => &[egui::vec2(0.0, 1.0), egui::vec2(0.0, 0.6)],
                     _ => &[egui::Vec2::ZERO],
                 };
                 for off in offs {
                     let (pos, ang) = place(i, *off);
-                    let col = if pass == 2 { Color32::from_rgb(238, 234, 222) } else { ink };
+                    let col = if pass == 1 { Color32::WHITE } else { ink };
                     p.add(egui::epaint::TextShape::new(pos, glyphs[i].clone(), col).with_override_text_color(col).with_angle(ang));
                 }
             }

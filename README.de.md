@@ -1,9 +1,9 @@
 <img width="1200" alt="Tino MIDI2DMX" src="docs/banner.svg" />
 
-> **Tino MIDI2DMX** ist der neue Name von *MIDI ArtNet Bridge* (ab 1.3). Alte REAPER-Projekte laden das Plugin weiter, dein Konfig-Ordner bleibt, wo er ist.
+> **Tino MIDI₂DMX** ist der neue Name von *MIDI ArtNet Bridge* (ab 1.3). Alte REAPER-Projekte laden das Plugin weiter, dein Konfig-Ordner bleibt, wo er ist.
 
 
-# Tino MIDI2DMX – MIDI → DMX als CLAP/VST3
+# Tino MIDI₂DMX – MIDI → DMX als CLAP/VST3
 
 *[English version](README.md)*
 
@@ -23,7 +23,7 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 ## Installation
 
 **1. Herunterladen:** Auf der
-[**Releases-Seite**](https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases/latest)
+[**Releases-Seite**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest)
 unter *Assets* die ZIP für dein System laden: `DMX-Bridge-windows.zip`,
 `DMX-Bridge-macos-universal.zip` oder `DMX-Bridge-linux.zip`. Nicht den grünen
 *Code*-Knopf nehmen – das ist der Quellcode.
@@ -235,7 +235,7 @@ und Bedienelemente erklären sich beim Drüberfahren.
 ## Unterstützen
 
 Bug gefunden? *Einstellungen → Über → Fehler melden* öffnet ein vorausgefülltes
-[Issue-Formular](https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin/issues/new/choose).
+[Issue-Formular](https://github.com/Der-Tino/MIDI_2_DMX/issues/new/choose).
 Wenn dir das Plugin gefällt, kannst du es über
 [**GitHub Sponsors**](https://github.com/sponsors/Der-Tino) oder [**Ko-fi**](https://ko-fi.com/dertino)
 (ohne GitHub-Konto) unterstützen – auch über den ♥-Knopf im Plugin.

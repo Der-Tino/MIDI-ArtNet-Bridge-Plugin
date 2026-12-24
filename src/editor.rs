@@ -8191,7 +8191,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     });
 }
 
-const REPO_URL: &str = "https://github.com/Der-Tino/MIDI-ArtNet-Bridge-Plugin";
+const REPO_URL: &str = "https://github.com/Der-Tino/MIDI_2_DMX";
 const SPONSOR_URL: &str = "https://github.com/sponsors/Der-Tino";
 const KOFI_URL: &str = "https://ko-fi.com/dertino";
 

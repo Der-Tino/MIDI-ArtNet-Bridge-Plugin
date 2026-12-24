@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config::UpdateMode;
 
-const API_URL: &str = "https://api.github.com/repos/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases?per_page=30";
+const API_URL: &str = "https://api.github.com/repos/Der-Tino/MIDI_2_DMX/releases?per_page=30";
 const CACHE_FILE: &str = "update-check.txt";
 const MAX_AGE: u64 = 24 * 3600;
 

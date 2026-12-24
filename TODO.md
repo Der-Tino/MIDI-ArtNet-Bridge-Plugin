@@ -76,7 +76,7 @@
   display (Tinotronix)”), off by default.
 
 - [x] **Check for updates** (*Settings → About*): ask the GitHub API
-      (`/repos/Der-Tino/MIDI-ArtNet-Bridge-Plugin/releases`) at most once a day in a
+      (`/repos/Der-Tino/MIDI_2_DMX/releases`) at most once a day in a
       background thread, compare with `CARGO_PKG_VERSION` (semver incl. `-beta.N`), show
       “Version x.y.z available” with a link to the release page – never download or
       install anything by itself. Option to switch the check off (no network calls).

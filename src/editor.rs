@@ -1914,7 +1914,11 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             ui.label(RichText::new(hint).weak().small());
             ui.separator();
             if !show.fixtures.is_empty() {
+                let grouped = show.fixtures.iter().any(|f| !f.group.trim().is_empty());
                 table_head(ui, |ui| {
+                    if grouped {
+                        fixed_cell(ui, GUTTER, |_| {});
+                    }
                     fixed_cell(ui, ARROW_W, |_| {});
                     for (h, w) in [
                         t("Name", "Name"),
@@ -1934,11 +1938,17 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 });
             }
             let any_group = show.fixtures.iter().any(|f| !f.group.trim().is_empty());
+            let mut spans: Vec<(f32, f32)> = Vec::new();
+            let mut open_top: Option<f32> = None;
             for (i, (f, vals)) in show.fixtures.iter().zip(&all_vals).enumerate() {
                 // a heading where a new group starts
                 let g = f.group.trim();
                 if any_group && (i == 0 || show.fixtures[i - 1].group.trim() != g) {
-                    ui.add_space(if i == 0 { 4.0 } else { 8.0 });
+                    if let Some(t0) = open_top.take() {
+                        spans.push((t0, ui.cursor().top()));
+                    }
+                    ui.add_space(if i == 0 { 6.0 } else { 12.0 });
+                    open_top = Some(ui.cursor().top());
                     let label = if g.is_empty() { t("Ohne Gruppe", "No group").to_string() } else { g.to_string() };
                     let n = show.fixtures.iter().filter(|x| x.group.trim() == g).count();
                     group_band(ui, |ui| {
@@ -1949,6 +1959,11 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 }
                 fader_block(ui, show, shared, st, i, f, vals, bpm, fmt, &mut held, &mut sel_changed);
             }
+            if let Some(t0) = open_top {
+                spans.push((t0, ui.cursor().top()));
+            }
+            let right = ui.max_rect().left() + GUTTER + ARROW_W + LIVE_COLS.iter().sum::<f32>();
+            group_frames(ui, &spans, right);
         });
 
     if sel_changed {
@@ -4191,9 +4206,23 @@ fn group_band<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let rect = egui::Rect::from_min_max(r.response.rect.min, egui::pos2(ui.max_rect().right(), r.response.rect.max.y)).expand2(egui::vec2(0.0, 3.0));
     let mut sh = skin::Shapes::new();
     skin::hgradient(&mut sh, rect, Color32::from_rgb(0x4A, 0x2A, 0x14), Color32::from_rgba_unmultiplied(0x1D, 0x22, 0x28, 0));
-    sh.push(egui::Shape::line_segment([rect.left_top(), rect.left_bottom()], egui::Stroke::new(3.0, skin::ORANGE)));
     ui.painter().set(behind, egui::Shape::Vec(sh));
     r.inner
+}
+
+/// Width of the gutter in front of the rows of a group: the group's bar runs down there
+const GUTTER: f32 = 12.0;
+
+/// Frame around each group: its heading band and its rows sit inside one outline, the orange
+/// bar of the heading runs down the left edge – so you see what belongs to the group
+fn group_frames(ui: &egui::Ui, spans: &[(f32, f32)], right: f32) {
+    let left = ui.max_rect().left();
+    for &(top, bottom) in spans {
+        let r = egui::Rect::from_min_max(egui::pos2(left, top - 3.0), egui::pos2(right, bottom + 2.0));
+        ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(1.0, skin::ORANGE.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+        let bar = egui::Rect::from_min_max(r.min, egui::pos2(r.left() + 3.0, r.bottom()));
+        ui.painter().rect_filled(bar, egui::CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 }, skin::ORANGE);
+    }
 }
 
 /// Name of a group in its heading
@@ -4391,6 +4420,9 @@ fn fader_block(
         let row_top = ui.cursor().top();
         table_row(ui, |ui| {
             let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
+            if show.fixtures.iter().any(|f| !f.group.trim().is_empty()) {
+                fixed_cell(ui, GUTTER, |_| {});
+            }
             fixed_cell(ui, ARROW_W, |ui| {
                 if ui
                     .add(skin::Key::new(if open { "▾" } else { "▸" }).frame(false))
@@ -4432,7 +4464,8 @@ fn fader_block(
             }
         });
         if i % 2 == 1 {
-            let w: f32 = ARROW_W + LIVE_COLS.iter().sum::<f32>();
+            let gut = if show.fixtures.iter().any(|f| !f.group.trim().is_empty()) { GUTTER } else { 0.0 };
+            let w: f32 = gut + ARROW_W + LIVE_COLS.iter().sum::<f32>();
             let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().left() + w, ui.cursor().top()));
             let mut sh = skin::Shapes::new();
             skin::gradient(&mut sh, r, Color32::from_rgb(0x2A, 0x30, 0x38), Color32::from_rgb(0x21, 0x26, 0x2D));
@@ -5849,7 +5882,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             .clicked();
             ui.separator();
             if helped(
-                ui.add(skin::Key::new(t("Gruppen …", "Groups …"))),
+                ui.add(
+                    skin::Key::new(RichText::new(t("Gruppen …", "Groups …")).color(skin::AMBER).strong())
+                        .fill(Color32::from_rgb(0x5A, 0x33, 0x18))
+                        .stroke(egui::Stroke::new(1.0, skin::ORANGE)),
+                ),
                 "Gruppen anlegen, umbenennen, sortieren, löschen und ihren Platz auf der Bühne wählen.",
                 "Create, rename, sort and delete groups, and choose their place on the stage.",
             )
@@ -5959,6 +5996,9 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 "DMX",
                 "MIDI",
             ];
+            if st.patch.iter().any(|e| !e.group.trim().is_empty()) {
+                cell(ui, GUTTER, &mut |_| {});
+            }
             for (w, hd) in W.iter().zip(heads) {
                 cell(ui, *w, &mut |ui| {
                     ui.label(RichText::new(hd).strong().color(head_text()));
@@ -5975,10 +6015,16 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         let groups_all = all_groups(&st.patch, &st.extra_groups);
         let mut group_pick: Option<(usize, String)> = None;
         let mut group_new_for: Option<usize> = None;
+        let mut spans: Vec<(f32, f32)> = Vec::new();
+        let mut open_top: Option<f32> = None;
         for i in 0..n {
             let g = st.patch[i].group.trim().to_string();
             if any_group && (i == 0 || st.patch[i - 1].group.trim() != g) {
-                ui.add_space(if i == 0 { 4.0 } else { 10.0 });
+                if let Some(t0) = open_top.take() {
+                    spans.push((t0, ui.cursor().top()));
+                }
+                ui.add_space(if i == 0 { 6.0 } else { 12.0 });
+                open_top = Some(ui.cursor().top());
                 group_band(ui, |ui| {
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     if g.is_empty() {
@@ -6007,6 +6053,9 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             egui::Frame::NONE.fill(frame_fill).show(ui, |ui| {
                 table_row(ui, |ui| {
                     let e = &mut st.patch[i];
+                    if any_group {
+                        cell(ui, GUTTER, &mut |_| {});
+                    }
                     cell(ui, W[0], &mut |ui| {
                         if ui
                             .add(skin::Key::new(if open { "▾" } else { "▸" }).frame(false))
@@ -6291,6 +6340,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             }
             None => {}
         }
+        if let Some(t0) = open_top {
+            spans.push((t0, ui.cursor().top()));
+        }
+        let right = ui.max_rect().left() + GUTTER + W.iter().sum::<f32>() + ORDER_W;
+        group_frames(ui, &spans, right);
         if let Some(i) = group_new_for {
             let (name, place) = new_group(&groups_all);
             st.extra_groups.push((name.clone(), place));

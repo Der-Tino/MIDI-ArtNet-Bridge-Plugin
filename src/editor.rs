@@ -334,7 +334,9 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         let stripe = egui::Rect::from_min_size(plate.left_bottom(), egui::vec2(plate.width(), 10.0));
                         skin::stripes(&mut sh, stripe);
                         ui.painter().set(behind, egui::Shape::Vec(sh));
-                        ui.add_space(16.0);
+                        ui.add_space(10.0);
+                        fold_handle(ui, &params, st);
+                        ui.add_space(4.0);
                     } else {
                         header(ui, &params, &shared, setter, show.as_deref(), st);
                         ui.add_space(4.0);
@@ -342,6 +344,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     tab_bar(ui, &shared, st);
                 } else {
                     compact_bar(ui, &params, &shared, show.as_deref(), st);
+                    ui.add_space(4.0);
+                    fold_handle(ui, &params, st);
                 }
                 header_background(&shared, show.as_deref(), st);
                 ui.separator();
@@ -467,7 +471,7 @@ fn section_with<R>(
 /// printed on a faceplate
 fn section_title(title: &str) -> RichText {
     if skin::rack() {
-        RichText::new(title.to_uppercase()).strong().size(12.0).extra_letter_spacing(1.5).color(skin::AMBER)
+        RichText::new(title.to_uppercase()).strong().size(14.0).extra_letter_spacing(1.5).color(skin::AMBER)
     } else {
         RichText::new(title).strong()
     }
@@ -615,7 +619,7 @@ fn reaper_section(ui: &mut egui::Ui, params: &BridgeParams, shared: &Arc<Shared>
                             "Prevent anticipative FX is off – the light may come up to 200 ms early.",
                         ),
                     );
-                    if ui.button(t("Jetzt einschalten", "Switch on now")).clicked() {
+                    if ui.add(skin::Key::new(t("Jetzt einschalten", "Switch on now"))).clicked() {
                         let _ = r.prevent_anticipative();
                     }
                 }
@@ -961,7 +965,7 @@ fn brand(ui: &mut egui::Ui, glow: f32) {
                 "ART-NET · sACN · USB-DMX",
                 0.0,
                 egui::TextFormat {
-                    font_id: egui::FontId::proportional(9.0),
+                    font_id: egui::FontId::proportional(11.0),
                     color: Color32::from_rgb(0x9A, 0xA5, 0xB3),
                     extra_letter_spacing: 1.2,
                     ..Default::default()
@@ -971,7 +975,7 @@ fn brand(ui: &mut egui::Ui, glow: f32) {
                 concat!("v", env!("CARGO_PKG_VERSION")),
                 8.0,
                 egui::TextFormat {
-                    font_id: egui::FontId::monospace(10.0),
+                    font_id: egui::FontId::monospace(11.0),
                     color: Color32::from_rgb(0x9A, 0xA5, 0xB3),
                     ..Default::default()
                 },
@@ -1014,21 +1018,7 @@ fn header_rows(
                         None => ui.label("Master"),
                     };
                     helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
-                    let changed = ui
-                        .scope(|ui| {
-                            if let Some(c) = tint {
-                                tint_widgets(ui, c);
-                            }
-                            ui.add(
-                                egui::Slider::new(&mut m, 0.0..=1.0)
-                                    .show_value(true)
-                                    .trailing_fill(true)
-                                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                                    .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)),
-                            )
-                            .changed()
-                        })
-                        .inner;
+                    let changed = master_fader(ui, &mut m, tint);
                     if changed {
                         shared.set_master(m);
                         setter.begin_set_parameter(&params.master);
@@ -1174,7 +1164,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
 
     // help mode: while on, hovering things explains them
     ui.add_space(8.0);
-    let help_btn = egui::Button::new(RichText::new(" ? ").strong())
+    let help_btn = skin::Key::new(RichText::new(" ? ").strong())
         .selected(st.prefs.help)
         .corner_radius(ui.visuals().widgets.inactive.corner_radius);
     if ui
@@ -1191,14 +1181,74 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
         save_prefs(params, st);
     }
 
-    // fold the header away (more room, e.g. for the monitor) or bring it back
-    ui.add_space(4.0);
-    let (icon, tip) = if st.prefs.header_full {
-        ("▲", t("Kopfbereich einklappen – nur noch eine Zeile mit den Tabs", "Fold the header away – just one line with the tabs"))
+}
+
+/// The master fader: a groove with a glowing orange run (yellow/red when dimmed, like before)
+/// and a chrome cap, the value in a little amber display. Double-click = 100 %.
+fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(180.0, 24.0), egui::Sense::click_and_drag());
+    let old = *m;
+    let cap_w = 14.0;
+    let x0 = rect.left() + cap_w / 2.0;
+    let x1 = rect.right() - cap_w / 2.0;
+    if let Some(p) = resp.interact_pointer_pos() {
+        if resp.dragged() || resp.clicked() {
+            *m = ((p.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        }
+    }
+    if resp.double_clicked() {
+        *m = 1.0;
+    }
+    let p = ui.painter();
+    let groove = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 9.0));
+    p.rect_filled(groove, 4.5, skin::LCD);
+    skin::inset(p, groove);
+    let xm = x0 + (x1 - x0) * *m;
+    if *m > 0.0 {
+        let run = egui::Rect::from_min_max(groove.min, egui::pos2(xm, groove.max.y)).shrink2(egui::vec2(0.0, 1.5));
+        let (a, b) = match tint {
+            Some(c) => (c.gamma_multiply(0.55), c),
+            None => (Color32::from_rgb(0x7A, 0x3F, 0x1B), skin::AMBER),
+        };
+        let mut sh = skin::Shapes::new();
+        skin::hgradient(&mut sh, run, a, b);
+        p.extend(sh);
+        // gloss on the upper half
+        p.rect_filled(egui::Rect::from_min_max(run.min, egui::pos2(run.max.x, run.center().y)), 0.0, Color32::from_white_alpha(40));
+    }
+    let cap = egui::Rect::from_center_size(egui::pos2(xm, rect.center().y), egui::vec2(cap_w, rect.height()));
+    skin::key_face(p, cap, 3.0, Color32::from_rgb(0xC4, 0xCB, 0xD3), false, Color32::from_rgb(0x2B, 0x31, 0x38));
+    p.hline(cap.x_range().shrink(2.0), cap.center().y, egui::Stroke::new(2.0, skin::ORANGE));
+    // value in a small display
+    let txt = format!("{:>3.0} %", *m * 100.0);
+    let col = tint.unwrap_or(skin::AMBER);
+    egui::Frame::NONE
+        .fill(skin::LCD)
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| ui.label(RichText::new(txt).monospace().color(col)));
+    let _ = resp.on_hover_text(t("Ziehen oder klicken · Doppelklick = 100 %", "Drag or click · double-click = 100 %"));
+    (*m - old).abs() > f32::EPSILON
+}
+
+/// Fold the header away (more room, e.g. for the monitor) or bring it back: a drawer handle
+/// in the middle under the header, with words on it, so it is clear what it does
+fn fold_handle(ui: &mut egui::Ui, params: &BridgeParams, st: &mut UiState) {
+    let (label, tip) = if st.prefs.header_full {
+        (
+            t("▲  Kopf einklappen", "▲  Fold header"),
+            t("Kopfbereich einklappen – mehr Platz, nur noch eine Zeile mit den Tabs", "Fold the header away – more room, just one line with the tabs"),
+        )
     } else {
-        ("▼", t("Kopfbereich zeigen: Master, Blackout, Ausgabe, Ausgänge, MIDI", "Show the header: master, blackout, output, outputs, MIDI"))
+        (
+            t("▼  Kopf ausklappen", "▼  Show header"),
+            t("Kopfbereich zeigen: Master, Blackout, Ausgabe, Ausgänge, MIDI", "Show the header: master, blackout, output, outputs, MIDI"),
+        )
     };
-    if ui.button(icon).on_hover_text(tip).clicked() {
+    let clicked = ui
+        .vertical_centered(|ui| ui.add(skin::Key::new(RichText::new(label).size(12.0)).small().min_size(egui::vec2(170.0, 20.0))).on_hover_text(tip).clicked())
+        .inner;
+    if clicked {
         st.prefs.header_full = !st.prefs.header_full;
         save_prefs(params, st);
     }
@@ -1238,18 +1288,18 @@ fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
         };
         egui::Grid::new("quickstart").num_columns(3).spacing([10.0, 8.0]).show(ui, |ui| {
             step(ui, true, 1, &tf!("Ausgang: {out} – ändern unter Einstellungen", "Output: {out} – change it in Settings"));
-            if ui.button(t("Einstellungen …", "Settings …")).clicked() {
+            if ui.add(skin::Key::new(t("Einstellungen …", "Settings …"))).clicked() {
                 st.tab = Tab::Settings;
             }
             ui.end_row();
             step(ui, has_devices, 2, t("Geräte hinzufügen: welche Geräte wo hängen", "Add devices: which devices hang where"));
-            if ui.button(t("+ Gerät hinzufügen …", "+ Add device …")).clicked() {
+            if ui.add(skin::Key::new(t("+ Gerät hinzufügen …", "+ Add device …"))).clicked() {
                 st.tab = Tab::Patch;
                 st.add_win = true;
             }
             ui.end_row();
             step(ui, has_midi, 3, t("MIDI-Kanal einem Universum zuordnen: dann spielen Noten das Licht", "Map a MIDI channel to a universe: then notes play the light"));
-            if ui.button(t("MIDI-Zuordnung …", "MIDI mapping …")).clicked() {
+            if ui.add(skin::Key::new(t("MIDI-Zuordnung …", "MIDI mapping …"))).clicked() {
                 st.tab = Tab::Settings;
             }
             ui.end_row();
@@ -1282,10 +1332,10 @@ fn example_card(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
             ));
         }
         ui.horizontal(|ui| {
-            if ui.button(t("Zum Patch …", "Go to patch …")).on_hover_text(t("Geräte ändern, löschen oder eigene hinzufügen", "Change or remove devices, or add your own")).clicked() {
+            if ui.add(skin::Key::new(t("Zum Patch …", "Go to patch …"))).on_hover_text(t("Geräte ändern, löschen oder eigene hinzufügen", "Change or remove devices, or add your own")).clicked() {
                 st.tab = Tab::Patch;
             }
-            if ui.button(t("Ausblenden", "Hide")).clicked() {
+            if ui.add(skin::Key::new(t("Ausblenden", "Hide"))).clicked() {
                 st.prefs.example_hint_closed = true;
                 st.prefs_dirty = true;
             }
@@ -1457,12 +1507,12 @@ fn output_status_line(
         ui.label(RichText::new(t("Ausgabe:", "Output:")).strong());
         let pill = if skin::rack() {
             // a little LCD window: the state colour lights the digits
-            egui::Button::new(RichText::new(text).monospace().color(col))
+            skin::Key::new(RichText::new(text).monospace().color(col))
                 .fill(skin::LCD)
                 .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x0E, 0x11, 0x14)))
                 .corner_radius(3.0)
         } else {
-            egui::Button::new(RichText::new(text).strong().color(col))
+            skin::Key::new(RichText::new(text).strong().color(col))
                 .fill(col.gamma_multiply(0.16))
                 .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.8)))
                 .corner_radius(10.0)
@@ -1605,9 +1655,8 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
             let text = if dirty { format!("{label} •") } else { label.to_string() };
             // real buttons: the inactive ones keep their grey frame; selected ones keep the
             // rounded corners (egui would square them)
-            let mut b = egui::Button::new(RichText::new(text).strong())
-                .selected(st.tab == tab)
-                .corner_radius(ui.visuals().widgets.inactive.corner_radius);
+            // big glossy keys, easy to hit; the open tab is lit amber
+            let mut b = skin::Key::new(RichText::new(text).strong().size(15.0)).selected(st.tab == tab).chunky();
             // Live shows the state of the fader area: red = test, yellow = fader overrides
             if tab == Tab::Live {
                 if st.test_armed {
@@ -1625,13 +1674,6 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
                 Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
             };
             let r = ui.add(b);
-            if skin::rack() {
-                skin::bevel(ui.painter(), r.rect);
-                if st.tab == tab {
-                    // the selected tab is a lit key: amber line on top
-                    ui.painter().hline(r.rect.x_range().shrink(3.0), r.rect.top() + 1.5, egui::Stroke::new(2.0, skin::AMBER));
-                }
-            }
             if helped(r, tip, tip).clicked()
             {
                 st.tab = tab;
@@ -1689,15 +1731,8 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     section(ui, t("Bühne", "Stage"), |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(t("Ansicht:", "View:")).small());
-            egui::ComboBox::from_id_salt("stageview")
-                .selected_text(if stage_view { t("Bühne", "Stage") } else { t("Liste", "List") })
-                .width(80.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut stage_view, true, t("Bühne", "Stage"))
-                        .on_hover_text(t("Gruppen an ihrem Platz auf der Bühne (Platz wählen: Patch → Gruppen …)", "Groups at their place on the stage (pick the place: Patch → Groups …)"));
-                    ui.selectable_value(&mut stage_view, false, t("Liste", "List"))
-                        .on_hover_text(t("Alle Geräte nebeneinander, nach Gruppen", "All devices side by side, by group"));
-                });
+            // either/or: two keys in one frame, one lit
+            skin::switch(ui, &mut stage_view, &[(false, t("Liste", "List")), (true, t("Bühne", "Stage"))]);
             ui.add_space(10.0);
             ui.label(RichText::new(t("Info unter den Kacheln:", "Info below tiles:")).small());
             egui::ComboBox::from_id_salt("tileinfo")
@@ -1790,7 +1825,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 // how the values are shown
                 for (k, lbl) in [(0u8, "DEC"), (1, "%"), (2, "HEX")] {
                     if ui
-                        .add(egui::Button::new(RichText::new(lbl).small()).selected(st.prefs.value_fmt == k).corner_radius(4.0))
+                        .add(skin::Key::new(RichText::new(lbl).small()).selected(st.prefs.value_fmt == k).corner_radius(4.0))
                         .on_hover_text(t("Fader-Werte als Zahl 0–255, in Prozent oder hexadezimal", "Fader values as 0–255, in percent or hexadecimal"))
                         .clicked()
                     {
@@ -1800,7 +1835,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(any_ovr, egui::Button::new(t("Fader zurücksetzen", "Reset faders")))
+                    .add_enabled(any_ovr, skin::Key::new(t("Fader zurücksetzen", "Reset faders")))
                     .on_hover_text(t(
                         "Alle Fader-Overrides aufheben (gesperrte bleiben) – MIDI hat wieder das Sagen",
                         "Clear all fader overrides (locked ones stay) – MIDI is in charge again",
@@ -1810,7 +1845,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     shared.reset_overrides(false);
                 }
                 if ui
-                    .add_enabled(any_lock, egui::Button::new(t("Fader + Sperren zurücksetzen", "Reset faders + locks")))
+                    .add_enabled(any_lock, skin::Key::new(t("Fader + Sperren zurücksetzen", "Reset faders + locks")))
                     .on_hover_text(t("Alle Overrides und alle Sperren aufheben", "Clear all overrides and all locks"))
                     .clicked()
                 {
@@ -1824,7 +1859,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 };
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(txt).strong().color(Color32::WHITE))
+                        skin::Key::new(RichText::new(txt).strong().color(Color32::WHITE))
                             .fill(col)
                             .corner_radius(4.0),
                     )
@@ -1843,7 +1878,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     test_button(ui, st, &mut held, TestTarget::All, t("Alle testen", "Test all"));
                     let hold_txt = RichText::new(t("Test halten", "Test hold")).strong();
                     if ui
-                        .add(egui::Button::new(hold_txt).selected(st.test_hold).corner_radius(4.0))
+                        .add(skin::Key::new(hold_txt).selected(st.test_hold).corner_radius(4.0))
                         .on_hover_text(t(
                             "An: Test-Taster rasten ein (Klick an, Klick aus) – zum Hinlaufen und Prüfen.\nAus: an nur solange gedrückt.",
                             "On: test buttons latch (click on, click off) – to walk over and check.\nOff: on only while held.",
@@ -1926,7 +1961,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
 fn test_button(ui: &mut egui::Ui, st: &mut UiState, held: &mut Option<TestTarget>, target: TestTarget, label: &str) {
     let latched = st.test_latched.contains(&target);
     let r = ui.add(
-        egui::Button::new(RichText::new(label).strong())
+        skin::Key::new(RichText::new(label).strong())
             .fill(if latched { YELLOW.gamma_multiply(0.75) } else { RED.gamma_multiply(0.45) })
             .corner_radius(4.0),
     );
@@ -2311,7 +2346,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             ui.colored_label(col, crate::monitor::listening_text(&m, st.mon_rx.3, st.mon_rx.4));
             ui.label("·");
             ui.label(tf!("{} Sender", "{} senders", sources.iter().filter(|s| s.active()).count()));
-            if ui.small_button(t("Liste leeren", "Clear list")).clicked() {
+            if ui.add(skin::Key::new(t("Liste leeren", "Clear list")).small()).clicked() {
                 crate::monitor::clear();
                 st.mon_sel = None;
             }
@@ -2519,7 +2554,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                     "Marks every channel that was above 0 since the last clear – to find notes that land on the \
                      wrong channel.",
                 ));
-                if ui.small_button(t("Memory löschen", "Clear memory")).clicked() {
+                if ui.add(skin::Key::new(t("Memory löschen", "Clear memory")).small()).clicked() {
                     crate::monitor::clear_memory();
                 }
             });
@@ -2549,26 +2584,30 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
         egui::Rect::from_min_size(egui::pos2(gx + (i % cols) as f32 * cw, gy + (i / cols) as f32 * ch), egui::vec2(cw, ch))
     };
     let val = |i: usize| if i < s.len { s.data[i] } else { 0 };
+    // an LCD panel: dark glass, amber segments – every cell sits inside its own grid square,
+    // nothing reaches over the lines
     p.rect_filled(
         egui::Rect::from_min_size(egui::pos2(gx, gy), egui::vec2(cw * cols as f32, ch * rows as f32)),
         0.0,
-        Color32::from_gray(48),
+        Color32::from_rgb(0x10, 0x17, 0x13),
     );
     for i in 0..n {
         let v = val(i);
+        let r = cell(i).shrink(1.5);
         if v > 0 {
             let k = v as f32 / 255.0;
             p.rect_filled(
-                cell(i),
+                r,
                 0.0,
-                Color32::from_rgb((70.0 + 172.0 * k) as u8, (62.0 + 121.0 * k) as u8, (30.0 - 25.0 * k) as u8),
+                Color32::from_rgb((70.0 + 182.0 * k) as u8, (42.0 + 140.0 * k) as u8, (10.0 + 50.0 * k) as u8),
             );
         } else if memory && s.seen[i] {
-            p.rect_filled(cell(i), 0.0, Color32::from_rgb(0x1E, 0x4E, 0x5E));
+            // was on before: a faint amber glow, the same colour family
+            p.rect_filled(r, 0.0, Color32::from_rgb(0x3A, 0x2A, 0x10));
         }
     }
-    let thin = egui::Stroke::new(1.0_f32, Color32::from_gray(80));
-    let thick = egui::Stroke::new(2.0_f32, Color32::from_gray(150));
+    let thin = egui::Stroke::new(1.0_f32, Color32::from_rgb(0x26, 0x30, 0x2A));
+    let thick = egui::Stroke::new(2.0_f32, Color32::from_rgb(0x4A, 0x58, 0x50));
     for c in 0..=cols {
         let x = gx + c as f32 * cw;
         p.line_segment([egui::pos2(x, gy), egui::pos2(x, gy + ch * rows as f32)], if c % 4 == 0 { thick } else { thin });
@@ -2576,11 +2615,6 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
     for r in 0..=rows {
         let y = gy + r as f32 * ch;
         p.line_segment([egui::pos2(gx, y), egui::pos2(gx + cw * cols as f32, y)], thin);
-    }
-    if memory {
-        for i in (0..n).filter(|i| s.seen[*i]) {
-            p.rect_stroke(cell(i).shrink(1.0), 1.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(0x6E, 0xC8, 0xE6)), egui::StrokeKind::Inside);
-        }
     }
     for r in 0..rows {
         p.text(
@@ -2599,7 +2633,7 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
                 egui::Align2::CENTER_CENTER,
                 v.to_string(),
                 egui::FontId::monospace(9.5),
-                if v > 127 { Color32::BLACK } else { Color32::WHITE },
+                if v > 127 { Color32::from_rgb(0x2B, 0x16, 0x06) } else { Color32::from_rgb(0xFF, 0xE3, 0xA3) },
             );
         }
     }
@@ -2610,7 +2644,7 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
     });
     let info = match hover {
         Some(i) => {
-            p.rect_stroke(cell(i), 0.0, egui::Stroke::new(2.0_f32, Color32::WHITE), egui::StrokeKind::Inside);
+            p.rect_stroke(cell(i).shrink(1.0), 0.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Inside);
             let v = val(i);
             let mut txt = tf!("DMX-Kanal {}  =  {v}  ({:.0} %)", "DMX channel {}  =  {v}  ({:.0} %)", i + 1, v as f32 / 2.55);
             if memory && s.seen[i] && v == 0 {
@@ -4248,7 +4282,7 @@ fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         let r = ui.scope(|ui| table_row(ui, add));
         let rect = r.response.rect;
         let mut sh = skin::Shapes::new();
-        skin::gradient(&mut sh, rect, Color32::from_rgb(0x4A, 0x54, 0x62), Color32::from_rgb(0x35, 0x3C, 0x46));
+        skin::rounded_gradient(&mut sh, rect, 3.0, skin::gloss(Color32::from_rgb(0x44, 0x4E, 0x5B)));
         ui.painter().set(behind, egui::Shape::Vec(sh));
         ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
         return;
@@ -4359,7 +4393,7 @@ fn fader_block(
             let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
             fixed_cell(ui, ARROW_W, |ui| {
                 if ui
-                    .add(egui::Button::new(if open { "▾" } else { "▸" }).frame(false))
+                    .add(skin::Key::new(if open { "▾" } else { "▸" }).frame(false))
                     .on_hover_text(t("Fader des Geräts zeigen", "Show the device's faders"))
                     .clicked()
                 {
@@ -4382,19 +4416,10 @@ fn fader_block(
                     rt
                 };
                 fixed_cell(ui, w, |ui| {
-                    // Rack '02: universe and DMX address as little amber LCD windows
-                    let lcd = skin::rack() && (k == 3 || k == 4) && !dev_test && !dev_ovr;
+                    // universe and DMX address in amber digits – read-only, so no box around them
+                    let lcd = (k == 3 || k == 4) && !dev_test && !dev_ovr;
                     let lbl = if lcd { RichText::new(txt.as_str()).monospace().color(skin::AMBER) } else { rt };
-                    let resp = if lcd {
-                        egui::Frame::NONE
-                            .fill(skin::LCD)
-                            .corner_radius(2.0)
-                            .inner_margin(egui::Margin::symmetric(6, 1))
-                            .show(ui, |ui| ui.add(egui::Label::new(lbl).sense(egui::Sense::click())))
-                            .inner
-                    } else {
-                        ui.add(egui::Label::new(lbl).sense(egui::Sense::click()))
-                    };
+                    let resp = ui.add(egui::Label::new(lbl).sense(egui::Sense::click()));
                     if resp.on_hover_text(txt.as_str()).clicked() {
                         toggle = true;
                     }
@@ -4409,7 +4434,9 @@ fn fader_block(
         if i % 2 == 1 {
             let w: f32 = ARROW_W + LIVE_COLS.iter().sum::<f32>();
             let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().left() + w, ui.cursor().top()));
-            ui.painter().set(behind, egui::Shape::rect_filled(r, 0.0, ui.visuals().faint_bg_color));
+            let mut sh = skin::Shapes::new();
+            skin::gradient(&mut sh, r, Color32::from_rgb(0x2A, 0x30, 0x38), Color32::from_rgb(0x21, 0x26, 0x2D));
+            ui.painter().set(behind, egui::Shape::Vec(sh));
         }
         if toggle {
             state.toggle(ui);
@@ -4492,7 +4519,7 @@ fn fader_block(
                                     let lock = RichText::new(if locked { "🔒" } else { "🔓" })
                                         .color(if locked { YELLOW } else { Color32::from_gray(110) });
                                     if ui
-                                        .add(egui::Button::new(lock).frame(false))
+                                        .add(skin::Key::new(lock).frame(false))
                                         .on_hover_text(if locked {
                                             t("Gesperrt: bleibt auch gegen MIDI stehen. Klick = entsperren.", "Locked: holds even against MIDI. Click = unlock.")
                                         } else {
@@ -4530,7 +4557,7 @@ fn fader_block(
                             // test columns at the right: 0, Max, and the tick for the device's test button
                             for (lbl, val) in [("0", 0u8), ("Max", 255u8)] {
                                 let on = st.test_set.get(&(i, c)) == Some(&val);
-                                let b = egui::Button::new(RichText::new(lbl).strong())
+                                let b = skin::Key::new(RichText::new(lbl).strong())
                                     .selected(on)
                                     .corner_radius(4.0);
                                 if ui
@@ -4569,7 +4596,7 @@ fn fader_block(
                                 }
                                 if st.test_set.contains_key(&(i, c))
                                     && ui
-                                        .small_button("×")
+                                        .add(skin::Key::new("×").small())
                                         .on_hover_text(t("Testwert entfernen", "Remove the test value"))
                                         .clicked()
                                 {
@@ -4609,7 +4636,7 @@ fn fader_block(
                                     ui.label(format!("→ DMX {dmx}"));
                                     ui.label(RichText::new(format!("Velocity {vel}{real}")).strong());
                                     if let Some(b) = buf {
-                                        if ui.button(t("setzen", "set")).clicked() {
+                                        if ui.add(skin::Key::new(t("setzen", "set"))).clicked() {
                                             if st.test_armed {
                                                 st.test_set.insert((i, c), dmx);
                                             } else {
@@ -4798,15 +4825,15 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     ui.label(if count == 0 { RichText::new(t("leer", "empty")).weak() } else { RichText::new(count.to_string()) });
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(k > 0, egui::Button::new("⏶")).clicked() {
+                        if ui.add_enabled(k > 0, skin::Key::new("⏶")).clicked() {
                             mv = Some((k, -1));
                         }
-                        if ui.add_enabled(k + 1 < all.len(), egui::Button::new("⏷")).clicked() {
+                        if ui.add_enabled(k + 1 < all.len(), skin::Key::new("⏷")).clicked() {
                             mv = Some((k, 1));
                         }
                     });
                     if ui
-                        .button(t("Löschen", "Delete"))
+                        .add(skin::Key::new(t("Löschen", "Delete")))
                         .on_hover_text(t("Die Gruppe verschwindet, ihre Geräte bleiben (ohne Gruppe)", "The group goes, its devices stay (without a group)"))
                         .clicked()
                     {
@@ -4817,7 +4844,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                add = ui.button(t("+ Neue Gruppe", "+ New group")).clicked();
+                add = ui.add(skin::Key::new(t("+ Neue Gruppe", "+ New group"))).clicked();
                 if !st.extra_groups.is_empty() {
                     ui.label(
                         RichText::new(t(
@@ -4955,9 +4982,9 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             ui.separator();
             // unsaved changes make the save button stand out
             let save_btn = if dirty {
-                egui::Button::new(RichText::new(t("Speichern", "Save")).strong().color(Color32::BLACK)).fill(YELLOW)
+                skin::Key::new(RichText::new(t("Speichern", "Save")).strong().color(Color32::BLACK)).fill(YELLOW)
             } else {
-                egui::Button::new(t("Speichern", "Save"))
+                skin::Key::new(t("Speichern", "Save"))
             };
             // Ctrl+S (Cmd+S on a Mac) saves too
             let ctrl_s = dirty && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
@@ -4972,7 +4999,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 result = Some(r);
             }
             if ui
-                .add_enabled(dirty, egui::Button::new(t("Änderungen verwerfen", "Discard changes")))
+                .add_enabled(dirty, skin::Key::new(t("Änderungen verwerfen", "Discard changes")))
                 .clicked()
             {
                 st.patch = show.patch.clone();
@@ -5001,7 +5028,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             );
             let has_name = !config::sanitize_patch_name(&st.patch_new_name).is_empty();
             if ui
-                .add_enabled(has_name && !dirty, egui::Button::new(t("Neu (leer)", "New (empty)")))
+                .add_enabled(has_name && !dirty, skin::Key::new(t("Neu (leer)", "New (empty)")))
                 .on_hover_text(t("Legt einen leeren Patch an und aktiviert ihn.", "Creates an empty patch and makes it active."))
                 .clicked()
             {
@@ -5011,7 +5038,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 }));
             }
             if ui
-                .add_enabled(has_name, egui::Button::new(t("Speichern unter …", "Save as …")))
+                .add_enabled(has_name, skin::Key::new(t("Speichern unter …", "Save as …")))
                 .on_hover_text(t(
                     "Speichert die aktuelle Liste (auch ungespeicherte Änderungen) als neuen Patch und aktiviert ihn.",
                     "Saves the current list (including unsaved changes) as a new patch and makes it active.",
@@ -5034,7 +5061,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             if ui
                 .add_enabled(
                     has_name && !active.is_empty() && !dirty,
-                    egui::Button::new(t("Umbenennen", "Rename")),
+                    skin::Key::new(t("Umbenennen", "Rename")),
                 )
                 .on_hover_text(t("Benennt den aktiven Patch um.", "Renames the active patch."))
                 .on_disabled_hover_text(if dirty {
@@ -5053,12 +5080,12 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             if !active.is_empty() {
                 ui.separator();
                 if !st.patch_confirm_delete {
-                    if ui.button(t("Löschen …", "Delete …")).clicked() {
+                    if ui.add(skin::Key::new(t("Löschen …", "Delete …"))).clicked() {
                         st.patch_confirm_delete = true;
                     }
                 } else {
                     ui.colored_label(RED, tf!("„{active}“ wirklich löschen?", "Really delete “{active}”?"));
-                    if ui.button(t("Ja, löschen", "Yes, delete")).clicked() {
+                    if ui.add(skin::Key::new(t("Ja, löschen", "Yes, delete"))).clicked() {
                         st.patch_confirm_delete = false;
                         result = Some(config::delete_patch(&show.dir, &active).map(|_| {
                             st.patch = Vec::new();
@@ -5069,14 +5096,14 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                             tf!("Patch „{active}“ gelöscht", "Patch “{active}” deleted")
                         }));
                     }
-                    if ui.button(t("Abbrechen", "Cancel")).clicked() {
+                    if ui.add(skin::Key::new(t("Abbrechen", "Cancel"))).clicked() {
                         st.patch_confirm_delete = false;
                     }
                 }
             }
             ui.separator();
             if ui
-                .button(t("Ordner öffnen", "Open folder"))
+                .add(skin::Key::new(t("Ordner öffnen", "Open folder")))
                 .on_hover_text(t("Zeigt den Ordner mit den Patch-Dateien.", "Shows the folder with the patch files."))
                 .clicked()
             {
@@ -5089,7 +5116,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 }
                 ui.separator();
                 if ui
-                    .button(t("Aus QLC+ importieren …", "Import from QLC+ …"))
+                    .add(skin::Key::new(t("Aus QLC+ importieren …", "Import from QLC+ …")))
                     .on_hover_text(t(
                         "Liest ein QLC+-Projekt (.qxw) und legt daraus einen neuen eigenen Patch an. Die .qxw bleibt unverändert.",
                         "Reads a QLC+ project (.qxw) and makes a new patch of your own from it. The .qxw stays untouched.",
@@ -5261,7 +5288,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
             ui.colored_label(YELLOW, t("„–“ = keinem MIDI-Kanal zugeordnet (Einstellungen)", "“–” = not mapped to a MIDI channel (Settings)"));
         }
         ui.separator();
-        let b = egui::Button::new(t("Eigene Belegung", "Custom notes")).selected(*editing);
+        let b = skin::Key::new(t("Eigene Belegung", "Custom notes")).selected(*editing);
         if helped(
             ui.add(b),
             "Noten einzelner Kanäle selbst festlegen. Eine Note, die du hier vergibst, steuert nur noch diesen Kanal.",
@@ -5273,7 +5300,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
         }
         if !e.notes.is_empty() {
             ui.colored_label(YELLOW, tf!("{} eigene Noten", "{} custom notes", e.notes.len()));
-            if ui.small_button(t("alle zurücksetzen", "reset all")).clicked() {
+            if ui.add(skin::Key::new(t("alle zurücksetzen", "reset all")).small()).clicked() {
                 e.notes.clear();
             }
         }
@@ -5578,11 +5605,11 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
     .show(ui.ctx(), |ui| {
         let rows = plan_rows(show);
         ui.horizontal_wrapped(|ui| {
-            if helped(ui.button(t("Als Text kopieren", "Copy as text")), "Kopiert den Adress-Plan als Text in die Zwischenablage.", "Copies the address plan as text to the clipboard.").clicked() {
+            if helped(ui.add(skin::Key::new(t("Als Text kopieren", "Copy as text"))), "Kopiert den Adress-Plan als Text in die Zwischenablage.", "Copies the address plan as text to the clipboard.").clicked() {
                 ui.ctx().copy_text(plan_text(&rows));
             }
             if ui
-                .button(t("Als PDF speichern", "Save as PDF"))
+                .add(skin::Key::new(t("Als PDF speichern", "Save as PDF")))
                 .on_hover_text(t(
                     "Legt den Plan als PDF (A4) im Ordner export/ ab und zeigt den Ordner – zum Weiterschicken, ohne Druckfenster.",
                     "Puts the plan as a PDF (A4) into the export/ folder and shows the folder – to pass on, no print dialog.",
@@ -5629,7 +5656,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                 });
             }
             if ui
-                .button(t("Drucken …", "Print …"))
+                .add(skin::Key::new(t("Drucken …", "Print …")))
                 .on_hover_text(t("Öffnet den Plan im Browser mit dem Druckfenster (A4)", "Opens the plan in the browser with the print dialog (A4)"))
                 .clicked()
             {
@@ -5736,7 +5763,7 @@ fn qlc_import_ui(
                     }
                 }
             });
-        if ui.button(t("Neu suchen", "Search again")).clicked() {
+        if ui.add(skin::Key::new(t("Neu suchen", "Search again"))).clicked() {
             st.qlc_scanned = false;
         }
     });
@@ -5751,7 +5778,7 @@ fn qlc_import_ui(
         let path = std::path::PathBuf::from(st.qlc_path.trim().trim_matches('"'));
         let ok = path.is_file();
         if ui
-            .add_enabled(ok && !dirty, egui::Button::new(t("Projekt importieren", "Import project")))
+            .add_enabled(ok && !dirty, skin::Key::new(t("Projekt importieren", "Import project")))
             .on_hover_text(if dirty {
                 t("Erst die Patch-Änderungen speichern oder verwerfen.", "Save or discard your patch changes first.")
             } else {
@@ -5777,7 +5804,7 @@ fn qlc_import_ui(
             }
         }
         if ui
-            .button(t("Nur eigene QLC+-Fixtures übernehmen", "Only take over own QLC+ fixtures"))
+            .add(skin::Key::new(t("Nur eigene QLC+-Fixtures übernehmen", "Only take over own QLC+ fixtures")))
             .clicked()
         {
             let dirs = crate::qlc_import::user_fixture_dirs();
@@ -5815,14 +5842,14 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         t("Geräte", "Devices"),
         |ui| {
             open_add = helped(
-                ui.button(RichText::new(t("+ Gerät hinzufügen …", "+ Add device …")).strong()),
+                ui.add(skin::Key::new(RichText::new(t("+ Gerät hinzufügen …", "+ Add device …")).strong())),
                 "Ein Fenster mit Suche: deine Fixtures und die große Bibliothek.",
                 "One window with search: your fixtures and the big library.",
             )
             .clicked();
             ui.separator();
             if helped(
-                ui.button(t("Gruppen …", "Groups …")),
+                ui.add(skin::Key::new(t("Gruppen …", "Groups …"))),
                 "Gruppen anlegen, umbenennen, sortieren, löschen und ihren Platz auf der Bühne wählen.",
                 "Create, rename, sort and delete groups, and choose their place on the stage.",
             )
@@ -5832,7 +5859,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             }
             ui.separator();
             open_plan = helped(
-                ui.button(t("Adress-Plan …", "Address plan …")),
+                ui.add(skin::Key::new(t("Adress-Plan …", "Address plan …"))),
                 "Was an jeder Lampe einzustellen ist: Startadresse und DIP-Schalter – zum Kopieren oder Drucken.",
                 "What to set on each device: start address and DIP switches – to copy or print.",
             )
@@ -5853,8 +5880,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             let mut undo = ctrl_z;
             ui.horizontal(|ui| {
                 ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
-                undo |= ui.button(t("Rückgängig", "Undo")).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
-                if ui.small_button("×").clicked() {
+                undo |= ui.add(skin::Key::new(t("Rückgängig", "Undo"))).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
+                if ui.add(skin::Key::new("×").small()).clicked() {
                     st.patch_removed = None;
                 }
             });
@@ -5967,7 +5994,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         ui.label(RichText::new(format!("· {}", config::stage_label(place))).color(BLUE))
                             .on_hover_text(t("Platz in der Bühnenansicht", "Place in the stage view"));
                     }
-                    if !g.is_empty() && ui.small_button("✏").on_hover_text(t("Gruppen bearbeiten …", "Edit groups …")).clicked() {
+                    if !g.is_empty() && ui.add(skin::Key::new("✏").small()).on_hover_text(t("Gruppen bearbeiten …", "Edit groups …")).clicked() {
                         st.groups_win = true;
                     }
                 });
@@ -5982,7 +6009,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     let e = &mut st.patch[i];
                     cell(ui, W[0], &mut |ui| {
                         if ui
-                            .add(egui::Button::new(if open { "▾" } else { "▸" }).frame(false))
+                            .add(skin::Key::new(if open { "▾" } else { "▸" }).frame(false))
                             .on_hover_text(t("Kanäle und MIDI-Noten anzeigen", "Show channels and MIDI notes"))
                             .clicked()
                         {
@@ -6025,7 +6052,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         None => {
                             // the fixture file is gone: say so, and one click opens the line to pick another
                             if ui
-                                .add(egui::Button::new(RichText::new(t("⚠ Fixture fehlt", "⚠ Fixture missing")).color(RED)).frame(false))
+                                .add(skin::Key::new(RichText::new(t("⚠ Fixture fehlt", "⚠ Fixture missing")).color(RED)).frame(false))
                                 .on_hover_text(tf!(
                                     "„{}“ gibt es nicht (mehr). Klick: andere Fixture wählen.",
                                     "“{}” doesn't exist (any more). Click: choose another fixture.",
@@ -6163,10 +6190,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     // moving stays inside the group (the group itself moves at its heading)
                     cell(ui, ORDER_W, &mut |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        if ui.add_enabled(up_ok, egui::Button::new("⏶")).on_hover_text(t("Nach oben", "Up")).clicked() {
+                        if ui.add_enabled(up_ok, skin::Key::new("⏶")).on_hover_text(t("Nach oben", "Up")).clicked() {
                             action = Some(RowAction::Up(i));
                         }
-                        if ui.add_enabled(down_ok, egui::Button::new("⏷")).on_hover_text(t("Nach unten", "Down")).clicked() {
+                        if ui.add_enabled(down_ok, skin::Key::new("⏷")).on_hover_text(t("Nach unten", "Down")).clicked() {
                             action = Some(RowAction::Down(i));
                         }
                     });
@@ -6174,7 +6201,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     ui.add_space(6.0);
                     let own = tinfo.is_some_and(|ti| !ti.template && !ti.from_library && !ti.is_qxf && !ti.embedded);
                     if ui
-                        .add_enabled(tinfo.is_some(), egui::Button::new(t("Bearbeiten", "Edit")))
+                        .add_enabled(tinfo.is_some(), skin::Key::new(t("Bearbeiten", "Edit")))
                         .on_hover_text(if own {
                             t("Öffnet die Fixture in „Meine Fixtures“.", "Opens the fixture in “My Fixtures”.")
                         } else {
@@ -6187,7 +6214,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     {
                         edit_line = Some(i);
                     }
-                    if ui.button(t("Entfernen", "Remove")).clicked() {
+                    if ui.add(skin::Key::new(t("Entfernen", "Remove"))).clicked() {
                         action = Some(RowAction::Remove(i));
                     }
                 });
@@ -6202,7 +6229,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                     ti.ft.name
                                 ),
                             );
-                            if ui.button(t("In „Meine Fixtures“ übernehmen", "Add to “My Fixtures”")).clicked() {
+                            if ui.add(skin::Key::new(t("In „Meine Fixtures“ übernehmen", "Add to “My Fixtures”"))).clicked() {
                                 let r = config::adopt_embedded(&show.dir, &show.patch_name, &ti.ft.id)
                                     .map(|f| tf!("fixtures/{f} angelegt", "fixtures/{f} created"));
                                 adopt_msg = Some(r);
@@ -6384,7 +6411,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                     st.add_tab = 0;
                 }
                 for (k, lbl) in [(0u8, t("Meine Fixtures", "My Fixtures")), (2, t("Fixture-Bibliothek", "Fixture Library"))] {
-                    let b = egui::Button::new(lbl).selected(st.add_tab == k).corner_radius(4.0);
+                    let b = skin::Key::new(lbl).selected(st.add_tab == k).corner_radius(4.0);
                     if ui.add(b).clicked() {
                         st.add_tab = k;
                     }
@@ -6579,7 +6606,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             if let Some(ti) = selected_own {
                 if st.fx_confirm_delete.as_deref() != Some(ti.file.as_str()) {
                     if ui
-                        .button(t("Fixture löschen …", "Delete fixture …"))
+                        .add(skin::Key::new(t("Fixture löschen …", "Delete fixture …")))
                         .on_hover_text(tf!("Löscht fixtures/{}", "Deletes fixtures/{}", ti.file))
                         .clicked()
                     {
@@ -6597,7 +6624,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         tf!("„{}“ wirklich löschen?", "Really delete “{}”?", ti.ft.name)
                     };
                     ui.colored_label(RED, q);
-                    if ui.button(t("Ja, löschen", "Yes, delete")).clicked() {
+                    if ui.add(skin::Key::new(t("Ja, löschen", "Yes, delete"))).clicked() {
                         let file = ti.file.clone();
                         let r = config::delete_fixture(&show.dir, &file)
                             .map(|_| tf!("fixtures/{file} gelöscht", "fixtures/{file} deleted"));
@@ -6608,7 +6635,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         st.fx_confirm_delete = None;
                         report(st, shared, r);
                     }
-                    if ui.button(t("Abbrechen", "Cancel")).clicked() {
+                    if ui.add(skin::Key::new(t("Abbrechen", "Cancel"))).clicked() {
                         st.fx_confirm_delete = None;
                     }
                 }
@@ -6639,7 +6666,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 let target = config::sanitize_folder(&st.fx_folder);
                 let changed = target != ti.folder;
                 if ui
-                    .add_enabled(changed, egui::Button::new(t("Verschieben", "Move")))
+                    .add_enabled(changed, skin::Key::new(t("Verschieben", "Move")))
                     .on_hover_text(t(
                         "Legt die Fixture in diesen Ordner (wird angelegt, falls neu). Der Patch merkt nichts davon.",
                         "Puts the fixture into this folder (created if new). The patch is not affected.",
@@ -6669,7 +6696,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                     .desired_width(200.0),
             );
             if ui
-                .add_enabled(!fx_dirty && !st.new_fx_name.trim().is_empty(), egui::Button::new(t("Leer anlegen", "Create empty")))
+                .add_enabled(!fx_dirty && !st.new_fx_name.trim().is_empty(), skin::Key::new(t("Leer anlegen", "Create empty")))
                 .on_disabled_hover_text(if fx_dirty { busy_tip } else { t("Erst links einen Namen eingeben.", "Type a name on the left first.") })
                 .clicked()
             {
@@ -6758,7 +6785,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                                 }
                             });
                         if ui
-                            .button(t("Als bearbeitbare Textdatei kopieren", "Copy as editable text file"))
+                            .add(skin::Key::new(t("Als bearbeitbare Textdatei kopieren", "Copy as editable text file")))
                             .clicked()
                         {
                             if let Some(m) = ti.ft.modes.get(st.qxf_copy_mode) {
@@ -6817,16 +6844,16 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 t("Speichern", "Save")
             };
             let ctrl_s = dirty && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-            save = ui.add_enabled(dirty, egui::Button::new(save_label)).on_hover_text(t("Strg+S", "Ctrl+S")).clicked() || ctrl_s;
+            save = ui.add_enabled(dirty, skin::Key::new(save_label)).on_hover_text(t("Strg+S", "Ctrl+S")).clicked() || ctrl_s;
             discard = ui
-                .add_enabled(dirty && fx.base.is_some(), egui::Button::new(t("Änderungen verwerfen", "Discard changes")))
+                .add_enabled(dirty && fx.base.is_some(), skin::Key::new(t("Änderungen verwerfen", "Discard changes")))
                 .clicked();
             if dirty {
                 ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
             }
             ui.separator();
             if ui
-                .button(t("Als QLC+-Datei exportieren …", "Export as QLC+ file …"))
+                .add(skin::Key::new(t("Als QLC+-Datei exportieren …", "Export as QLC+ file …")))
                 .on_hover_text(t(
                     "Schreibt export/<name>.qxf (QLC+-Fixture) in den Konfig-Ordner und öffnet ihn – für QLC+ oder andere Programme. \
                      Ruhewerte und Bereiche kommen mit.",
@@ -6861,11 +6888,11 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
         t("Kanäle", "Channels"),
         |ui| {
             toggle_all.set(
-                ui.button(if all_open {
+                ui.add(skin::Key::new(if all_open {
                     t("⏶ Alle Bereiche zuklappen", "⏶ Collapse all ranges")
                 } else {
                     t("⏷ Alle Bereiche aufklappen", "⏷ Expand all ranges")
-                })
+                }))
                 .on_hover_text(t(
                     "Zeigt bei jedem Kanal die Wertebereiche (z. B. Farbrad: 0–9 weiß, 10–19 rot …).",
                     "Shows the value ranges of every channel (e.g. colour wheel: 0–9 white, 10–19 red …).",
@@ -6903,17 +6930,17 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                             t("Bereiche", "Ranges"),
                             ch.caps.len()
                         );
-                        if ui.button(caps_btn).clicked() {
+                        if ui.add(skin::Key::new(caps_btn)).clicked() {
                             fx.open_caps[c] = !fx.open_caps[c];
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(n > 1, egui::Button::new(t("Entfernen", "Remove"))).clicked() {
+                            if ui.add_enabled(n > 1, skin::Key::new(t("Entfernen", "Remove"))).clicked() {
                                 action = Some(RowAction::Remove(c));
                             }
-                            if ui.add_enabled(c + 1 < n, egui::Button::new("⏷")).clicked() {
+                            if ui.add_enabled(c + 1 < n, skin::Key::new("⏷")).clicked() {
                                 action = Some(RowAction::Down(c));
                             }
-                            if ui.add_enabled(c > 0, egui::Button::new("⏶")).clicked() {
+                            if ui.add_enabled(c > 0, skin::Key::new("⏶")).clicked() {
                                 action = Some(RowAction::Up(c));
                             }
                         });
@@ -6925,7 +6952,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                 });
             });
         }
-        if helped(ui.button(t("+ Kanal", "+ Channel")), "Hängt einen Kanal hinten an.", "Adds a channel at the end.").clicked() {
+        if helped(ui.add(skin::Key::new(t("+ Kanal", "+ Channel"))), "Hängt einen Kanal hinten an.", "Adds a channel at the end.").clicked() {
             fx.channels.push(FixtureChannel {
                 kind: ChanKind::Other,
                 label: tf!("Kanal {}", "Channel {}", fx.channels.len() + 1),
@@ -7135,7 +7162,7 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
                     .hint_text(t("Bezeichnung", "Label"))
                     .desired_width(170.0),
             );
-            if ui.button(t("Entfernen", "Remove")).clicked() {
+            if ui.add(skin::Key::new(t("Entfernen", "Remove"))).clicked() {
                 remove = Some(k);
             }
             ui.end_row();
@@ -7144,7 +7171,7 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
     if let Some(k) = remove {
         ch.caps.remove(k);
     }
-    if helped(ui.button(t("+ Bereich", "+ Range")), "Ein Wertebereich mit Bedeutung, z. B. 0–9 = weiß, 10–19 = rot.", "A value range with a meaning, e.g. 0–9 = white, 10–19 = red.").clicked() {
+    if helped(ui.add(skin::Key::new(t("+ Bereich", "+ Range"))), "Ein Wertebereich mit Bedeutung, z. B. 0–9 = weiß, 10–19 = rot.", "A value range with a meaning, e.g. 0–9 = white, 10–19 = red.").clicked() {
         let start = ch.caps.iter().map(|c| c.max as u16 + 1).max().unwrap_or(0).min(255) as u8;
         ch.caps.push(Capability {
             min: start,
@@ -7184,7 +7211,7 @@ fn library_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiState
                 ))
                 .desired_width(320.0),
         );
-        if !st.lib_query.is_empty() && ui.button(t("Leeren", "Clear")).clicked() {
+        if !st.lib_query.is_empty() && ui.add(skin::Key::new(t("Leeren", "Clear"))).clicked() {
             st.lib_query.clear();
         }
     });
@@ -7383,7 +7410,7 @@ fn library_detail(
         ui.label(t("Startadresse", "Start address"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512));
-            if helped(ui.button(t("nächste freie", "next free")), "Setzt die erste freie Adresse im Universum, an der das Gerät Platz hat.", "Sets the first free address in the universe where the device fits.").clicked() {
+            if helped(ui.add(skin::Key::new(t("nächste freie", "next free"))), "Setzt die erste freie Adresse im Universum, an der das Gerät Platz hat.", "Sets the first free address in the universe where the device fits.").clicked() {
                 st.lib_address = show.next_free_address(&st.patch, st.lib_universe, len).unwrap_or(1);
             }
         });
@@ -7405,7 +7432,7 @@ fn library_detail(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button(t("Zum Patch hinzufügen", "Add to patch"))
+            .add(skin::Key::new(t("Zum Patch hinzufügen", "Add to patch")))
             .on_hover_text(tf!(
                 "Benutzt das Fixture direkt aus der Bibliothek und speichert {}.",
                 "Uses the fixture straight from the library and saves {}.",
@@ -7454,7 +7481,7 @@ fn library_detail(
             );
         }
         if ui
-            .button(t("In Meine Fixtures kopieren", "Copy to My Fixtures"))
+            .add(skin::Key::new(t("In Meine Fixtures kopieren", "Copy to My Fixtures")))
             .on_hover_text(t(
                 "Nur nötig, wenn du das Fixture anpassen willst.",
                 "Only needed if you want to modify the fixture.",
@@ -7743,7 +7770,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
 /// The help box at the top of the settings: how MIDI becomes light, the limits, the colours
 fn settings_help(ui: &mut egui::Ui, show: &Show) {
     let used = show.midi.iter().filter(|m| m.is_some()).count();
-    egui::CollapsingHeader::new(RichText::new(t("ⓘ So wird aus MIDI Licht – Universen, Blöcke, Grenzen", "ⓘ How MIDI becomes light – universes, blocks, limits")).strong().color(BLUE))
+    egui::CollapsingHeader::new(RichText::new(t("So wird aus MIDI Licht – Universen, Blöcke, Grenzen", "How MIDI becomes light – universes, blocks, limits")).strong().color(BLUE))
         .id_salt("settingshelp")
         .default_open(true)
         .show(ui, |ui| {
@@ -7829,7 +7856,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.label(t("IP des Nodes", "Node IP"));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(ip_text).desired_width(130.0));
-                        if ui.button("Broadcast").clicked() {
+                        if ui.add(skin::Key::new("Broadcast")).clicked() {
                             *ip_text = "255.255.255.255".into();
                         }
                     });
@@ -7847,7 +7874,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535));
                         if ui
-                            .add_enabled(s.artnet_port != 6454, egui::Button::new(t("Standard", "Default")))
+                            .add_enabled(s.artnet_port != 6454, skin::Key::new(t("Standard", "Default")))
                             .clicked()
                         {
                             s.artnet_port = 6454;
@@ -7863,7 +7890,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                                 .suffix(" Hz"),
                         );
                         if ui
-                            .add_enabled((s.refresh_hz - 40.0).abs() > 0.01, egui::Button::new(t("Standard", "Default")))
+                            .add_enabled((s.refresh_hz - 40.0).abs() > 0.01, skin::Key::new(t("Standard", "Default")))
                             .clicked()
                         {
                             s.refresh_hz = 40.0;
@@ -7874,7 +7901,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.checkbox(&mut s.cc_input, t("als Werte annehmen (Fades)", "accept as values (fades)"));
                     ui.end_row();
                 });
-                if helped(ui.button(t("Alles auf Standard", "Reset all to default")), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
+                if helped(ui.add(skin::Key::new(t("Alles auf Standard", "Reset all to default"))), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
                     *ip_text = "255.255.255.255".into();
                     s.artnet_port = 6454;
                     s.refresh_hz = 40.0;
@@ -7939,7 +7966,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             });
                         ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
                     }
-                    if ui.small_button("×").on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
+                    if ui.add(skin::Key::new("×").small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
                         remove = Some(ch);
                     }
                     ui.end_row();
@@ -7954,7 +7981,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
             ui.horizontal(|ui| {
                 let free = (0..16).find(|&c| s.midi[c].is_none());
                 if ui
-                    .add_enabled(free.is_some(), egui::Button::new(t("+ Zuordnung hinzufügen", "+ Add mapping")))
+                    .add_enabled(free.is_some(), skin::Key::new(t("+ Zuordnung hinzufügen", "+ Add mapping")))
                     .on_hover_text(t("Nächster freier MIDI-Kanal, auf den nächsten freien Block", "Next free MIDI channel, onto the next free block"))
                     .clicked()
                 {
@@ -7968,7 +7995,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                         s.midi[c] = Some(MidiTarget { universe: next.0, block: next.1 });
                     }
                 }
-                if helped(ui.button(t("Standard-Zuordnung", "Default mapping")), "MIDI-Kanal 1–4 → Universum 0, Blöcke 1–4 usw.", "MIDI channels 1–4 → universe 0, blocks 1–4 and so on.").clicked() {
+                if helped(ui.add(skin::Key::new(t("Standard-Zuordnung", "Default mapping"))), "MIDI-Kanal 1–4 → Universum 0, Blöcke 1–4 usw.", "MIDI channels 1–4 → universe 0, blocks 1–4 and so on.").clicked() {
                     s.midi = config::default_midi_map();
                 }
             });
@@ -7980,7 +8007,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     let dirty = st.settings != st.settings_base;
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(dirty && ip_ok, egui::Button::new(t("Einstellungen speichern", "Save settings")))
+            .add_enabled(dirty && ip_ok, skin::Key::new(t("Einstellungen speichern", "Save settings")))
             .clicked()
         {
             if let Some(s) = st.settings.clone() {
@@ -7992,7 +8019,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 report(st, shared, r);
             }
         }
-        if ui.add_enabled(dirty, egui::Button::new(t("Änderungen verwerfen", "Discard changes"))).clicked() {
+        if ui.add_enabled(dirty, skin::Key::new(t("Änderungen verwerfen", "Discard changes"))).clicked() {
             let s = show.settings();
             st.ip_text = s.artnet_ip.to_string();
             st.settings = Some(s.clone());
@@ -8013,17 +8040,6 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     ui.columns(2, |cols| {
         section(&mut cols[0], t("Darstellung", "Display"), |ui| {
             egui::Grid::new("dispgrid").num_columns(2).show(ui, |ui| {
-                ui.label("Skin");
-                ui.horizontal(|ui| {
-                    for sk in skin::Skin::ALL {
-                        let tip = match sk {
-                            skin::Skin::Rack => t("Frontplatte wie alte Rack-Plugins, Amber-Anzeigen, 70er-Streifen", "Faceplate like old rack plugins, amber readouts, 70s stripes"),
-                            skin::Skin::Classic => t("Schlicht dunkel wie bis Version 1.2", "Plain dark as up to version 1.2"),
-                        };
-                        ui.radio_value(&mut prefs.skin, sk, sk.label()).on_hover_text(tip);
-                    }
-                });
-                ui.end_row();
                 ui.label(t("Sprache", "Language"));
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut prefs.english, true, "English");
@@ -8061,7 +8077,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     if ui
                         .add_enabled(
                             prefs.window != config::DEFAULT_WINDOW,
-                            egui::Button::new(t("Standardgröße", "Default size")),
+                            skin::Key::new(t("Standardgröße", "Default size")),
                         )
                         .clicked()
                     {
@@ -8095,25 +8111,25 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
         section(&mut cols[1], t("Konfig-Ordner", "Config folder"), |ui| {
             ui.add(egui::TextEdit::singleline(dir_edit).desired_width(f32::INFINITY));
             ui.horizontal_wrapped(|ui| {
-                if helped(ui.button(t("Übernehmen", "Apply")), "Benutzt diesen Ordner für Konfiguration, Patches und Fixtures.", "Uses this folder for configuration, patches and fixtures.").clicked() {
+                if helped(ui.add(skin::Key::new(t("Übernehmen", "Apply"))), "Benutzt diesen Ordner für Konfiguration, Patches und Fixtures.", "Uses this folder for configuration, patches and fixtures.").clicked() {
                     dir_action = Some(1);
                 }
-                if ui.button(t("Standard", "Default")).clicked() {
+                if ui.add(skin::Key::new(t("Standard", "Default"))).clicked() {
                     dir_action = Some(2);
                 }
-                if ui.button(t("Ordner öffnen", "Open folder")).clicked() {
+                if ui.add(skin::Key::new(t("Ordner öffnen", "Open folder"))).clicked() {
                     dir_action = Some(3);
                 }
-                if helped(ui.button(t("Neu laden", "Reload")), "Liest alle Dateien neu ein (das Licht bleibt stehen).", "Reads all files again (the light stays as it is).").clicked() {
+                if helped(ui.add(skin::Key::new(t("Neu laden", "Reload"))), "Liest alle Dateien neu ein (das Licht bleibt stehen).", "Reads all files again (the light stays as it is).").clicked() {
                     dir_action = Some(4);
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if helped(ui.button(t("Alle auf Ruhewert", "All to rest value")), "Setzt alle Kanäle sofort auf ihren Ruhewert – wie Note-Off für alles.", "Puts every channel to its resting value at once – like note-off for everything.").clicked() {
+                if helped(ui.add(skin::Key::new(t("Alle auf Ruhewert", "All to rest value"))), "Setzt alle Kanäle sofort auf ihren Ruhewert – wie Note-Off für alles.", "Puts every channel to its resting value at once – like note-off for everything.").clicked() {
                     dir_action = Some(5);
                 }
                 if ui
-                    .button(t("Reaper-Notennamen exportieren", "Export Reaper note names"))
+                    .add(skin::Key::new(t("Reaper-Notennamen exportieren", "Export Reaper note names")))
                     .clicked()
                 {
                     dir_action = Some(6);
@@ -8183,14 +8199,14 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
         );
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button(t("Projekt auf GitHub", "Project on GitHub"))
+                .add(skin::Key::new(t("Projekt auf GitHub", "Project on GitHub")))
                 .on_hover_text(REPO_URL)
                 .clicked()
             {
                 open_url(REPO_URL);
             }
             if ui
-                .button(t("Fehler melden", "Report a bug"))
+                .add(skin::Key::new(t("Fehler melden", "Report a bug")))
                 .on_hover_text(t(
                     "Öffnet ein vorausgefülltes Formular auf GitHub (Version und System sind schon eingetragen).",
                     "Opens a pre-filled form on GitHub (version and system already filled in).",
@@ -8239,7 +8255,7 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
         if ui
             .add_enabled(
                 mode != config::UpdateMode::Off && !running,
-                egui::Button::new(t("Jetzt prüfen", "Check now")),
+                skin::Key::new(t("Jetzt prüfen", "Check now")),
             )
             .on_hover_text(t(
                 "Fragt die Release-Liste auf GitHub ab. Es wird nichts heruntergeladen oder installiert.",
@@ -8262,7 +8278,7 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
         Some(r) => {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(GREEN, tf!("Neue Version {} verfügbar", "New version {} available", r.tag));
-                if ui.button(t("Zur Download-Seite", "Open download page")).clicked() {
+                if ui.add(skin::Key::new(t("Zur Download-Seite", "Open download page"))).clicked() {
                     open_url(&r.url);
                 }
             });
@@ -8287,7 +8303,7 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
 /// Donation links (same targets as .github/FUNDING.yml)
 fn donate_buttons(ui: &mut egui::Ui) {
     if ui
-        .button(t("♥ GitHub Sponsors", "♥ GitHub Sponsors"))
+        .add(skin::Key::new(t("♥ GitHub Sponsors", "♥ GitHub Sponsors")))
         .on_hover_text(SPONSOR_URL)
         .clicked()
     {
@@ -8295,7 +8311,7 @@ fn donate_buttons(ui: &mut egui::Ui) {
         ui.close_menu();
     }
     if ui
-        .button(t("♥ Ko-fi (ohne GitHub-Konto)", "♥ Ko-fi (no GitHub account needed)"))
+        .add(skin::Key::new(t("♥ Ko-fi (ohne GitHub-Konto)", "♥ Ko-fi (no GitHub account needed)")))
         .on_hover_text(KOFI_URL)
         .clicked()
     {
@@ -8376,7 +8392,7 @@ fn nodes_panel(
         if ui
             .add_enabled(
                 !running,
-                egui::Button::new(if running {
+                skin::Key::new(if running {
                     t("Suche läuft …", "Searching …")
                 } else {
                     t("Nodes suchen", "Search nodes")
@@ -8400,7 +8416,7 @@ fn nodes_panel(
                 let name = if n.long_name.is_empty() { n.short_name.clone() } else { n.long_name.clone() };
                 ui.label(RichText::new(n.ip.to_string()).monospace());
                 ui.label(name);
-                if ui.button(t("übernehmen", "use")).clicked() {
+                if ui.add(skin::Key::new(t("übernehmen", "use"))).clicked() {
                     *ip_text = n.ip.to_string();
                 }
                 ui.end_row();

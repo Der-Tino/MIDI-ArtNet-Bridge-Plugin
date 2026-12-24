@@ -69,6 +69,9 @@ const STEEL_LO: Color32 = Color32::from_rgb(0x2A, 0x30, 0x39);
 
 /// Switch skins: sets the egui colours once (call when the skin changes and at start)
 pub fn apply(ctx: &egui::Context, skin: Skin) {
+    // one look for everybody since 1.3.0-rc.3 – the Classic skin is gone (the setting is ignored)
+    let _ = skin;
+    let skin = Skin::Rack;
     CURRENT.store(if skin == Skin::Classic { 1 } else { 0 }, Relaxed);
     ctx.style_mut(|style| {
         let mut v = egui::Visuals::dark();
@@ -210,4 +213,219 @@ pub fn stripes(sh: &mut Shapes, rect: Rect) {
         );
         sh.push(egui::Shape::rect_filled(r, 0.0, *c));
     }
+}
+
+// ---- 2000s keys: every button gets its gloss ------------------------------------
+
+/// Points of a rounded rectangle, clockwise from the top left
+fn rounded_points(rect: Rect, r: f32) -> Vec<Pos2> {
+    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let mut pts = Vec::with_capacity(24);
+    let corners = [
+        (Pos2::new(rect.right() - r, rect.top() + r), -90.0_f32),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), 90.0),
+        (Pos2::new(rect.left() + r, rect.top() + r), 180.0),
+    ];
+    for (c, start) in corners {
+        for k in 0..=5 {
+            let a = (start + 90.0 * k as f32 / 5.0).to_radians();
+            pts.push(c + egui::vec2(a.cos(), a.sin()) * r);
+        }
+    }
+    pts
+}
+
+/// A rounded rectangle filled with a vertical colour run given by `col(t)`, t = 0 top … 1 bottom
+pub fn rounded_gradient(sh: &mut Shapes, rect: Rect, r: f32, col: impl Fn(f32) -> Color32) {
+    let pts = rounded_points(rect, r);
+    let mut m = epaint::Mesh::default();
+    let h = rect.height().max(1.0);
+    let c = rect.center();
+    m.colored_vertex(c, col(0.5));
+    for p in &pts {
+        m.colored_vertex(*p, col(((p.y - rect.top()) / h).clamp(0.0, 1.0)));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    sh.push(egui::Shape::mesh(m));
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
+}
+
+/// The classic glossy key: light top half, a soft break in the middle, darker bottom
+pub fn gloss(base: Color32) -> impl Fn(f32) -> Color32 {
+    let hi = mix(base, Color32::WHITE, 0.28);
+    let mid_hi = mix(base, Color32::WHITE, 0.10);
+    let mid_lo = mix(base, Color32::BLACK, 0.08);
+    let lo = mix(base, Color32::BLACK, 0.30);
+    move |t: f32| {
+        if t < 0.5 {
+            mix(hi, mid_hi, t / 0.5)
+        } else {
+            mix(mid_lo, lo, (t - 0.5) / 0.5)
+        }
+    }
+}
+
+/// Draw a key face (used by [`Key`], the tabs and the switches)
+pub fn key_face(painter: &egui::Painter, rect: Rect, r: f32, base: Color32, pressed: bool, outline: Color32) {
+    let mut sh = Shapes::new();
+    // a soft shadow under the key
+    if !pressed {
+        sh.push(egui::Shape::rect_filled(rect.translate(egui::vec2(0.0, 1.0)), r, Color32::from_black_alpha(70)));
+    }
+    let g = gloss(base);
+    if pressed {
+        rounded_gradient(&mut sh, rect, r, move |t| g(1.0 - t));
+    } else {
+        rounded_gradient(&mut sh, rect, r, g);
+    }
+    sh.push(egui::Shape::rect_stroke(rect, r, Stroke::new(1.0, outline), egui::StrokeKind::Inside));
+    // light edge on top
+    if !pressed {
+        sh.push(egui::Shape::line_segment(
+            [Pos2::new(rect.left() + r, rect.top() + 1.5), Pos2::new(rect.right() - r, rect.top() + 1.5)],
+            Stroke::new(1.0, Color32::from_white_alpha(55)),
+        ));
+    }
+    painter.extend(sh);
+}
+
+/// Base colour of a normal key and of a lit (selected) key
+pub const KEY: Color32 = Color32::from_rgb(0x4A, 0x54, 0x62);
+pub const KEY_LIT: Color32 = Color32::from_rgb(0xE8, 0x8A, 0x2C);
+const KEY_EDGE: Color32 = Color32::from_rgb(0x12, 0x16, 0x1B);
+
+/// A push button drawn as a glossy key. Same builder calls as `egui::Button` where we use them.
+pub struct Key {
+    text: egui::WidgetText,
+    fill: Option<Color32>,
+    frame: bool,
+    selected: bool,
+    small: bool,
+    min_size: egui::Vec2,
+    stroke: Option<Stroke>,
+    radius: f32,
+    chunky: bool,
+}
+
+impl Key {
+    pub fn new(text: impl Into<egui::WidgetText>) -> Self {
+        Self { text: text.into(), fill: None, frame: true, selected: false, small: false, min_size: egui::Vec2::ZERO, stroke: None, radius: 4.0, chunky: false }
+    }
+    pub fn fill(mut self, c: impl Into<Color32>) -> Self {
+        self.fill = Some(c.into());
+        self
+    }
+    pub fn frame(mut self, f: bool) -> Self {
+        self.frame = f;
+        self
+    }
+    pub fn selected(mut self, s: bool) -> Self {
+        self.selected = s;
+        self
+    }
+    /// a big key, easy to hit (the tabs)
+    pub fn chunky(mut self) -> Self {
+        self.chunky = true;
+        self.radius = 5.0;
+        self
+    }
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+    pub fn min_size(mut self, s: egui::Vec2) -> Self {
+        self.min_size = s;
+        self
+    }
+    pub fn stroke(mut self, s: impl Into<Stroke>) -> Self {
+        self.stroke = Some(s.into());
+        self
+    }
+    pub fn corner_radius(mut self, r: impl Into<egui::CornerRadius>) -> Self {
+        self.radius = r.into().nw as f32;
+        self
+    }
+}
+
+impl egui::Widget for Key {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let pad = if self.small {
+            egui::vec2(5.0, 1.0)
+        } else if self.chunky {
+            egui::vec2(16.0, 7.0)
+        } else {
+            ui.spacing().button_padding + egui::vec2(3.0, 1.0)
+        };
+        let wrap_w = ui.available_width() - 2.0 * pad.x;
+        let style = if self.small { egui::TextStyle::Body } else { egui::TextStyle::Button };
+        let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), wrap_w, style);
+        let mut size = galley.size() + 2.0 * pad;
+        size.y = size.y.max(if self.small { 0.0 } else { ui.spacing().interact_size.y });
+        let size = size.max(self.min_size);
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let enabled = ui.is_enabled();
+            let pressed = resp.is_pointer_button_down_on() || self.selected;
+            let mut text_col = ui.visuals().widgets.inactive.fg_stroke.color;
+            if self.frame {
+                let mut base = match (self.selected, self.fill) {
+                    (true, Some(f)) => mix(f, Color32::WHITE, 0.12),
+                    (true, None) => KEY_LIT,
+                    (false, f) => f.unwrap_or(KEY),
+                };
+                if resp.hovered() && enabled {
+                    base = mix(base, Color32::WHITE, 0.10);
+                }
+                if !enabled {
+                    base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.55);
+                    text_col = Color32::from_gray(110);
+                }
+                let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
+                key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected, outline);
+                if self.selected && self.fill.is_none() {
+                    text_col = Color32::from_rgb(0x2B, 0x16, 0x06);
+                }
+            } else if resp.hovered() && enabled {
+                ui.painter().rect_filled(rect, self.radius, Color32::from_white_alpha(14));
+            }
+            if !enabled && !self.frame {
+                text_col = Color32::from_gray(110);
+            }
+            let pos = rect.center() - galley.size() / 2.0 + if pressed && self.frame && !self.selected { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
+            ui.painter().galley(pos, galley, text_col);
+        }
+        resp
+    }
+}
+
+/// Two or more keys in one frame, exactly one lit – an either/or switch
+pub fn switch<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    egui::Frame::NONE
+        .fill(Color32::from_rgb(0x10, 0x14, 0x18))
+        .stroke(Stroke::new(1.0, KEY_EDGE))
+        .corner_radius(5.0)
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for (v, label) in options {
+                    let on = *value == *v;
+                    if ui.add(Key::new(*label).selected(on)).clicked() && !on {
+                        *value = *v;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
 }

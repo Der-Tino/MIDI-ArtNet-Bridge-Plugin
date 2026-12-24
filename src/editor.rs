@@ -929,62 +929,56 @@ const BRAND_FONT: &str = "brand";
 const SCOPE_FONT: &str = "scope";
 const BRAND_TEXT: Color32 = Color32::from_rgb(0xF1, 0xF4, 0xF7);
 
-/// Wordmark: the MIDI socket + „Tino“ over „MIDI₂DMX“ (orange subscript 2, amber DMX),
-/// version and what it speaks below. The socket's contacts flash with incoming MIDI.
-fn brand(ui: &mut egui::Ui, glow: f32) {
-    let r = ui
-        .horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
-            skin::midi_socket(ui.painter(), rect.center(), 25.0, glow);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
-                ui.add(egui::Label::new(RichText::new("Tino").italics().size(15.0).color(skin::AMBER)).extend());
-                ui.add(egui::Label::new(wordmark(24.0)).extend());
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    "ART-NET · sACN · USB-DMX",
-                    0.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::proportional(9.0),
-                        color: Color32::from_rgb(0x8A, 0x95, 0xA3),
-                        extra_letter_spacing: 1.2,
-                        ..Default::default()
-                    },
-                );
-                job.append(
-                    concat!("v", env!("CARGO_PKG_VERSION")),
-                    8.0,
-                    egui::TextFormat {
-                        font_id: egui::FontId::monospace(10.0),
-                        color: ui.visuals().weak_text_color(),
-                        ..Default::default()
-                    },
-                );
-                ui.add(egui::Label::new(job).extend());
-            });
-        })
-        .response;
-    let _ = r.on_hover_text(concat!("Tino MIDI2DMX v", env!("CARGO_PKG_VERSION"), " – formerly MIDI ArtNet Bridge"));
-}
+/// Height of the logo in the header, in points
+const LOGO_H: f32 = 54.0;
 
-/// „MIDI₂DMX“ in the brand font: chrome MIDI, small orange 2 below the line, amber DMX
-fn wordmark(size: f32) -> egui::text::LayoutJob {
-    let font = egui::FontId::new(size, egui::FontFamily::Name(BRAND_FONT.into()));
-    let mut job = egui::text::LayoutJob::default();
-    job.append("MIDI", 0.0, egui::TextFormat { font_id: font.clone(), color: BRAND_TEXT, ..Default::default() });
-    job.append(
-        "2",
-        1.0,
-        egui::TextFormat {
-            font_id: egui::FontId::new(size * 0.55, egui::FontFamily::Name(BRAND_FONT.into())),
-            color: skin::ORANGE,
-            valign: egui::Align::BOTTOM,
-            ..Default::default()
-        },
-    );
-    job.append("DMX", 1.0, egui::TextFormat { font_id: font, color: skin::AMBER, ..Default::default() });
-    job
+/// The logo (assets/midi2dmx.png: MIDI socket, „Tino“, „MIDI₂DMX“), with what it speaks and
+/// the version below. The socket's five contacts glow up with incoming MIDI.
+fn brand(ui: &mut egui::Ui, glow: f32) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let tex = png_texture(ui.ctx(), "midi2dmx_logo", include_bytes!("../assets/midi2dmx.png"), LOGO_H);
+        let size = tex.size_vec2() / ui.ctx().pixels_per_point();
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+        ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        // the contacts sit on a circle in the socket (the picture is 360 px tall, socket centre 180/180)
+        if glow > 0.02 {
+            let k = rect.height() / 360.0;
+            let c = rect.min + egui::vec2(180.0, 180.0) * k;
+            for i in 0..5 {
+                let a = std::f32::consts::PI * i as f32 / 4.0;
+                let p = c + egui::vec2(a.cos(), a.sin()) * (74.8 * k);
+                ui.painter().circle_filled(p, 26.0 * k, skin::AMBER.gamma_multiply(0.22 * glow));
+                ui.painter().circle_filled(p, 12.0 * k, skin::AMBER.gamma_multiply(0.9 * glow));
+            }
+        }
+        let _ = resp.on_hover_text(concat!("Tino MIDI2DMX v", env!("CARGO_PKG_VERSION"), " – formerly MIDI ArtNet Bridge"));
+        // tagline under the wordmark (which starts at 400 of 360 px height)
+        ui.horizontal(|ui| {
+            ui.add_space(400.0 * size.y / 360.0);
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "ART-NET · sACN · USB-DMX",
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::proportional(9.0),
+                    color: Color32::from_rgb(0x9A, 0xA5, 0xB3),
+                    extra_letter_spacing: 1.2,
+                    ..Default::default()
+                },
+            );
+            job.append(
+                concat!("v", env!("CARGO_PKG_VERSION")),
+                8.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::monospace(10.0),
+                    color: Color32::from_rgb(0x9A, 0xA5, 0xB3),
+                    ..Default::default()
+                },
+            );
+            ui.add(egui::Label::new(job).extend());
+        });
+    });
 }
 
 fn header_rows(
@@ -1909,9 +1903,14 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 // a heading where a new group starts
                 let g = f.group.trim();
                 if any_group && (i == 0 || show.fixtures[i - 1].group.trim() != g) {
-                    ui.add_space(if i == 0 { 2.0 } else { 6.0 });
+                    ui.add_space(if i == 0 { 4.0 } else { 8.0 });
                     let label = if g.is_empty() { t("Ohne Gruppe", "No group").to_string() } else { g.to_string() };
-                    ui.label(RichText::new(label).strong().color(Color32::from_gray(190)));
+                    let n = show.fixtures.iter().filter(|x| x.group.trim() == g).count();
+                    group_band(ui, |ui| {
+                        ui.label(group_text(&label, g.is_empty()));
+                        ui.label(RichText::new(if n == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{n} Geräte", "{n} devices") }).weak());
+                    });
+                    ui.add_space(3.0);
                 }
                 fader_block(ui, show, shared, st, i, f, vals, bpm, fmt, &mut held, &mut sel_changed);
             }
@@ -2870,6 +2869,124 @@ fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, se
     p.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(8.5), Color32::from_rgb(52, 46, 34));
 }
 
+/// Height of the maker's emblem on the scope's front panel, in points.
+const EMBLEM_H: f32 = 50.0;
+
+/// The Tinotronix emblem as a texture, `height` points tall.
+///
+/// The PNG is decoded and scaled once and then kept; it is only made again when the
+/// interface scale changes, so it stays sharp without being drawn anew every frame.
+fn emblem_texture(ctx: &egui::Context, height: f32) -> egui::TextureHandle {
+    png_texture(ctx, "tinotronix_emblem", include_bytes!("../assets/tinotronix.png"), height)
+}
+
+/// A bundled PNG as a texture, `height` points tall (scaled once per UI scale, then kept)
+fn png_texture(ctx: &egui::Context, name: &'static str, bytes: &'static [u8], height: f32) -> egui::TextureHandle {
+    let px = (height * ctx.pixels_per_point()).round().max(1.0) as usize;
+    let id = egui::Id::new(name);
+    if let Some((h, tex)) = ctx.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(id)) {
+        if h == px {
+            return tex;
+        }
+    }
+    let img = decode_png(bytes)
+        .map(|full| shrink(&full, px))
+        // a broken file must never take the plugin down: show nothing instead
+        .unwrap_or_else(|| egui::ColorImage::new([1, 1], Color32::TRANSPARENT));
+    let tex = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, (px, tex.clone())));
+    tex
+}
+
+/// Any PNG (palette, grey, 16 bit, with or without alpha) as an egui image.
+fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let mut dec = png::Decoder::new(bytes);
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..info.buffer_size()];
+    let ch = info.color_type.samples();
+    let pixels = data
+        .chunks_exact(ch)
+        .map(|c| match ch {
+            1 => Color32::from_gray(c[0]),
+            2 => Color32::from_rgba_unmultiplied(c[0], c[0], c[0], c[1]),
+            3 => Color32::from_rgb(c[0], c[1], c[2]),
+            _ => Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]),
+        })
+        .collect::<Vec<_>>();
+    let size = [info.width as usize, info.height as usize];
+    (pixels.len() == size[0] * size[1]).then_some(egui::ColorImage { size, pixels })
+}
+
+/// Scales an image down to `height` pixels by averaging, so thin lines do not break up.
+/// Images that are already smaller stay as they are.
+fn shrink(src: &egui::ColorImage, height: usize) -> egui::ColorImage {
+    let [sw, sh] = src.size;
+    if sh <= height || sw == 0 {
+        return src.clone();
+    }
+    let k = sh as f32 / height as f32;
+    let width = ((sw as f32 / k).round() as usize).max(1);
+    let kx = sw as f32 / width as f32;
+    let mut out = egui::ColorImage::new([width, height], Color32::TRANSPARENT);
+    for y in 0..height {
+        let (y0, y1) = (y as f32 * k, (y + 1) as f32 * k);
+        for x in 0..width {
+            let (x0, x1) = (x as f32 * kx, (x + 1) as f32 * kx);
+            let (mut sum, mut area) = ([0.0f32; 4], 0.0f32);
+            for sy in y0 as usize..(y1.ceil() as usize).min(sh) {
+                let wy = y1.min(sy as f32 + 1.0) - y0.max(sy as f32);
+                for sx in x0 as usize..(x1.ceil() as usize).min(sw) {
+                    let w = wy * (x1.min(sx as f32 + 1.0) - x0.max(sx as f32));
+                    // premultiplied values: transparent pixels do not bleed into the edge
+                    for (s, v) in sum.iter_mut().zip(src.pixels[sy * sw + sx].to_array()) {
+                        *s += v as f32 * w;
+                    }
+                    area += w;
+                }
+            }
+            let [r, g, b, a] = sum.map(|s| (s / area.max(1e-6)).round() as u8);
+            out.pixels[y * width + x] = Color32::from_rgba_premultiplied(r, g, b, a);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod emblem_tests {
+    use super::*;
+
+    #[test]
+    fn emblem_file_is_readable_and_keeps_its_shape() {
+        let full = decode_png(include_bytes!("../assets/tinotronix.png")).expect("assets/tinotronix.png");
+        assert!(full.size[1] >= 200, "export the emblem at least 200 px tall");
+        let small = shrink(&full, 50);
+        assert_eq!(small.size[1], 50);
+        let (a, b) = (full.size[0] as f32 / full.size[1] as f32, small.size[0] as f32 / 50.0);
+        assert!((a - b).abs() < 0.03);
+    }
+
+    #[test]
+    fn broken_emblem_file_is_no_panic() {
+        assert!(decode_png(b"not a png").is_none());
+        assert!(decode_png(&include_bytes!("../assets/tinotronix.png")[..400]).is_none());
+    }
+
+    #[test]
+    fn shrink_averages_colours() {
+        let mut img = egui::ColorImage::new([4, 4], Color32::BLACK);
+        for i in 0..8 {
+            img.pixels[i] = Color32::WHITE;
+        }
+        let s = shrink(&img, 2);
+        assert_eq!(s.pixels[0], Color32::WHITE);
+        assert_eq!(s.pixels[3], Color32::BLACK);
+        assert_eq!(shrink(&img, 1).pixels[0], Color32::from_gray(128));
+    }
+}
+
 /// The phosphor view: an instrument front with a CRT, knobs, a button strip and a channel knob
 fn monitor_scope(
     ui: &mut egui::Ui,
@@ -3254,181 +3371,20 @@ fn monitor_scope(
     weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true, 1.0);
     // nameplate + incandescent pilot lamp, top right
     let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
-    // maker's emblem, top left – in the spirit of old instrument logos (our own drawing):
-    // a disc with a sine trace, a cathode-ray tube lying across it, slanted block letters
+    // maker's emblem, top left: a picture file, see assets/tinotronix.png. Any size and shape works, it is fitted into the plate.
     {
         let mono = |sz: f32| egui::FontId::monospace(sz);
-        let light = Color32::from_rgb(236, 232, 220);
-        let er = 22.0;
-        let sc = er / 15.0; // everything below is drawn at this scale
-        let ec = egui::pos2(bezel.left() + er + 10.0, plate_y);
-        // the tube behind the disc: bulb top left, neck running to the bottom right
-        let dir = egui::vec2(1.0, 0.72).normalized();
-        let nrm = egui::vec2(-dir.y, dir.x);
-        let bulb = ec - dir * (er * 1.18);
-        let tail = ec + dir * (er * 1.36);
-        let br = 7.0 * sc; // bulb half width – thicker, with a flatter face
-        let sw = 2.9 * sc; // neck and socket half width: the neck runs straight into the socket
-        // round bulb face with a cone, then the neck as wide as the socket
-        let mut tube: Vec<egui::Pos2> = Vec::new();
-        for k in 0..=24 {
-            let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 24.0;
-            tube.push(bulb + nrm * (a.sin() * br) + dir * (a.cos() * br * 0.55));
-        }
-        tube.push(bulb + dir * (br * 1.05) - nrm * sw);
-        tube.push(bulb + dir * (br * 1.05) + nrm * sw);
-        p.add(egui::Shape::convex_polygon(tube, ink, egui::Stroke::NONE));
-        // (two convex pieces: one polygon would not be convex where cone and neck meet)
-        let neck = vec![
-            bulb + dir * (br * 1.0) - nrm * sw,
-            tail - nrm * sw,
-            tail + nrm * sw,
-            bulb + dir * (br * 1.0) + nrm * sw,
-        ];
-        p.add(egui::Shape::convex_polygon(neck, ink, egui::Stroke::NONE));
-        // shading: a soft highlight that follows the tube's own outline on its upper side –
-        // across the flat face, down the cone, along the neck – kept well inside the edge
-        let depth = br * 0.55; // how far the face reaches back from `bulb`
-        let cone_end = br * 1.05;
-        let len = (tail - bulb).length();
-        let half_w = |x: f32| -> f32 {
-            if x < 0.0 {
-                br * (1.0 - (x / depth).powi(2)).max(0.0).sqrt()
-            } else if x < cone_end {
-                br + (sw - br) * x / cone_end
-            } else {
-                sw
-            }
-        };
-        let hl_pts: Vec<egui::Pos2> = (0..=24)
-            .map(|k| {
-                let x = -depth * 0.55 + (len * 0.9 + depth * 0.55) * k as f32 / 24.0;
-                bulb + dir * x - nrm * (half_w(x) * 0.6)
-            })
-            .collect();
-        p.add(egui::Shape::line(hl_pts, egui::Stroke::new(1.0 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 60))));
-        // a small bright glint on the face
-        p.circle_filled(bulb - dir * (depth * 0.35) - nrm * (br * 0.62), 0.9 * sc, Color32::from_rgba_unmultiplied(255, 255, 255, 110));
-        // socket: a ridged cylinder; both ends are ellipses seen at an angle, so the top edge
-        // curves like the bottom one
-        let s0 = tail - dir * (0.4 * sc);
-        let s1 = s0 + dir * (4.6 * sc);
-        let squash = 0.45;
-        let rim = |c: egui::Pos2, a: f32| c + nrm * (a.cos() * sw) + dir * (a.sin() * sw * squash);
-        let mut body: Vec<egui::Pos2> = Vec::new();
-        for k in 0..=16 {
-            body.push(rim(s0, std::f32::consts::PI + std::f32::consts::PI * k as f32 / 16.0)); // back half at the top
-        }
-        for k in 0..=16 {
-            body.push(rim(s1, std::f32::consts::PI * k as f32 / 16.0)); // front half at the bottom
-        }
-        // white, no ridges and no lines inside: only shading makes it round
-        let edge = egui::Stroke::new(0.7_f32, Color32::from_rgb(150, 147, 138));
-        p.add(egui::Shape::convex_polygon(body, Color32::WHITE, egui::Stroke::NONE));
-        // the side of the cylinder as thin vertical strips, lit from the upper left:
-        // bright on the lit side, falling off towards the far edge
-        let shade = |a: f32| -> Color32 {
-            let x = a.cos(); // +1 / -1: the two edges, 0: facing us
-            let lit = (1.0 - (x + 0.35).powi(2) * 0.55).clamp(0.0, 1.0);
-            let v = (205.0 + 50.0 * lit) as u8;
-            Color32::from_rgb(v, v, v.saturating_sub(4))
-        };
-        let mut m = egui::epaint::Mesh::default();
-        let n = 24;
-        for k in 0..=n {
-            let ang = std::f32::consts::PI * k as f32 / n as f32;
-            let c = shade(ang);
-            m.colored_vertex(rim(s0, ang), c);
-            m.colored_vertex(rim(s1, ang), c);
-        }
-        for k in 0..n as u32 {
-            let i = 2 * k;
-            m.add_triangle(i, i + 1, i + 2);
-            m.add_triangle(i + 1, i + 3, i + 2);
-        }
-        p.add(egui::Shape::mesh(m));
-        // silhouette only, soft grey
-        let side_l = [rim(s0, 0.0), rim(s1, 0.0)];
-        let side_r = [rim(s0, std::f32::consts::PI), rim(s1, std::f32::consts::PI)];
-        p.line_segment(side_l, edge);
-        p.line_segment(side_r, edge);
-        // the end face: a slightly darker ellipse (it faces down, away from the light) with its pins
-        let ell: Vec<egui::Pos2> = (0..24).map(|k| rim(s1, k as f32 / 24.0 * std::f32::consts::TAU)).collect();
-        p.add(egui::Shape::convex_polygon(ell, Color32::from_rgb(214, 212, 206), edge));
-        for k in 0..6 {
-            let a = k as f32 / 6.0 * std::f32::consts::TAU;
-            p.circle_filled(s1 + nrm * (a.cos() * sw * 0.55) + dir * (a.sin() * sw * 0.25), 0.55 * sc, Color32::from_rgb(120, 117, 110));
-        }
-        // the disc with its sine trace
-        soft_disc(&p, ec, er, light, 0.8);
-        p.circle_stroke(ec, er, egui::Stroke::new(1.5 * sc, ink));
-        // the sine: four even periods edge to edge, meeting the rim exactly at its zero
-        // crossings. The swing is small enough that the first and last crest stay inside
-        // the circle (there the disc is only about half as tall as in the middle).
-        let pts: Vec<egui::Pos2> = (0..=240)
-            .map(|i| {
-                let t = i as f32 / 240.0;
-                let x = -er + t * er * 2.0;
-                let y = -(t * std::f32::consts::TAU * 4.0).sin() * er * 0.44;
-                ec + egui::vec2(x, y)
-            })
-            .collect();
-        p.add(egui::Shape::line(pts, egui::Stroke::new(0.6 * sc, ink)));
-        // slanted block letters across the disc: shadow, outline, light face
-        let word = "TINOTRONIX";
-        let size = 6.8 * sc;
-        // rising diagonally from lower left to upper right
-        let slope = (-20.0_f32).to_radians();
-        let adv = size * 0.62;
-        let glyphs: Vec<std::sync::Arc<egui::Galley>> = word
-            .chars()
-            .map(|c| {
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    &c.to_string(),
-                    0.0,
-                    egui::TextFormat { font_id: mono(size), color: ink, italics: true, ..Default::default() },
-                );
-                ui.fonts(|f| f.layout_job(job))
-            })
-            .collect();
-        let n_ch = glyphs.len() as f32;
-        // diagonal AND swung: the baseline rises to the upper right and bows up a little
-        let half_len = (n_ch - 1.0) / 2.0 * adv;
-        let bow = 0.09 * er;
-        let u = egui::vec2(slope.cos(), slope.sin());
-        let up = egui::vec2(slope.sin(), -slope.cos());
-        let place = |i: usize, off: egui::Vec2| {
-            let s_ = (i as f32 - (n_ch - 1.0) / 2.0) * adv;
-            let q = s_ / half_len;
-            let tangent = u + up * (-2.0 * bow * q / half_len);
-            let ang = tangent.y.atan2(tangent.x);
-            let center = ec + u * s_ + up * (bow * (1.0 - q * q) - bow * 0.5) + egui::vec2(0.0, 1.5) + off;
-            // galleys are placed by their top-left corner: shift so the glyph centre sits on the arc
-            let g = &glyphs[i];
-            let half = g.size() / 2.0;
-            // egui rotates text clockwise around its top-left corner
-            let (sn, cs) = ang.sin_cos();
-            let rh = egui::vec2(half.x * cs - half.y * sn, half.x * sn + half.y * cs);
-            (center - rh, ang)
-        };
-        // white letters with a black shine straight below them – no outline, no sideways shadow
-        // (light comes from above, the disc is flat)
-        for pass in 0..2 {
-            for i in 0..glyphs.len() {
-                let offs: &[egui::Vec2] = match pass {
-                    0 => &[egui::vec2(0.0, 1.0), egui::vec2(0.0, 0.6)],
-                    _ => &[egui::Vec2::ZERO],
-                };
-                for off in offs {
-                    let (pos, ang) = place(i, *off);
-                    let col = if pass == 1 { Color32::WHITE } else { ink };
-                    p.add(egui::epaint::TextShape::new(pos, glyphs[i].clone(), col).with_override_text_color(col).with_angle(ang));
-                }
-            }
-        }
+        let emblem = emblem_texture(ui.ctx(), EMBLEM_H);
+        let size = emblem.size_vec2() / ui.ctx().pixels_per_point();
+        let er = egui::Rect::from_min_size(egui::pos2(bezel.left() + 4.0, plate_y - size.y / 2.0), size);
+        p.image(
+            emblem.id(),
+            er,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
         // model lines, like “475A / OSCILLOSCOPE”
-        let mx = ec.x + er + 30.0;
+        let mx = er.right() + 14.0;
         for dx in [0.0, 0.5] {
             p.text(egui::pos2(mx + dx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", mono(17.0), ink);
             p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", mono(10.0), ink);
@@ -4187,6 +4143,41 @@ fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// Text colour of table headings
+/// A group heading above table rows. Rack '02: a warm band fading out to the right, amber
+/// capitals – like the section strip on a rack unit
+fn group_band<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if !skin::rack() {
+        return ui.horizontal(add).inner;
+    }
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let r = ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        add(ui)
+    });
+    let rect = egui::Rect::from_min_max(r.response.rect.min, egui::pos2(ui.max_rect().right(), r.response.rect.max.y)).expand2(egui::vec2(0.0, 3.0));
+    let mut sh = skin::Shapes::new();
+    skin::hgradient(&mut sh, rect, Color32::from_rgb(0x4A, 0x2A, 0x14), Color32::from_rgba_unmultiplied(0x1D, 0x22, 0x28, 0));
+    sh.push(egui::Shape::line_segment([rect.left_top(), rect.left_bottom()], egui::Stroke::new(3.0, skin::ORANGE)));
+    ui.painter().set(behind, egui::Shape::Vec(sh));
+    r.inner
+}
+
+/// Name of a group in its heading
+fn group_text(name: &str, empty: bool) -> RichText {
+    if skin::rack() {
+        let r = RichText::new(name.to_uppercase()).strong().extra_letter_spacing(1.2);
+        if empty {
+            r.color(Color32::from_gray(150))
+        } else {
+            r.color(skin::AMBER)
+        }
+    } else if empty {
+        RichText::new(name).strong().italics().color(Color32::from_gray(150))
+    } else {
+        RichText::new(name).strong().color(Color32::from_gray(190))
+    }
+}
+
 /// Text colour of table headings: cream like a printed legend in Rack '02
 fn head_text() -> Color32 {
     if skin::rack() {
@@ -4196,7 +4187,13 @@ fn head_text() -> Color32 {
     }
 }
 /// Lines between table cells and rows: clearly visible, not grey mush
-const TABLE_LINE: Color32 = Color32::from_gray(68);
+fn table_line() -> Color32 {
+    if skin::rack() {
+        Color32::from_rgb(0x2C, 0x33, 0x3C)
+    } else {
+        Color32::from_gray(68)
+    }
+}
 
 /// Background and frame of an opened table row (faders in Live, ▸ part in Patch):
 /// you see where it starts and ends
@@ -4230,7 +4227,7 @@ fn table_cell(ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)) {
     // a bit of room around, so a focused text field's highlight isn't cut off
     child.set_clip_rect(inner.expand2(egui::vec2(4.0, 2.0)).intersect(ui.clip_rect()));
     add(&mut child);
-    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, TABLE_LINE));
+    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, table_line()));
 }
 
 /// A table row: cells side by side without gaps, a line underneath
@@ -4239,7 +4236,7 @@ fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         ui.spacing_mut().item_spacing.x = 0.0;
         add(ui)
     });
-    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, TABLE_LINE));
+    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, table_line()));
     r.inner
 }
 
@@ -4355,6 +4352,9 @@ fn fader_block(
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, show.fixtures.len() <= 2);
         let open = state.is_open();
         let mut toggle = false;
+        // every second line a shade lighter, like the patch
+        let behind = ui.painter().add(egui::Shape::Noop);
+        let row_top = ui.cursor().top();
         table_row(ui, |ui| {
             let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
             fixed_cell(ui, ARROW_W, |ui| {
@@ -4382,7 +4382,20 @@ fn fader_block(
                     rt
                 };
                 fixed_cell(ui, w, |ui| {
-                    if ui.add(egui::Label::new(rt).sense(egui::Sense::click())).on_hover_text(txt.as_str()).clicked() {
+                    // Rack '02: universe and DMX address as little amber LCD windows
+                    let lcd = skin::rack() && (k == 3 || k == 4) && !dev_test && !dev_ovr;
+                    let lbl = if lcd { RichText::new(txt.as_str()).monospace().color(skin::AMBER) } else { rt };
+                    let resp = if lcd {
+                        egui::Frame::NONE
+                            .fill(skin::LCD)
+                            .corner_radius(2.0)
+                            .inner_margin(egui::Margin::symmetric(6, 1))
+                            .show(ui, |ui| ui.add(egui::Label::new(lbl).sense(egui::Sense::click())))
+                            .inner
+                    } else {
+                        ui.add(egui::Label::new(lbl).sense(egui::Sense::click()))
+                    };
+                    if resp.on_hover_text(txt.as_str()).clicked() {
                         toggle = true;
                     }
                 });
@@ -4393,6 +4406,11 @@ fn fader_block(
                 test_button(ui, st, held, TestTarget::Fixture(i), t("Test", "Test"));
             }
         });
+        if i % 2 == 1 {
+            let w: f32 = ARROW_W + LIVE_COLS.iter().sum::<f32>();
+            let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().left() + w, ui.cursor().top()));
+            ui.painter().set(behind, egui::Shape::rect_filled(r, 0.0, ui.visuals().faint_bg_color));
+        }
         if toggle {
             state.toggle(ui);
         }
@@ -5933,11 +5951,13 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         for i in 0..n {
             let g = st.patch[i].group.trim().to_string();
             if any_group && (i == 0 || st.patch[i - 1].group.trim() != g) {
-                ui.add_space(if i == 0 { 2.0 } else { 8.0 });
-                ui.horizontal(|ui| {
+                ui.add_space(if i == 0 { 4.0 } else { 10.0 });
+                group_band(ui, |ui| {
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     if g.is_empty() {
-                        ui.label(RichText::new(t("Ohne Gruppe", "No group")).strong().italics().color(Color32::from_gray(150)));
+                        ui.label(group_text(t("Ohne Gruppe", "No group"), true));
+                    } else if skin::rack() {
+                        ui.label(group_text(&g, false));
                     } else {
                         ui.label(RichText::new(g.as_str()).heading().strong());
                     }
@@ -8150,14 +8170,8 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
 
     ui.add_space(6.0);
     section(ui, t("Über", "About"), |ui| {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-            skin::midi_socket(ui.painter(), rect.center(), 19.0, 0.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Tino").italics().color(skin::AMBER));
-                ui.label(wordmark(20.0));
-            });
-        });
+        let tex = png_texture(ui.ctx(), "midi2dmx_logo_about", include_bytes!("../assets/midi2dmx.png"), 44.0);
+        ui.image((tex.id(), tex.size_vec2() / ui.ctx().pixels_per_point()));
         update_ui(ui, params, show, st);
         ui.label(
             RichText::new(concat!(

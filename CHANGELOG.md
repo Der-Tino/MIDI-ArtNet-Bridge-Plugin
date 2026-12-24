@@ -9,10 +9,13 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   by now, and Art-Net is someone else's name. Plugin IDs and the config folder stay the same, so
   REAPER projects keep loading it and nothing has to be set up again.
 - **New logo:** a 5-pin MIDI socket whose contacts flash with incoming MIDI, next to the
-  wordmark „MIDI₂DMX“.
+  wordmark „MIDI₂DMX“ – a picture file (`assets/midi2dmx.png`), sharp at every UI size.
+- **Tinotronix emblem** on the scope is a picture file too (`assets/tinotronix.png`); replace the
+  file to change it.
 - **Skins** (*Settings → Display → Skin*):
-  - **Rack '02** (new default): faceplate like the rack plugins of the early 2000s – brushed
-    steel, screws, 70s stripes, amber LCD readouts, lit keys, fader caps like on a desk.
+  - **Rack '02** (new default): faceplate like the rack plugins of the early 2000s – steel
+    plate, screws, 70s stripes, amber LCD readouts, lit keys, fader caps like on a desk; group
+    headings as warm bands, universe and address as small LCD windows, lighter every second line.
   - **Classic**: the plain dark look of 1.2.
   Skins only change colours and edges; sizes, layout and what colours mean stay the same.
 

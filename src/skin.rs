@@ -137,6 +137,18 @@ pub fn gradient(sh: &mut Shapes, rect: Rect, top: Color32, bottom: Color32) {
     sh.push(egui::Shape::mesh(m));
 }
 
+/// Horizontal gradient (left → right)
+pub fn hgradient(sh: &mut Shapes, rect: Rect, left: Color32, right: Color32) {
+    let mut m = epaint::Mesh::default();
+    m.colored_vertex(rect.left_top(), left);
+    m.colored_vertex(rect.right_top(), right);
+    m.colored_vertex(rect.left_bottom(), left);
+    m.colored_vertex(rect.right_bottom(), right);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 3, 2);
+    sh.push(egui::Shape::mesh(m));
+}
+
 fn hline(sh: &mut Shapes, x: (f32, f32), y: f32, w: f32, c: Color32) {
     sh.push(egui::Shape::line_segment([Pos2::new(x.0, y), Pos2::new(x.1, y)], Stroke::new(w, c)));
 }
@@ -171,22 +183,10 @@ pub fn screw(sh: &mut Shapes, c: Pos2, r: f32, angle: f32) {
 /// fine brushing lines and four screws in the corners
 pub fn faceplate(sh: &mut Shapes, rect: Rect) {
     gradient(sh, rect, STEEL_HI, STEEL_LO);
-    // brushing: very faint vertical hairlines, not all equally bright
-    let mut x = rect.left() + 1.0;
-    let mut k = 0u32;
-    while x < rect.right() {
-        let a = 3 + (k * 7 % 5) as u8;
-        sh.push(egui::Shape::line_segment(
-            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(1.0, Color32::from_white_alpha(a)),
-        ));
-        x += 3.0;
-        k += 1;
-    }
     hline(sh, (rect.left(), rect.right()), rect.top() + 0.5, 1.0, Color32::from_rgb(0x6B, 0x76, 0x86));
     hline(sh, (rect.left(), rect.right()), rect.bottom() - 0.5, 1.0, Color32::from_rgb(0x1A, 0x1F, 0x25));
-    let m = 9.0;
-    let r = 4.2;
+    let m = 11.0;
+    let r = 3.6;
     screw(sh, Pos2::new(rect.left() + m, rect.top() + m), r, 0.6);
     screw(sh, Pos2::new(rect.right() - m, rect.top() + m), r, -0.3);
     screw(sh, Pos2::new(rect.left() + m, rect.bottom() - m), r, 1.2);
@@ -210,36 +210,4 @@ pub fn stripes(sh: &mut Shapes, rect: Rect) {
         );
         sh.push(egui::Shape::rect_filled(r, 0.0, *c));
     }
-}
-
-/// The logo: a 5-pin MIDI socket (180° DIN) – chrome ring, black insert, key notch on top,
-/// five contacts in a half circle. `glow` 0..1 lights the contacts up (incoming MIDI).
-pub fn midi_socket(painter: &egui::Painter, c: Pos2, r: f32, glow: f32) {
-    let mut sh = Shapes::new();
-    let mut disc = |p: Pos2, rad: f32, col: Color32| sh.push(egui::Shape::circle_filled(p, rad, col));
-    // chrome ring: a few circles from dark to light give the round edge
-    disc(c + egui::vec2(0.0, 1.5), r, Color32::from_black_alpha(110));
-    disc(c, r, Color32::from_rgb(0x4B, 0x55, 0x62));
-    disc(c - egui::vec2(r * 0.06, r * 0.08), r * 0.93, Color32::from_rgb(0x9A, 0xA4, 0xB0));
-    disc(c - egui::vec2(r * 0.12, r * 0.16), r * 0.62, Color32::from_rgb(0xD5, 0xDC, 0xE3));
-    disc(c, r * 0.8, Color32::from_rgb(0x9A, 0xA4, 0xB0));
-    // black insert
-    disc(c, r * 0.74, Color32::from_rgb(0x14, 0x17, 0x1B));
-    sh.push(egui::Shape::circle_stroke(c, r * 0.74, Stroke::new(1.0, Color32::BLACK)));
-    // key notch on top
-    let n = Rect::from_center_size(Pos2::new(c.x, c.y - r * 0.68), egui::vec2(r * 0.22, r * 0.2));
-    sh.push(egui::Shape::rect_filled(n, 1.0, Color32::from_rgb(0x4B, 0x55, 0x62)));
-    // five contacts: 3, 4:30, 6, 7:30 and 9 o'clock
-    let dim = Color32::from_rgb(0x8A, 0x63, 0x1E);
-    let g = glow.clamp(0.0, 1.0);
-    let col = dim.lerp_to_gamma(AMBER, 0.55 + 0.45 * g);
-    for k in 0..5 {
-        let a = std::f32::consts::PI * (k as f32) / 4.0;
-        let p = c + egui::vec2(a.cos(), a.sin()) * (r * 0.47);
-        if g > 0.02 {
-            sh.push(egui::Shape::circle_filled(p, r * 0.17, AMBER.gamma_multiply(0.25 * g)));
-        }
-        sh.push(egui::Shape::circle_filled(p, r * 0.095, col));
-    }
-    painter.extend(sh);
 }

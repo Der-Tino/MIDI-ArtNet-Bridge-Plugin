@@ -1,6 +1,9 @@
-<img width="2400" height="800" alt="MIDI ArtNet Bridge" src="https://github.com/user-attachments/assets/d0d78ad8-5b78-4847-9c66-7ca03c8562fc" />
+<img width="1200" alt="Tino MIDI2DMX" src="docs/banner.svg" />
 
-# MIDI ArtNet Bridge – MIDI → Art-Net als CLAP/VST3
+> **Tino MIDI2DMX** ist der neue Name von *MIDI ArtNet Bridge* (ab 1.3). Alte REAPER-Projekte laden das Plugin weiter, dein Konfig-Ordner bleibt, wo er ist.
+
+
+# Tino MIDI2DMX – MIDI → DMX als CLAP/VST3
 
 *[English version](README.md)*
 
@@ -391,7 +394,7 @@ python3 tools/update_library.py /tmp/qlcplus
 
 ## Lizenz
 
-MIDI ArtNet Bridge – Copyright (C) 2026 Der-Tino und Mitwirkende
+Tino MIDI2DMX – Copyright (C) 2026 Der-Tino und Mitwirkende
 
 Freie Software unter der **GNU General Public License, Version 3** oder (nach deiner Wahl)
 einer späteren Version, siehe [`LICENSE`](LICENSE). Kurz gesagt: Jeder darf das Plugin

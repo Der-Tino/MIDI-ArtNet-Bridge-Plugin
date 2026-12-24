@@ -2,6 +2,20 @@
 
 Only what changed for users – beta-to-beta back-and-forth is left out.
 
+## 1.3.0 (pre-release)
+
+### New name and look
+- **Tino MIDI2DMX** is the new name of MIDI ArtNet Bridge: the plugin speaks far more than Art-Net
+  by now, and Art-Net is someone else's name. Plugin IDs and the config folder stay the same, so
+  REAPER projects keep loading it and nothing has to be set up again.
+- **New logo:** a 5-pin MIDI socket whose contacts flash with incoming MIDI, next to the
+  wordmark „MIDI₂DMX“.
+- **Skins** (*Settings → Display → Skin*):
+  - **Rack '02** (new default): faceplate like the rack plugins of the early 2000s – brushed
+    steel, screws, 70s stripes, amber LCD readouts, lit keys, fader caps like on a desk.
+  - **Classic**: the plain dark look of 1.2.
+  Skins only change colours and edges; sizes, layout and what colours mean stay the same.
+
 ## 1.2.0 (2026-12-22)
 
 ### Built for the stage

@@ -10,6 +10,8 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   REAPER projects keep loading it and nothing has to be set up again.
 - **New logo:** a 5-pin MIDI socket whose contacts flash with incoming MIDI, next to the
   wordmark „MIDI₂DMX“ – a picture file (`assets/midi2dmx.png`), sharp at every UI size.
+- **Fixture library** updated to QLC+ 4148033 (2026-12-23), with our fix for the *ADB Warp M*
+  (external DMX output channel names) that QLC+ accepted.
 - **Tinotronix emblem** on the scope is a picture file too (`assets/tinotronix.png`); replace the
   file to change it.
 - **Skins** (*Settings → Display → Skin*):

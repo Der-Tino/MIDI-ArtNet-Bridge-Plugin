@@ -14,7 +14,11 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   (external DMX output channel names) that QLC+ accepted.
 - **Tinotronix emblem** on the scope is a picture file too (`assets/tinotronix.png`); replace the
   file to change it.
-- **Skins** (*Settings → Display → Skin*):
+- **One look, 2000s style:** every button is a glossy key, the tabs are big keys that are easy to
+  hit, the master fader has a glowing run and a chrome cap, *View* is a List/Stage switch, the
+  header folds away with a handle in the middle. Groups are framed – heading and rows sit inside
+  one outline with an orange bar. The Art-Net monitor grid is an amber LCD panel.
+- *(rc.1/rc.2 only)* **Skins** (*Settings → Display → Skin*) – dropped again in rc.3:
   - **Rack '02** (new default): faceplate like the rack plugins of the early 2000s – steel
     plate, screws, 70s stripes, amber LCD readouts, lit keys, fader caps like on a desk; group
     headings as warm bands, universe and address as small LCD windows, lighter every second line.

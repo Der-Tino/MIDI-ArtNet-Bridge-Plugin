@@ -1,4 +1,4 @@
-# Baut DMX Bridge für Windows, macOS (Universal: Intel + Apple Silicon, auf zwei Runner-Pools) und Linux.
+# Baut Tino MIDI2DMX für Windows, macOS (Universal: Intel + Apple Silicon, auf zwei Runner-Pools) und Linux.
 #
 # Auslöser:
 #   - Push auf main          → Builds als Download unter "Actions" → Lauf → "Artifacts"
@@ -203,7 +203,7 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
-          name: DMX Bridge ${{ env.TAG }}
+          name: Tino MIDI2DMX ${{ env.TAG }}
           body_path: .github/release-notes.md
           generate_release_notes: false
           # alpha/beta/rc im Tag-Namen → als Vorabversion markieren

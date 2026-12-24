@@ -64,7 +64,7 @@ pub fn sacn_header(cid: &[u8; 16]) -> [u8; SACN_LEN] {
     // framing layer
     p[38..40].copy_from_slice(&fl(SACN_LEN - 38));
     p[40..44].copy_from_slice(&2u32.to_be_bytes()); // VECTOR_E131_DATA_PACKET
-    let name = b"MIDI ArtNet Bridge";
+    let name = b"Tino MIDI2DMX";
     p[44..44 + name.len()].copy_from_slice(name);
     p[108] = 100; // priority
     // DMP layer

@@ -484,7 +484,7 @@ pub fn to_qxf(manufacturer: &str, name: &str, channels: &[crate::config::Fixture
          <FixtureDefinition xmlns=\"http://www.qlcplus.org/FixtureDefinition\">\n",
     );
     out.push_str(&format!(
-        " <Creator>\n  <Name>MIDI ArtNet Bridge</Name>\n  <Version>{}</Version>\n  <Author>MIDI ArtNet Bridge</Author>\n </Creator>\n",
+        " <Creator>\n  <Name>Tino MIDI2DMX</Name>\n  <Version>{}</Version>\n  <Author>Tino MIDI2DMX</Author>\n </Creator>\n",
         env!("CARGO_PKG_VERSION")
     ));
     out.push_str(&format!(" <Manufacturer>{}</Manufacturer>\n", xml_escape(manufacturer)));

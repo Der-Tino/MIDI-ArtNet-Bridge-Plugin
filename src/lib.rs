@@ -1,4 +1,4 @@
-//! DMX Bridge – MIDI-Noten in Reaper direkt als DMX über Art-Net.
+//! Tino MIDI2DMX (formerly MIDI ArtNet Bridge) – MIDI-Noten in Reaper direkt als DMX über Art-Net.
 //!
 //! MIDI-Kanal → Universum + Block (je 128 Slots, wie die X32-Input-Blocks)
 //! Note n      → Slot n im Block
@@ -28,6 +28,7 @@ mod pdf;
 mod preview;
 mod qxf;
 mod shared;
+mod skin;
 
 use shared::Shared;
 
@@ -109,7 +110,8 @@ impl Drop for DmxBridge {
 }
 
 impl Plugin for DmxBridge {
-    const NAME: &'static str = "DMX Bridge";
+    // shown in the host; CLAP_ID / VST3_CLASS_ID below stay the same so old projects keep loading
+    const NAME: &'static str = "Tino MIDI2DMX";
     const VENDOR: &'static str = "DMX Node";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";

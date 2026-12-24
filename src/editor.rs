@@ -20,6 +20,7 @@ use crate::library;
 use crate::preview;
 use crate::qxf;
 use crate::shared::{self, Shared, MAX_BUFS};
+use crate::skin;
 use crate::tf;
 use crate::BridgeParams;
 
@@ -170,6 +171,8 @@ struct UiState {
     draft_last: Option<Vec<PatchEntry>>,
     draft_t: f64,
     draft_restored: bool,
+    /// skin whose colours are set in egui right now
+    skin_applied: Option<skin::Skin>,
     /// MIDI lamp: event count seen last frame, and when the last new event came
     midi_seen: u32,
     midi_flash: f64,
@@ -268,14 +271,6 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 vec!["ShareTechMono".to_owned(), "Hack".to_owned()],
             );
             ctx.set_fonts(fonts);
-            // readable on a dark stage from a distance: brighter normal and hint text, small text not tiny
-            ctx.style_mut(|style| {
-                style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(185);
-                style.visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(200);
-                if let Some(f) = style.text_styles.get_mut(&egui::TextStyle::Small) {
-                    f.size = f.size.max(11.0);
-                }
-            });
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
             ctx.request_repaint();
@@ -290,6 +285,11 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 st.rate_pkts = shared.packets_sent.load(Relaxed);
                 st.lib_count = 1;
                 st.initialized = true;
+            }
+            // colours and edges of the chosen skin (readable on a dark stage in every skin)
+            if st.skin_applied != Some(st.prefs.skin) {
+                skin::apply(ctx, st.prefs.skin);
+                st.skin_applied = Some(st.prefs.skin);
             }
 
             // packet rate instead of a counter
@@ -311,8 +311,34 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             crate::monitor::set_background(st.prefs.monitor_background);
             egui::CentralPanel::default().show(ctx, |ui| {
                 if st.prefs.header_full {
-                    header(ui, &params, &shared, setter, show.as_deref(), st);
-                    ui.add_space(4.0);
+                    if skin::rack() {
+                        // the header sits on a faceplate, the 70s stripes run below it
+                        let behind = ui.painter().add(egui::Shape::Noop);
+                        let top = ui.cursor().top();
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width() - 14.0);
+                                header(ui, &params, &shared, setter, show.as_deref(), st);
+                            });
+                        });
+                        ui.add_space(8.0);
+                        let full = ui.max_rect();
+                        let plate = egui::Rect::from_min_max(
+                            egui::pos2(full.left() - 8.0, top - 8.0),
+                            egui::pos2(full.right() + 8.0, ui.cursor().top()),
+                        );
+                        let mut sh = skin::Shapes::new();
+                        skin::faceplate(&mut sh, plate);
+                        let stripe = egui::Rect::from_min_size(plate.left_bottom(), egui::vec2(plate.width(), 10.0));
+                        skin::stripes(&mut sh, stripe);
+                        ui.painter().set(behind, egui::Shape::Vec(sh));
+                        ui.add_space(16.0);
+                    } else {
+                        header(ui, &params, &shared, setter, show.as_deref(), st);
+                        ui.add_space(4.0);
+                    }
                     tab_bar(ui, &shared, st);
                 } else {
                     compact_bar(ui, &params, &shared, show.as_deref(), st);
@@ -424,7 +450,7 @@ fn section_with<R>(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let head = ui.label(RichText::new(title).strong());
+                let head = ui.label(section_title(title));
                 if let (true, Some(h)) = (help_on(), section_help_text(title)) {
                     head.on_hover_text(h);
                 }
@@ -437,12 +463,22 @@ fn section_with<R>(
         .inner
 }
 
+/// Heading of a framed block. Rack '02: amber capitals with wide spacing, like a legend
+/// printed on a faceplate
+fn section_title(title: &str) -> RichText {
+    if skin::rack() {
+        RichText::new(title.to_uppercase()).strong().size(12.0).extra_letter_spacing(1.5).color(skin::AMBER)
+    } else {
+        RichText::new(title).strong()
+    }
+}
+
 fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let r = egui::Frame::group(ui.style())
         .fill(ui.visuals().faint_bg_color)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let head = ui.label(RichText::new(title).strong());
+            let head = ui.label(section_title(title));
             if let (true, Some(h)) = (help_on(), section_help_text(title)) {
                 head.on_hover_text(h);
             }
@@ -881,8 +917,9 @@ fn header(
     show: Option<&Show>,
     st: &mut UiState,
 ) {
+    let glow = midi_glow(ui, shared, st);
     ui.horizontal_top(|ui| {
-        brand(ui);
+        brand(ui, glow);
         ui.add_space(12.0);
         ui.vertical(|ui| header_rows(ui, params, shared, setter, show, st));
     });
@@ -892,28 +929,26 @@ const BRAND_FONT: &str = "brand";
 const SCOPE_FONT: &str = "scope";
 const BRAND_TEXT: Color32 = Color32::from_rgb(0xF1, 0xF4, 0xF7);
 
-/// Wordmark: logo + "MIDI ArtNet / Bridge vX.Y.Z" as text, without padding
-fn brand(ui: &mut egui::Ui) {
+/// Wordmark: the MIDI socket + „Tino“ over „MIDI₂DMX“ (orange subscript 2, amber DMX),
+/// version and what it speaks below. The socket's contacts flash with incoming MIDI.
+fn brand(ui: &mut egui::Ui, glow: f32) {
     let r = ui
         .horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let _ = image(ui, "logo", LOGO_Z, 50.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
+            skin::midi_socket(ui.painter(), rect.center(), 25.0, glow);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
-                let font = egui::FontId::new(22.0, egui::FontFamily::Name(BRAND_FONT.into()));
-                ui.add(
-                    egui::Label::new(RichText::new("MIDI ArtNet").font(font.clone()).color(BRAND_TEXT))
-                        .extend(),
-                );
-                // "Bridge" + version in one text line (a nested layout would
-                // stretch over the full height of the window)
+                ui.add(egui::Label::new(RichText::new("Tino").italics().size(15.0).color(skin::AMBER)).extend());
+                ui.add(egui::Label::new(wordmark(24.0)).extend());
                 let mut job = egui::text::LayoutJob::default();
                 job.append(
-                    "Bridge",
+                    "ART-NET · sACN · USB-DMX",
                     0.0,
                     egui::TextFormat {
-                        font_id: font,
-                        color: BRAND_TEXT,
+                        font_id: egui::FontId::proportional(9.0),
+                        color: Color32::from_rgb(0x8A, 0x95, 0xA3),
+                        extra_letter_spacing: 1.2,
                         ..Default::default()
                     },
                 );
@@ -921,9 +956,8 @@ fn brand(ui: &mut egui::Ui) {
                     concat!("v", env!("CARGO_PKG_VERSION")),
                     8.0,
                     egui::TextFormat {
-                        font_id: egui::FontId::monospace(12.0),
+                        font_id: egui::FontId::monospace(10.0),
                         color: ui.visuals().weak_text_color(),
-                        valign: egui::Align::BOTTOM,
                         ..Default::default()
                     },
                 );
@@ -931,7 +965,26 @@ fn brand(ui: &mut egui::Ui) {
             });
         })
         .response;
-    let _ = r.on_hover_text(concat!("MIDI ArtNet Bridge v", env!("CARGO_PKG_VERSION")));
+    let _ = r.on_hover_text(concat!("Tino MIDI2DMX v", env!("CARGO_PKG_VERSION"), " – formerly MIDI ArtNet Bridge"));
+}
+
+/// „MIDI₂DMX“ in the brand font: chrome MIDI, small orange 2 below the line, amber DMX
+fn wordmark(size: f32) -> egui::text::LayoutJob {
+    let font = egui::FontId::new(size, egui::FontFamily::Name(BRAND_FONT.into()));
+    let mut job = egui::text::LayoutJob::default();
+    job.append("MIDI", 0.0, egui::TextFormat { font_id: font.clone(), color: BRAND_TEXT, ..Default::default() });
+    job.append(
+        "2",
+        1.0,
+        egui::TextFormat {
+            font_id: egui::FontId::new(size * 0.55, egui::FontFamily::Name(BRAND_FONT.into())),
+            color: skin::ORANGE,
+            valign: egui::Align::BOTTOM,
+            ..Default::default()
+        },
+    );
+    job.append("DMX", 1.0, egui::TextFormat { font_id: font, color: skin::AMBER, ..Default::default() });
+    job
 }
 
 fn header_rows(
@@ -1408,10 +1461,18 @@ fn output_status_line(
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t("Ausgabe:", "Output:")).strong());
-        let pill = egui::Button::new(RichText::new(text).strong().color(col))
-            .fill(col.gamma_multiply(0.16))
-            .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.8)))
-            .corner_radius(10.0);
+        let pill = if skin::rack() {
+            // a little LCD window: the state colour lights the digits
+            egui::Button::new(RichText::new(text).monospace().color(col))
+                .fill(skin::LCD)
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x0E, 0x11, 0x14)))
+                .corner_radius(3.0)
+        } else {
+            egui::Button::new(RichText::new(text).strong().color(col))
+                .fill(col.gamma_multiply(0.16))
+                .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.8)))
+                .corner_radius(10.0)
+        };
         let r = ui.add(pill).on_hover_ui(|ui| {
             ui.label(RichText::new(t("Ausgänge", "Outputs")).strong());
             if lines.is_empty() {
@@ -1439,6 +1500,15 @@ fn output_status_line(
             ui.label(RichText::new(summary.join(" · ")).color(BLUE));
         }
     });
+}
+
+/// 0..1: how much the MIDI socket in the logo glows (flash on a message, then fade)
+fn midi_glow(ui: &egui::Ui, shared: &Shared, st: &UiState) -> f32 {
+    let now = ui.input(|i| i.time);
+    if shared.event_count.load(Relaxed) == 0 {
+        return 0.0;
+    }
+    (1.0 - (now - st.midi_flash) as f32 / 0.35).clamp(0.0, 1.0)
 }
 
 /// MIDI lamp: lights up with every incoming MIDI message and fades out
@@ -1560,7 +1630,15 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
                 Tab::Monitor => t("Art-Net-Monitor: was im Netz gesendet wird, als Oszilloskop.", "Art-Net Monitor: what is sent on the network, as an oscilloscope."),
                 Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
             };
-            if helped(ui.add(b), tip, tip).clicked()
+            let r = ui.add(b);
+            if skin::rack() {
+                skin::bevel(ui.painter(), r.rect);
+                if st.tab == tab {
+                    // the selected tab is a lit key: amber line on top
+                    ui.painter().hline(r.rect.x_range().shrink(3.0), r.rect.top() + 1.5, egui::Stroke::new(2.0, skin::AMBER));
+                }
+            }
+            if helped(r, tip, tip).clicked()
             {
                 st.tab = tab;
                 st.info = None;
@@ -1821,7 +1899,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     .zip(LIVE_COLS)
                     {
                         fixed_cell(ui, w, |ui| {
-                            ui.label(RichText::new(h).strong().color(HEAD_TEXT));
+                            ui.label(RichText::new(h).strong().color(head_text()));
                         });
                     }
                 });
@@ -4088,7 +4166,14 @@ fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// Text colour of table headings
-const HEAD_TEXT: Color32 = Color32::from_rgb(200, 212, 228);
+/// Text colour of table headings: cream like a printed legend in Rack '02
+fn head_text() -> Color32 {
+    if skin::rack() {
+        skin::CREAM
+    } else {
+        Color32::from_rgb(200, 212, 228)
+    }
+}
 /// Lines between table cells and rows: clearly visible, not grey mush
 const TABLE_LINE: Color32 = Color32::from_gray(68);
 
@@ -4139,6 +4224,17 @@ fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 /// The header row of a table: a calm blue-grey strip with bold names and a clear line below
 fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    if skin::rack() {
+        // metal strip with a burnt-orange edge, like the heading of a rack unit
+        let behind = ui.painter().add(egui::Shape::Noop);
+        let r = ui.scope(|ui| table_row(ui, add));
+        let rect = r.response.rect;
+        let mut sh = skin::Shapes::new();
+        skin::gradient(&mut sh, rect, Color32::from_rgb(0x4A, 0x54, 0x62), Color32::from_rgb(0x35, 0x3C, 0x46));
+        ui.painter().set(behind, egui::Shape::Vec(sh));
+        ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
+        return;
+    }
     let r = egui::Frame::NONE.fill(Color32::from_rgb(40, 50, 64)).corner_radius(egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }).show(ui, |ui| {
         table_row(ui, add);
     });
@@ -4629,7 +4725,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
             egui::Grid::new("groupsgrid").num_columns(5).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
                 if !all.is_empty() {
                     for h in [t("Name", "Name"), t("Bühnenplatz", "Stage place"), t("Geräte", "Devices"), t("Reihenf.", "Order"), ""] {
-                        ui.label(RichText::new(h).strong().color(HEAD_TEXT));
+                        ui.label(RichText::new(h).strong().color(head_text()));
                     }
                     ui.end_row();
                 }
@@ -5151,16 +5247,16 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                 ui.label("");
                 ui.label("");
                 for k in 0..cols {
-                    ui.label(RichText::new(e.instance_name(k)).strong().color(HEAD_TEXT));
+                    ui.label(RichText::new(e.instance_name(k)).strong().color(head_text()));
                     ui.label("");
                 }
                 ui.end_row();
             }
-            ui.label(RichText::new("#").strong().color(HEAD_TEXT));
-            ui.label(RichText::new(t("Funktion", "Function")).strong().color(HEAD_TEXT));
+            ui.label(RichText::new("#").strong().color(head_text()));
+            ui.label(RichText::new(t("Funktion", "Function")).strong().color(head_text()));
             for _ in 0..cols {
-                ui.label(RichText::new(t("MIDI-Kanal", "MIDI channel")).strong().color(HEAD_TEXT));
-                ui.label(RichText::new(t("MIDI-Note", "MIDI note")).strong().color(HEAD_TEXT));
+                ui.label(RichText::new(t("MIDI-Kanal", "MIDI channel")).strong().color(head_text()));
+                ui.label(RichText::new(t("MIDI-Note", "MIDI note")).strong().color(head_text()));
             }
             ui.end_row();
             for (ci, name) in names.iter().enumerate() {
@@ -5476,7 +5572,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                     ),
                     [t("Gerät", "Device"), t("Uni. · Ausgang", "Uni. · output"), t("Adresse", "Address"), t("DIP-Schalter", "DIP switches"), "MIDI"],
                     &lines,
-                    concat!("MIDI ArtNet Bridge v", env!("CARGO_PKG_VERSION")),
+                    concat!("Tino MIDI2DMX v", env!("CARGO_PKG_VERSION")),
                 );
                 let d = show.dir.join("export");
                 let label = if show.patch_name.is_empty() { "patch".to_string() } else { config::file_slug(&show.patch_name) };
@@ -5799,11 +5895,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             ];
             for (w, hd) in W.iter().zip(heads) {
                 cell(ui, *w, &mut |ui| {
-                    ui.label(RichText::new(hd).strong().color(HEAD_TEXT));
+                    ui.label(RichText::new(hd).strong().color(head_text()));
                 });
             }
             cell(ui, ORDER_W, &mut |ui| {
-                ui.label(RichText::new(t("Reihenf.", "Order")).strong().color(HEAD_TEXT))
+                ui.label(RichText::new(t("Reihenf.", "Order")).strong().color(head_text()))
                     .on_hover_text(t("Zeile innerhalb ihrer Gruppe verschieben", "Move the line within its group"));
             });
         });
@@ -7195,7 +7291,7 @@ fn library_detail(
     ui.label(RichText::new(tf!("{} · {} Modi", "{} · {} modes", e.kind, ft.modes.len())).weak());
     ui.label(
         RichText::new(if e.custom {
-            t("Quelle: eigene Definition (MIDI ArtNet Bridge)", "Source: own definition (MIDI ArtNet Bridge)")
+            t("Quelle: eigene Definition (Tino MIDI2DMX)", "Source: own definition (Tino MIDI2DMX)")
         } else {
             t("Quelle: QLC+ Fixture-Bibliothek", "Source: QLC+ fixture library")
         })
@@ -7876,6 +7972,17 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     ui.columns(2, |cols| {
         section(&mut cols[0], t("Darstellung", "Display"), |ui| {
             egui::Grid::new("dispgrid").num_columns(2).show(ui, |ui| {
+                ui.label("Skin");
+                ui.horizontal(|ui| {
+                    for sk in skin::Skin::ALL {
+                        let tip = match sk {
+                            skin::Skin::Rack => t("Frontplatte wie alte Rack-Plugins, Amber-Anzeigen, 70er-Streifen", "Faceplate like old rack plugins, amber readouts, 70s stripes"),
+                            skin::Skin::Classic => t("Schlicht dunkel wie bis Version 1.2", "Plain dark as up to version 1.2"),
+                        };
+                        ui.radio_value(&mut prefs.skin, sk, sk.label()).on_hover_text(tip);
+                    }
+                });
+                ui.end_row();
                 ui.label(t("Sprache", "Language"));
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut prefs.english, true, "English");
@@ -8022,13 +8129,20 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
 
     ui.add_space(6.0);
     section(ui, t("Über", "About"), |ui| {
-        let _ = image(ui, "lockup", LOCKUP_Z, 52.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+            skin::midi_socket(ui.painter(), rect.center(), 19.0, 0.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Tino").italics().color(skin::AMBER));
+                ui.label(wordmark(20.0));
+            });
+        });
         update_ui(ui, params, show, st);
         ui.label(
             RichText::new(concat!(
                 "v",
                 env!("CARGO_PKG_VERSION"),
-                " · MIDI → DMX · Art-Net · CLAP / VST3 · GPL-3.0"
+                " · MIDI → DMX · Art-Net · sACN · USB-DMX · CLAP / VST3 · GPL-3.0 · formerly MIDI ArtNet Bridge"
             ))
             .weak(),
         );
@@ -8155,125 +8269,6 @@ fn donate_buttons(ui: &mut egui::Ui) {
     }
 }
 
-const LOGO_Z: &[u8] = include_bytes!("../assets/logo.rgba.z");
-const LOCKUP_Z: &[u8] = include_bytes!("../assets/lockup.rgba.z");
-
-/// Embedded image: zlib stream of [width u32 LE, height u32 LE, RGBA bytes].
-/// The image is scaled on the CPU to the exact pixel size it is shown at
-/// (area averaging, premultiplied alpha), so it stays smooth at every UI
-/// size; the GPU would only sample a few source pixels and look jagged.
-fn texture(
-    ctx: &egui::Context,
-    name: &'static str,
-    data: &[u8],
-    target_h: usize,
-) -> Option<egui::TextureHandle> {
-    let id = egui::Id::new(("dmx_bridge_img", name, target_h));
-    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        return Some(tex);
-    }
-    let raw = crate::inflate::zlib_decompress(data).ok()?;
-    if raw.len() < 8 {
-        return None;
-    }
-    let w = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
-    let h = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
-    let px = raw.get(8..8 + w * h * 4)?;
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let th = target_h.clamp(1, 4096);
-    let tw = ((w as f32 * th as f32 / h as f32).round() as usize).max(1);
-    let out = resample_premultiplied(px, w, h, tw, th);
-    let img = egui::ColorImage::from_rgba_premultiplied([tw, th], &out);
-    let tex = ctx.load_texture(format!("{name}_{th}"), img, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
-    Some(tex)
-}
-
-/// Area-averaging resize (box filter with fractional coverage), RGBA in,
-/// premultiplied RGBA out
-fn resample_premultiplied(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
-    // premultiply into f32
-    let mut pm = vec![0f32; sw * sh * 4];
-    for i in 0..sw * sh {
-        let a = src[i * 4 + 3] as f32 / 255.0;
-        pm[i * 4] = src[i * 4] as f32 * a;
-        pm[i * 4 + 1] = src[i * 4 + 1] as f32 * a;
-        pm[i * 4 + 2] = src[i * 4 + 2] as f32 * a;
-        pm[i * 4 + 3] = src[i * 4 + 3] as f32;
-    }
-    // weights of source cells for each destination cell along one axis
-    fn spans(s: usize, d: usize) -> Vec<Vec<(usize, f32)>> {
-        let scale = s as f32 / d as f32;
-        (0..d)
-            .map(|i| {
-                let x0 = i as f32 * scale;
-                let x1 = ((i + 1) as f32 * scale).max(x0 + 1e-3);
-                let mut v = Vec::new();
-                let mut sx = x0.floor() as usize;
-                while (sx as f32) < x1 && sx < s {
-                    let wgt = (x1.min(sx as f32 + 1.0) - x0.max(sx as f32)).max(0.0);
-                    if wgt > 0.0 {
-                        v.push((sx, wgt));
-                    }
-                    sx += 1;
-                }
-                let sum: f32 = v.iter().map(|(_, w)| w).sum();
-                if sum > 0.0 {
-                    for e in v.iter_mut() {
-                        e.1 /= sum;
-                    }
-                } else {
-                    v.push(((x0 as usize).min(s - 1), 1.0));
-                }
-                v
-            })
-            .collect()
-    }
-    let hs = spans(sw, dw);
-    let vs = spans(sh, dh);
-    // horizontal pass
-    let mut tmp = vec![0f32; dw * sh * 4];
-    for y in 0..sh {
-        for (dx, span) in hs.iter().enumerate() {
-            for &(sx, wgt) in span {
-                for c in 0..4 {
-                    tmp[(y * dw + dx) * 4 + c] += pm[(y * sw + sx) * 4 + c] * wgt;
-                }
-            }
-        }
-    }
-    // vertical pass
-    let mut out = vec![0u8; dw * dh * 4];
-    for (dy, span) in vs.iter().enumerate() {
-        for dx in 0..dw {
-            for c in 0..4 {
-                let mut acc = 0f32;
-                for &(sy, wgt) in span {
-                    acc += tmp[(sy * dw + dx) * 4 + c] * wgt;
-                }
-                out[(dy * dw + dx) * 4 + c] = acc.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    out
-}
-
-/// Show an embedded image at the given height in points (keeps the aspect ratio)
-fn image(ui: &mut egui::Ui, name: &'static str, data: &[u8], height: f32) -> egui::Response {
-    let ppp = ui.ctx().pixels_per_point();
-    let target_h = (height * ppp).round().max(1.0) as usize;
-    match texture(ui.ctx(), name, data, target_h) {
-        Some(tex) => {
-            let [w, h] = tex.size();
-            // exactly one texture pixel per screen pixel
-            let size = egui::vec2(w as f32 / ppp, h as f32 / ppp);
-            ui.add(egui::Image::new((tex.id(), size)))
-        }
-        None => ui.label(RichText::new("MIDI ArtNet Bridge").strong()),
-    }
-}
 
 /// Open a web address in the default browser
 fn open_url(url: &str) {

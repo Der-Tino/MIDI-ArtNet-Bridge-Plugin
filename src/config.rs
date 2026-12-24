@@ -2331,7 +2331,7 @@ pub fn export_note_names(show: &Show) -> Result<PathBuf, String> {
         let Some(t) = t else { continue };
         let mut s = String::from("# MIDI note/CC name map\n");
         s.push_str(&format!(
-            "# DMX Bridge: MIDI-Kanal {} -> Universum {}, Block {} (DMX {}-{})\n",
+            "# Tino MIDI2DMX: MIDI-Kanal {} -> Universum {}, Block {} (DMX {}-{})\n",
             ch + 1,
             t.universe,
             t.block + 1,
@@ -2416,9 +2416,9 @@ pub fn file_slug(name: &str) -> String {
 
 pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Group]) -> Result<(), String> {
     let mut out = String::from(t(
-        "# Patch-Liste – gespeichert vom DMX-Bridge-Editor (Handbearbeitung weiterhin möglich)\n\
+        "# Patch-Liste – gespeichert vom Tino-MIDI2DMX-Editor (Handbearbeitung weiterhin möglich)\n\
          # Name | Fixture | Universum | Startadresse | [modus=…] [anzahl=n] [abstand=n]\n\n",
-        "# Patch list – saved by the DMX Bridge editor (editing by hand still works)\n\
+        "# Patch list – saved by the Tino MIDI2DMX editor (editing by hand still works)\n\
          # name | fixture | universe | start address | [mode=…] [count=n] [spacing=n]\n\n",
     ));
     let w_name = entries.iter().map(|e| cell(&e.name).chars().count()).max().unwrap_or(4).max(4);
@@ -2536,8 +2536,8 @@ pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Gr
 pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     let mut out = String::new();
     out.push_str(t(
-        "# DMX Bridge – Grundeinstellungen (gespeichert vom Editor)\nformat = 1\n\n",
-        "# DMX Bridge – settings (saved by the editor)\nformat = 1\n\n",
+        "# Tino MIDI2DMX – Grundeinstellungen (gespeichert vom Editor)\nformat = 1\n\n",
+        "# Tino MIDI2DMX – settings (saved by the editor)\nformat = 1\n\n",
     ));
     out.push_str(t(
         "# Art-Net-Ziel: IP des Nodes (Unicast empfohlen). 255.255.255.255 = Broadcast\n",
@@ -2621,7 +2621,7 @@ pub fn effect_to_text(e: &Effect) -> String {
 
 pub fn fixture_to_text(name: &str, channels: &[FixtureChannel], source_note: Option<&str>) -> String {
     let mut out = String::new();
-    out.push_str(t("# Fixture – gespeichert vom DMX-Bridge-Editor\n", "# Fixture – saved by the DMX Bridge editor\n"));
+    out.push_str(t("# Fixture – gespeichert vom DMX-Bridge-Editor\n", "# Fixture – saved by the Tino MIDI2DMX editor\n"));
     if let Some(n) = source_note {
         out.push_str(&format!("# {}\n", cell(n)));
     }
@@ -2783,6 +2783,8 @@ pub struct UiPrefs {
     pub stage_view: bool,
     /// the card that explains the shipped example patch was closed
     pub example_hint_closed: bool,
+    /// look of the editor (Rack '02, Classic …)
+    pub skin: crate::skin::Skin,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -2833,6 +2835,7 @@ impl Default for UiPrefs {
             value_fmt: 0,
             stage_view: true,
             example_hint_closed: false,
+            skin: crate::skin::Skin::Rack,
         }
     }
 }
@@ -2890,6 +2893,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
             // (Tinotronix) is an option since 1.2.0, so everybody starts with the plain view once
             "monitor_look" => p.phosphor = v.as_str() == "phosphor",
             "example_hint" => p.example_hint_closed = v.as_str() == "closed",
+            "skin" => p.skin = crate::skin::Skin::from_key(v),
             "stage_view" | "buehnenansicht" => p.stage_view = !matches!(v.as_str(), "list" | "liste"),
             "intensity" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {
@@ -2956,7 +2960,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
 
 pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
     let text = format!(
-        "# DMX Bridge – user interface (applies to all projects)\n\
+        "# Tino MIDI2DMX – user interface (applies to all projects)\n\
          scale = {:.0} %\n\
          frequency = {}\n\
          language = {}\n\
@@ -2986,7 +2990,9 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          # preview in the Live tab: stage (places of the groups) or list\n\
          stage_view = {}\n\
          # card about the example patch: shown / closed\n\
-         example_hint = {}\n",
+         example_hint = {}\n\
+         # look: rack or classic\n\
+         skin = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -3032,6 +3038,7 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         ["dec", "percent", "hex"][p.value_fmt.min(2) as usize],
         if p.stage_view { "stage" } else { "list" },
         if p.example_hint_closed { "closed" } else { "shown" },
+        p.skin.key(),
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())

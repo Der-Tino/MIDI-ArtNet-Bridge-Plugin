@@ -2893,7 +2893,7 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
             // (Tinotronix) is an option since 1.2.0, so everybody starts with the plain view once
             "monitor_look" => p.phosphor = v.as_str() == "phosphor",
             "example_hint" => p.example_hint_closed = v.as_str() == "closed",
-            "skin" => p.skin = crate::skin::Skin::from_key(v),
+            "skin" => p.skin = crate::skin::Skin::from_key(&v),
             "stage_view" | "buehnenansicht" => p.stage_view = !matches!(v.as_str(), "list" | "liste"),
             "intensity" => {
                 if let Ok(x) = v.replace(',', ".").parse::<f32>() {

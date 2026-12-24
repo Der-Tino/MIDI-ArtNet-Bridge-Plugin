@@ -83,7 +83,6 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
             v.faint_bg_color = Color32::from_rgb(0x20, 0x25, 0x2C);
             v.extreme_bg_color = Color32::from_rgb(0x0E, 0x11, 0x14);
             v.code_bg_color = LCD;
-            v.text_edit_bg_color = Some(Color32::from_rgb(0x10, 0x15, 0x14));
             v.widgets.noninteractive.bg_fill = PANEL_DEEP;
             v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x30, 0x37, 0x40));
             v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0xC9, 0xD0, 0xD8);

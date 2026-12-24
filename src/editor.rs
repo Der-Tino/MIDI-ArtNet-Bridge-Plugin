@@ -3322,22 +3322,42 @@ fn monitor_scope(
         for k in 0..=16 {
             body.push(rim(s1, std::f32::consts::PI * k as f32 / 16.0)); // front half at the bottom
         }
-        p.add(egui::Shape::convex_polygon(body, light, egui::Stroke::new(1.1_f32, ink)));
-        // ridges follow the round: arcs between the two ends
-        for t in [0.3_f32, 0.55, 0.8] {
-            let c = s0 + (s1 - s0) * t;
-            let arc: Vec<egui::Pos2> = (0..=12).map(|k| rim(c, std::f32::consts::PI * k as f32 / 12.0)).collect();
-            p.add(egui::Shape::line(arc, egui::Stroke::new(0.8_f32, ink)));
+        // white, no ridges and no lines inside: only shading makes it round
+        let edge = egui::Stroke::new(0.7_f32, Color32::from_rgb(150, 147, 138));
+        p.add(egui::Shape::convex_polygon(body, Color32::WHITE, egui::Stroke::NONE));
+        // the side of the cylinder as thin vertical strips, lit from the upper left:
+        // bright on the lit side, falling off towards the far edge
+        let shade = |a: f32| -> Color32 {
+            let x = a.cos(); // +1 / -1: the two edges, 0: facing us
+            let lit = (1.0 - (x + 0.35).powi(2) * 0.55).clamp(0.0, 1.0);
+            let v = (205.0 + 50.0 * lit) as u8;
+            Color32::from_rgb(v, v, v.saturating_sub(4))
+        };
+        let mut m = egui::epaint::Mesh::default();
+        let n = 24;
+        for k in 0..=n {
+            let ang = std::f32::consts::PI * k as f32 / n as f32;
+            let c = shade(ang);
+            m.colored_vertex(rim(s0, ang), c);
+            m.colored_vertex(rim(s1, ang), c);
         }
-        // the top rim's front half, so the collar reads as round where it meets the tube
-        let top: Vec<egui::Pos2> = (0..=12).map(|k| rim(s0, std::f32::consts::PI * k as f32 / 12.0)).collect();
-        p.add(egui::Shape::line(top, egui::Stroke::new(1.0_f32, ink)));
-        // the end face: an ellipse with a ring of pins
+        for k in 0..n as u32 {
+            let i = 2 * k;
+            m.add_triangle(i, i + 1, i + 2);
+            m.add_triangle(i + 1, i + 3, i + 2);
+        }
+        p.add(egui::Shape::mesh(m));
+        // silhouette only, soft grey
+        let side_l = [rim(s0, 0.0), rim(s1, 0.0)];
+        let side_r = [rim(s0, std::f32::consts::PI), rim(s1, std::f32::consts::PI)];
+        p.line_segment(side_l, edge);
+        p.line_segment(side_r, edge);
+        // the end face: a slightly darker ellipse (it faces down, away from the light) with its pins
         let ell: Vec<egui::Pos2> = (0..24).map(|k| rim(s1, k as f32 / 24.0 * std::f32::consts::TAU)).collect();
-        p.add(egui::Shape::convex_polygon(ell, light, egui::Stroke::new(1.1_f32, ink)));
+        p.add(egui::Shape::convex_polygon(ell, Color32::from_rgb(214, 212, 206), edge));
         for k in 0..6 {
             let a = k as f32 / 6.0 * std::f32::consts::TAU;
-            p.circle_filled(s1 + nrm * (a.cos() * sw * 0.55) + dir * (a.sin() * sw * 0.25), 0.55 * sc, ink);
+            p.circle_filled(s1 + nrm * (a.cos() * sw * 0.55) + dir * (a.sin() * sw * 0.25), 0.55 * sc, Color32::from_rgb(120, 117, 110));
         }
         // the disc with its sine trace
         soft_disc(&p, ec, er, light, 0.8);

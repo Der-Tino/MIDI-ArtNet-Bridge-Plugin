@@ -398,7 +398,9 @@ impl egui::Widget for Key {
         if ui.is_rect_visible(rect) {
             let enabled = ui.is_enabled();
             let pressed = resp.is_pointer_button_down_on() || self.selected;
-            let mut text_col = ui.visuals().widgets.inactive.fg_stroke.color;
+            // bright, bold-looking text with a 1 px drop shadow – readable at a glance and from the side
+            let mut text_col = Color32::from_rgb(0xF6, 0xF7, 0xF9);
+            let mut shadow = Color32::from_black_alpha(200);
             if self.frame {
                 let mut base = match (self.selected, self.fill) {
                     (true, Some(f)) => mix(f, Color32::WHITE, 0.12),
@@ -409,22 +411,35 @@ impl egui::Widget for Key {
                     base = mix(base, Color32::WHITE, 0.10);
                 }
                 if !enabled {
-                    base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.55);
-                    text_col = Color32::from_gray(110);
+                    // switched off: flat and dark, the label still clearly legible
+                    base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.6);
+                    text_col = Color32::from_gray(150);
                 }
                 let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
-                key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected, outline);
-                if self.selected && self.fill.is_none() {
-                    text_col = Color32::from_rgb(0x2B, 0x16, 0x06);
+                if enabled {
+                    key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected, outline);
+                } else {
+                    ui.painter().rect_filled(rect, 4.0, base);
+                    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside);
                 }
-            } else if resp.hovered() && enabled {
-                ui.painter().rect_filled(rect, self.radius, Color32::from_white_alpha(14));
+                if self.selected && self.fill.is_none() {
+                    // lit amber key: dark text, engraved (light line under it)
+                    text_col = Color32::from_rgb(0x24, 0x12, 0x04);
+                    shadow = Color32::from_white_alpha(90);
+                }
+            } else {
+                // a key without a frame (▸, ×): only the sign lights up on hover
+                text_col = if resp.hovered() && enabled { AMBER } else { ui.visuals().widgets.inactive.fg_stroke.color };
+                shadow = Color32::TRANSPARENT;
             }
             if !enabled && !self.frame {
-                text_col = Color32::from_gray(110);
+                text_col = Color32::from_gray(120);
             }
             let pos = rect.center() - galley.size() / 2.0 + if pressed && self.frame && !self.selected { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
-            ui.painter().galley(pos, galley, text_col);
+            if shadow.a() > 0 {
+                ui.painter().galley_with_override_text_color(pos + egui::vec2(0.0, 1.0), galley.clone(), shadow);
+            }
+            ui.painter().galley_with_override_text_color(pos, galley, text_col);
         }
         resp
     }

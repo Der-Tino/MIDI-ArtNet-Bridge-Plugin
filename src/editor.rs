@@ -338,7 +338,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         ui.painter().set(behind, egui::Shape::Vec(sh));
                         // the fold handle sits right on the stripes – no extra line for it
                         fold_handle(ui, &params, st, stripe.center());
-                        ui.add_space(14.0);
+                        ui.add_space(6.0);
                     } else {
                         header(ui, &params, &shared, setter, show.as_deref(), st);
                         ui.add_space(4.0);
@@ -347,18 +347,18 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 } else {
                     compact_bar(ui, &params, &shared, show.as_deref(), st);
                     // folded: a thin run of the stripes with the handle on it
-                    ui.add_space(6.0);
-                    let y = ui.cursor().top() + 5.0;
+                    ui.add_space(2.0);
+                    let y = ui.cursor().top() + 4.0;
                     let full = ui.max_rect();
                     let stripe = egui::Rect::from_min_max(egui::pos2(full.left() - 8.0, y - 4.0), egui::pos2(full.right() + 8.0, y + 4.0));
                     let mut sh = skin::Shapes::new();
                     skin::stripes(&mut sh, stripe);
                     ui.painter().extend(sh);
                     fold_handle(ui, &params, st, stripe.center());
-                    ui.add_space(14.0);
+                    ui.add_space(2.0);
                 }
                 header_background(&shared, show.as_deref(), st);
-                ui.separator();
+                ui.add_space(6.0);
 
                 let Some(show) = show.as_deref() else {
                     ui.label(t("Lade Konfiguration …", "Loading configuration …"));
@@ -1985,7 +1985,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     open_top = Some(ui.cursor().top());
                     let label = if g.is_empty() { t("Ohne Gruppe", "No group").to_string() } else { g.to_string() };
                     let n = show.fixtures.iter().filter(|x| x.group.trim() == g).count();
-                    group_band(ui, |ui| {
+                    group_band(ui, GUTTER + ARROW_W + LIVE_COLS.iter().sum::<f32>(), |ui| {
                         ui.label(group_text(&label, g.is_empty()));
                         ui.label(RichText::new(if n == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{n} Geräte", "{n} devices") }).weak());
                     });
@@ -4239,7 +4239,7 @@ fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// Text colour of table headings
 /// A group heading above table rows. Rack '02: a warm band fading out to the right, amber
 /// capitals – like the section strip on a rack unit
-fn group_band<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+fn group_band<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     if !skin::rack() {
         return ui.horizontal(add).inner;
     }
@@ -4248,7 +4248,8 @@ fn group_band<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         ui.add_space(8.0);
         add(ui)
     });
-    let rect = egui::Rect::from_min_max(r.response.rect.min, egui::pos2(ui.max_rect().right(), r.response.rect.max.y)).expand2(egui::vec2(0.0, 3.0));
+    // only as wide as the table it belongs to
+    let rect = egui::Rect::from_min_max(r.response.rect.min, egui::pos2(ui.max_rect().left() + width, r.response.rect.max.y)).expand2(egui::vec2(0.0, 3.0));
     let mut sh = skin::Shapes::new();
     skin::hgradient(&mut sh, rect, Color32::from_rgb(0x4A, 0x2A, 0x14), Color32::from_rgba_unmultiplied(0x1D, 0x22, 0x28, 0));
     ui.painter().set(behind, egui::Shape::Vec(sh));
@@ -6070,7 +6071,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 }
                 ui.add_space(if i == 0 { 6.0 } else { 12.0 });
                 open_top = Some(ui.cursor().top());
-                group_band(ui, |ui| {
+                group_band(ui, GUTTER + W.iter().sum::<f32>() + ORDER_W, |ui| {
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     if g.is_empty() {
                         ui.label(group_text(t("Ohne Gruppe", "No group"), true));

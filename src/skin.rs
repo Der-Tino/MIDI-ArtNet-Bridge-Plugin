@@ -35,7 +35,10 @@ const STEEL_LO: Color32 = Color32::from_rgb(0x2A, 0x30, 0x39);
 
 /// Switch skins: sets the egui colours once (call when the skin changes and at start)
 pub fn apply(ctx: &egui::Context) {
-    ctx.style_mut(|style| {
+    // always the dark look, whatever the system theme says – and set for both themes, or a
+    // later switch of the system theme brings egui's blue default back
+    ctx.options_mut(|o| o.theme_preference = egui::ThemePreference::Dark);
+    ctx.all_styles_mut(|style| {
         let mut v = egui::Visuals::dark();
         // readable on a dark stage: brighter normal text
         v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(185);

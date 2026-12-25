@@ -49,7 +49,8 @@ const RED: Color32 = Color32::from_rgb(235, 90, 80);
 const YELLOW: Color32 = Color32::from_rgb(235, 195, 70);
 const GREEN: Color32 = Color32::from_rgb(100, 205, 120);
 /// Plain information (DMX range, MIDI notes) – yellow stays for changes and overrides
-const BLUE: Color32 = Color32::from_rgb(110, 175, 240);
+/// info colour (addresses, notes, "My Fixtures"): warm sand – no blue next to the amber look
+const INFO: Color32 = Color32::from_rgb(0xE3, 0xC9, 0x8F);
 /// slightly lighter background for the stage
 const STAGE_BG: Color32 = Color32::from_rgb(44, 44, 48);
 
@@ -1036,7 +1037,17 @@ fn header_rows(
     // otherwise on their own line above (measured last frame – no guessing, no overlap)
     let master_id = egui::Id::new("master_row_w");
     let master_w = ui.ctx().data(|d| d.get_temp::<f32>(master_id)).unwrap_or(520.0);
-    let one_line = avail >= master_w + ctrl_w + 24.0;
+    // the fader gives way first (180 → 90 pt), so master and the controls share one line as long
+    // as possible – no extra row, no empty space above the master
+    let fader_id = egui::Id::new("master_fader_w");
+    let fader_w_old = ui.ctx().data(|d| d.get_temp::<f32>(fader_id)).unwrap_or(180.0);
+    let rest = (master_w - fader_w_old).max(0.0);
+    let room = avail - ctrl_w - 24.0 - rest;
+    let one_line = room >= 90.0;
+    let fader_w = if one_line { room.min(180.0) } else { 180.0 };
+    if (fader_w - fader_w_old).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(fader_id, fader_w));
+    }
     if !one_line {
         ui.horizontal(|ui| right_block(ui, edge, ctrl_id, |ui| top_right_controls(ui, params, shared, st)));
     }
@@ -1060,7 +1071,7 @@ fn header_rows(
                 None => ui.label("Master"),
             };
             helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
-            let changed = master_fader(ui, &mut m, tint);
+            let changed = master_fader(ui, &mut m, tint, fader_w);
             if changed {
                 shared.set_master(m);
                 setter.begin_set_parameter(&params.master);
@@ -1249,8 +1260,8 @@ fn right_block(ui: &mut egui::Ui, edge: f32, id: egui::Id, add: impl FnOnce(&mut
 
 /// The master fader: a groove with a glowing orange run (yellow/red when dimmed, like before)
 /// and a chrome cap, the value in a little amber display. Double-click = 100 %.
-fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(180.0, 24.0), egui::Sense::click_and_drag());
+fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click_and_drag());
     let old = *m;
     let cap_w = 18.0;
     let x0 = rect.left() + cap_w / 2.0;
@@ -1605,7 +1616,7 @@ fn output_status_line(
             })
             .collect();
         if !summary.is_empty() {
-            ui.label(RichText::new(summary.join(" · ")).color(BLUE));
+            ui.label(RichText::new(summary.join(" · ")).color(INFO));
         }
     });
 }
@@ -2293,7 +2304,7 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
                 )
             })
             .small()
-            .color(BLUE),
+            .color(INFO),
         );
         ui.horizontal_wrapped(|ui| {
             for &i in &loose {
@@ -4337,7 +4348,7 @@ fn table_line() -> Color32 {
 fn expanded_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(Color32::from_rgb(30, 34, 40))
-        .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(62, 78, 100)))
+        .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(0x4A, 0x40, 0x34)))
         .corner_radius(4.0)
         .inner_margin(egui::Margin { left: 10, right: 8, top: 8, bottom: 8 })
         .outer_margin(egui::Margin { left: ARROW_W as i8 - 6, right: 0, top: 4, bottom: 6 })
@@ -4394,7 +4405,7 @@ fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 fn maker_label(ui: &mut egui::Ui, ti: &TypeInfo) -> egui::Response {
     let (b, _) = brand_model(ti);
     if ti.ft.maker.is_empty() {
-        ui.label(RichText::new(b).italics().color(BLUE))
+        ui.label(RichText::new(b).italics().color(INFO))
     } else {
         ui.label(b)
     }
@@ -4505,9 +4516,9 @@ fn fader_block(
                 } else if dev_ovr {
                     rt.color(YELLOW)
                 } else if k == 1 && own_maker {
-                    rt.italics().color(BLUE)
+                    rt.italics().color(INFO)
                 } else if k >= 3 {
-                    rt.color(BLUE)
+                    rt.color(INFO)
                 } else if k == 0 {
                     rt.strong()
                 } else {
@@ -4961,7 +4972,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                             "Empty groups are saved once a device is in them.",
                         ))
                         .small()
-                        .color(BLUE),
+                        .color(INFO),
                     );
                 }
             });
@@ -5119,7 +5130,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             if dirty {
                 ui.colored_label(YELLOW, t("⚠ ungespeicherte Änderungen", "⚠ unsaved changes"));
                 if st.draft_restored {
-                    ui.colored_label(BLUE, t("(vom letzten Mal wiederhergestellt)", "(restored from last time)")).on_hover_text(t(
+                    ui.colored_label(INFO, t("(vom letzten Mal wiederhergestellt)", "(restored from last time)")).on_hover_text(t(
                         "Das Plugin wurde mit ungespeicherten Änderungen geschlossen. Sie sind wieder da – speichern oder verwerfen.",
                         "The plugin was closed with unsaved changes. They are back – save or discard them.",
                     ));
@@ -5388,7 +5399,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
     let one = chans.len() == 1;
     ui.horizontal_wrapped(|ui| {
         if one {
-            ui.label(RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1)).strong().color(BLUE));
+            ui.label(RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1)).strong().color(INFO));
             ui.label(RichText::new(t("– MIDI-Note je Kanal und Gerät", "– MIDI note per channel and device")).weak());
         } else if !chans.is_empty() {
             ui.label(RichText::new(t("Mehrere MIDI-Kanäle: „MIDI 2·40“ = MIDI-Kanal 2, Note 40", "Several MIDI channels: “MIDI 2·40” = MIDI channel 2, note 40")).weak());
@@ -5805,7 +5816,7 @@ fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut
                             .monospace()
                             .strong()
                             .size(15.0)
-                            .color(if r.problem { RED } else { BLUE }),
+                            .color(if r.problem { RED } else { INFO }),
                     )
                     .on_hover_text(t("Diese Startadresse an der Lampe einstellen", "Set this start address on the device"));
                     ui.label(
@@ -6111,7 +6122,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     ui.label(RichText::new(if count == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{count} Geräte", "{count} devices") }).weak());
                     let place = st.patch.iter().find(|e| e.group.trim() == g).map_or(0, |e| e.stage);
                     if place > 0 {
-                        ui.label(RichText::new(format!("· {}", config::stage_label(place))).color(BLUE))
+                        ui.label(RichText::new(format!("· {}", config::stage_label(place))).color(INFO))
                             .on_hover_text(t("Platz in der Bühnenansicht", "Place in the stage view"));
                     }
                     if !g.is_empty() && ui.add(skin::Key::new("✏").small()).on_hover_text(t("Gruppen bearbeiten …", "Edit groups …")).clicked() {
@@ -6247,7 +6258,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 .monospace()
                                 .strong()
                                 .size(15.0)
-                                .color(if bad { RED } else { BLUE }),
+                                .color(if bad { RED } else { INFO }),
                         );
                         let end_col = if bad { RED } else { ui.visuals().weak_text_color() };
                         // not only red: a sign too (colour-blind, bad light on stage)
@@ -6290,15 +6301,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                         match (show.default_midi_for(e.universe, first_slot), show.default_midi_for(e.universe, last_slot)) {
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 && n0 == n1 => {
-                                ui.label(RichText::new(tf!("MIDI {} · Note {n0}", "MIDI {} · note {n0}", c0 + 1)).color(BLUE))
+                                ui.label(RichText::new(tf!("MIDI {} · Note {n0}", "MIDI {} · note {n0}", c0 + 1)).color(INFO))
                                     .on_hover_text(tf!("MIDI-Kanal {}, Note {n0}", "MIDI channel {}, note {n0}", c0 + 1));
                             }
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
-                                ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(BLUE))
+                                ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(INFO))
                                     .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}", "MIDI channel {}, notes {n0} to {n1}", c0 + 1));
                             }
                             (Some((c0, n0)), Some((c1, n1))) => {
-                                ui.label(RichText::new(format!("MIDI {}·{n0} – MIDI {}·{n1}", c0 + 1, c1 + 1)).color(BLUE))
+                                ui.label(RichText::new(format!("MIDI {}·{n0} – MIDI {}·{n1}", c0 + 1, c1 + 1)).color(INFO))
                                     .on_hover_text(t("Die Zeile geht über zwei MIDI-Kanäle.", "This line spans two MIDI channels."));
                             }
                             _ => {
@@ -6344,7 +6355,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     if let Some(ti) = show.type_info(&st.patch[i].fixture).filter(|ti| ti.embedded) {
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(
-                                BLUE,
+                                INFO,
                                 tf!(
                                     "„{}“ fehlt in „Meine Fixtures“ – benutzt wird die Kopie, die im Patch gespeichert ist.",
                                     "“{}” is missing from “My Fixtures” – the copy stored in the patch is used.",
@@ -7932,13 +7943,13 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
 /// The help box at the top of the settings: how MIDI becomes light, the limits, the colours
 fn settings_help(ui: &mut egui::Ui, show: &Show) {
     let used = show.midi.iter().filter(|m| m.is_some()).count();
-    egui::CollapsingHeader::new(RichText::new(t("So wird aus MIDI Licht – Universen, Blöcke, Grenzen", "How MIDI becomes light – universes, blocks, limits")).strong().color(BLUE))
+    egui::CollapsingHeader::new(RichText::new(t("So wird aus MIDI Licht – Universen, Blöcke, Grenzen", "How MIDI becomes light – universes, blocks, limits")).strong().color(INFO))
         .id_salt("settingshelp")
         .default_open(true)
         .show(ui, |ui| {
             egui::Frame::NONE
                 .fill(Color32::from_rgb(28, 36, 48))
-                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(62, 86, 120)))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(0x55, 0x48, 0x36)))
                 .corner_radius(6.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {
@@ -7975,7 +7986,7 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
                     p(ui,
                       "• Universen zählen hier ab 0 wie bei Art-Net. sACN zählt ab 1: Universum 0 hier = sACN-Universum 1. DMX sendet höchstens 44-mal pro Sekunde.",
                       "• Universes count from 0 here, as in Art-Net. sACN counts from 1: universe 0 here = sACN universe 1. DMX sends at most 44 times a second.");
-                    ui.label(RichText::new(tf!("Gerade belegt: {used} von 16 MIDI-Kanälen.", "In use now: {used} of 16 MIDI channels.")).color(BLUE));
+                    ui.label(RichText::new(tf!("Gerade belegt: {used} von 16 MIDI-Kanälen.", "In use now: {used} of 16 MIDI channels.")).color(INFO));
                     ui.add_space(6.0);
                     ui.label(RichText::new(t("Farben und Zeichen", "Colours and signs")).strong());
                     ui.horizontal_wrapped(|ui| {
@@ -7985,7 +7996,7 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
                         ui.label("·");
                         ui.colored_label(RED, t("✖ rot = Fehler, Blackout oder Test", "✖ red = error, blackout or test"));
                         ui.label("·");
-                        ui.colored_label(BLUE, t("blau = Info (Adressen, Noten, „Meine Fixtures“)", "blue = info (addresses, notes, “My Fixtures”)"));
+                        ui.colored_label(INFO, t("sandfarben = Info (Adressen, Noten, „Meine Fixtures“)", "sand = info (addresses, notes, “My Fixtures”)"));
                     });
                     ui.add_space(6.0);
                     ui.label(RichText::new(t("Begriffe", "Terms")).strong());

@@ -172,7 +172,7 @@ struct UiState {
     draft_t: f64,
     draft_restored: bool,
     /// skin whose colours are set in egui right now
-    skin_applied: Option<skin::Skin>,
+    skin_applied: bool,
     /// MIDI lamp: event count seen last frame, and when the last new event came
     midi_seen: u32,
     midi_flash: f64,
@@ -270,10 +270,21 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 egui::FontFamily::Name(SCOPE_FONT.into()),
                 vec!["ShareTechMono".to_owned(), "Hack".to_owned()],
             );
+            // Fira Sans SemiBold (SIL OFL 1.1, Latin subset): the labels on the keys
+            fonts.font_data.insert(
+                "FiraSemiBold".to_owned(),
+                Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/FiraSans-SemiBold.ttf"))),
+            );
+            // the symbols (▲ ♥ ✏ …) come from the usual fonts behind it
+            let mut keys = vec!["FiraSemiBold".to_owned()];
+            keys.extend(fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
+            fonts.families.insert(egui::FontFamily::Name(skin::KEY_FONT.into()), keys);
             ctx.set_fonts(fonts);
         },
         move |ctx: &egui::Context, setter: &ParamSetter, st: &mut UiState| {
-            ctx.request_repaint();
+            // live values change all the time, but 30 frames a second are plenty: the window
+            // never runs the GPU flat out next to the DAW (input still repaints at once)
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
             let now = ctx.input(|i| i.time);
 
             if !st.initialized {
@@ -289,9 +300,9 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 st.mon_zoom = 4;
             }
             // colours and edges of the chosen skin (readable on a dark stage in every skin)
-            if st.skin_applied != Some(st.prefs.skin) {
-                skin::apply(ctx, st.prefs.skin);
-                st.skin_applied = Some(st.prefs.skin);
+            if !st.skin_applied {
+                skin::apply(ctx);
+                st.skin_applied = true;
             }
 
             // packet rate instead of a counter
@@ -313,7 +324,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
             crate::monitor::set_background(st.prefs.monitor_background);
             egui::CentralPanel::default().show(ctx, |ui| {
                 if st.prefs.header_full {
-                    if skin::rack() {
+                    {
                         // the header sits on a faceplate, the 70s stripes run below it
                         let behind = ui.painter().add(egui::Shape::Noop);
                         let top = ui.cursor().top();
@@ -339,15 +350,14 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         // the fold handle sits right on the stripes – no extra line for it
                         fold_handle(ui, &params, st, stripe.center());
                         ui.add_space(6.0);
-                    } else {
-                        header(ui, &params, &shared, setter, show.as_deref(), st);
-                        ui.add_space(4.0);
                     }
                     tab_bar(ui, &shared, st);
                 } else {
+                    // folded: the bar sits close under the window top, with air above the stripes
+                    ui.add_space(-4.0);
                     compact_bar(ui, &params, &shared, show.as_deref(), st);
-                    // folded: a thin run of the stripes with the handle on it
-                    ui.add_space(2.0);
+                    // a thin run of the stripes with the handle on it
+                    ui.add_space(7.0);
                     let y = ui.cursor().top() + 4.0;
                     let full = ui.max_rect();
                     let stripe = egui::Rect::from_min_max(egui::pos2(full.left() - 8.0, y - 4.0), egui::pos2(full.right() + 8.0, y + 4.0));
@@ -355,7 +365,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     skin::stripes(&mut sh, stripe);
                     ui.painter().extend(sh);
                     fold_handle(ui, &params, st, stripe.center());
-                    ui.add_space(2.0);
+                    ui.add_space(6.0);
                 }
                 header_background(&shared, show.as_deref(), st);
                 ui.add_space(6.0);
@@ -480,11 +490,7 @@ fn section_with<R>(
 /// Heading of a framed block. Rack '02: amber capitals with wide spacing, like a legend
 /// printed on a faceplate
 fn section_title(title: &str) -> RichText {
-    if skin::rack() {
-        RichText::new(title.to_uppercase()).strong().size(14.0).extra_letter_spacing(1.5).color(skin::AMBER)
-    } else {
-        RichText::new(title).strong()
-    }
+    RichText::new(title.to_uppercase()).strong().size(14.0).extra_letter_spacing(1.5).color(skin::AMBER)
 }
 
 fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -768,16 +774,6 @@ fn live_toggle(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, live: &st
     }
 }
 
-#[allow(dead_code)]
-fn toggle(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, label: &str) {
-    let mut v = p.value();
-    if ui.checkbox(&mut v, label).changed() {
-        setter.begin_set_parameter(p);
-        setter.set_parameter(p, v);
-        setter.end_set_parameter(p);
-    }
-}
-
 fn info_line(ui: &mut egui::Ui, st: &UiState) {
     if let Some((ok, txt)) = &st.info {
         ui.colored_label(if *ok { GREEN } else { RED }, txt.as_str());
@@ -1032,55 +1028,66 @@ fn header_rows(
     let ctrl_id = egui::Id::new("top_ctrl_w");
     let ctrl_w = ui.ctx().data(|d| d.get_temp::<f32>(ctrl_id)).unwrap_or(300.0);
     let avail = (edge - ui.cursor().left()).max(240.0);
+    // master, blackout and output in one line; the controls go next to it when there is room,
+    // otherwise on their own line above (measured last frame – no guessing, no overlap)
+    let master_id = egui::Id::new("master_row_w");
+    let master_w = ui.ctx().data(|d| d.get_temp::<f32>(master_id)).unwrap_or(520.0);
+    let one_line = avail >= master_w + ctrl_w + 24.0;
+    if !one_line {
+        ui.horizontal(|ui| right_block(ui, edge, ctrl_id, |ui| top_right_controls(ui, params, shared, st)));
+    }
     ui.horizontal(|ui| {
-        {
-            let left_w = (avail - ctrl_w - 16.0).max(220.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(left_w, 0.0),
-                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
-                |ui| {
-                    ui.set_max_width(left_w);
-                    // the switches act at once (shared); the host parameter follows for saving/automation
-                    let mut m = shared.master();
-                    // not at 100 %: yellow, at 0 %: red – a dimmed show must stand out
-                    let tint = if m <= 0.001 {
-                        Some(RED)
-                    } else if m < 0.999 {
-                        Some(YELLOW)
-                    } else {
-                        None
-                    };
-                    let lbl = match tint {
-                        Some(c) => ui.label(RichText::new("Master").strong().color(c)),
-                        None => ui.label("Master"),
-                    };
-                    helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
-                    let changed = master_fader(ui, &mut m, tint);
-                    if changed {
-                        shared.set_master(m);
-                        setter.begin_set_parameter(&params.master);
-                        setter.set_parameter(&params.master, m);
-                        setter.end_set_parameter(&params.master);
-                    }
-                    ui.scope(|ui| {
-                        if shared.blackout_on.load(Relaxed) {
-                            tint_widgets(ui, RED);
-                        }
-                        live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
-                    });
-                    live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
-                    // short notice right next to the switch – no extra header line
-                    if shared.bypassed.load(Relaxed) {
-                        ui.colored_label(RED, t("✖ BYPASS – Licht aus, nichts wird gesendet", "✖ BYPASS – light off, nothing is sent"));
-                    } else if !shared.out_on.load(Relaxed) {
-                        ui.colored_label(YELLOW, t("⚠ aus – nichts wird gesendet", "⚠ off – nothing is sent"));
-                    } else if shared.blackout_on.load(Relaxed) {
-                        ui.colored_label(RED, t("✖ BLACKOUT aktiv", "✖ BLACKOUT active"));
-                    }
-                },
-            );
+        let row = ui.allocate_ui_with_layout(
+            egui::vec2(if one_line { avail - ctrl_w - 24.0 } else { avail }, 0.0),
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+            // the switches act at once (shared); the host parameter follows for saving/automation
+            let mut m = shared.master();
+            // not at 100 %: yellow, at 0 %: red – a dimmed show must stand out
+            let tint = if m <= 0.001 {
+                Some(RED)
+            } else if m < 0.999 {
+                Some(YELLOW)
+            } else {
+                None
+            };
+            let lbl = match tint {
+                Some(c) => ui.label(RichText::new("Master").strong().color(c)),
+                None => ui.label("Master"),
+            };
+            helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
+            let changed = master_fader(ui, &mut m, tint);
+            if changed {
+                shared.set_master(m);
+                setter.begin_set_parameter(&params.master);
+                setter.set_parameter(&params.master, m);
+                setter.end_set_parameter(&params.master);
+            }
+            ui.scope(|ui| {
+                if shared.blackout_on.load(Relaxed) {
+                    tint_widgets(ui, RED);
+                }
+                live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
+            });
+            live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
+            // short notice right next to the switch – no extra header line
+            if shared.bypassed.load(Relaxed) {
+                ui.colored_label(RED, t("✖ BYPASS – Licht aus, nichts wird gesendet", "✖ BYPASS – light off, nothing is sent"));
+            } else if !shared.out_on.load(Relaxed) {
+                ui.colored_label(YELLOW, t("⚠ aus – nichts wird gesendet", "⚠ off – nothing is sent"));
+            } else if shared.blackout_on.load(Relaxed) {
+                ui.colored_label(RED, t("✖ BLACKOUT aktiv", "✖ BLACKOUT active"));
+            }
+            },
+        );
+        let w = row.response.rect.width();
+        if (w - master_w).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(master_id, w));
+            ui.ctx().request_repaint();
         }
-        right_block(ui, edge, ctrl_id, |ui| top_right_controls(ui, params, shared, st));
+        if one_line {
+            right_block(ui, edge, ctrl_id, |ui| top_right_controls(ui, params, shared, st));
+        }
     });
 
     let target = show
@@ -1278,7 +1285,8 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
     p.vline(cap.center().x, cap.y_range().shrink(3.0), egui::Stroke::new(2.0, skin::ORANGE));
     // value in a small display
     let txt = format!("{:>3.0} %", *m * 100.0);
-    let col = tint.unwrap_or(skin::AMBER);
+    // the value: white at 100 %, yellow as soon as it is moved, red at 0
+    let col = tint.unwrap_or(Color32::from_rgb(0xF6, 0xF7, 0xF9));
     egui::Frame::NONE
         .fill(skin::LCD)
         .corner_radius(3.0)
@@ -1293,18 +1301,20 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
 fn fold_handle(ui: &mut egui::Ui, params: &BridgeParams, st: &mut UiState, at: egui::Pos2) {
     let (label, tip) = if st.prefs.header_full {
         (
-            t("▲  Kopf einklappen", "▲  Fold header"),
+            t("▲ Kopf", "▲ Header"),
             t("Kopfbereich einklappen – mehr Platz, nur noch eine Zeile mit den Tabs", "Fold the header away – more room, just one line with the tabs"),
         )
     } else {
         (
-            t("▼  Kopf ausklappen", "▼  Show header"),
+            t("▼ Kopf", "▼ Header"),
             t("Kopfbereich zeigen: Master, Blackout, Ausgabe, Ausgänge, MIDI", "Show the header: master, blackout, output, outputs, MIDI"),
         )
     };
-    let rect = egui::Rect::from_center_size(egui::pos2(ui.max_rect().center().x, at.y), egui::vec2(170.0, 20.0));
+    // a small drawer handle: short word, the tooltip says what it does
+    let size = egui::vec2(96.0, 18.0);
+    let rect = egui::Rect::from_center_size(egui::pos2(ui.max_rect().center().x, at.y), size);
     let clicked = ui
-        .put(rect, skin::Key::new(RichText::new(label).size(12.0)).small().min_size(egui::vec2(170.0, 20.0)))
+        .put(rect, skin::Key::new(RichText::new(label).size(11.5)).small().min_size(size))
         .on_hover_text(tip)
         .clicked();
     if clicked {
@@ -1565,18 +1575,8 @@ fn output_status_line(
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t("Ausgabe:", "Output:")).strong());
-        let pill = if skin::rack() {
-            // a little LCD window: the state colour lights the digits
-            skin::Key::new(RichText::new(text).monospace().color(col))
-                .fill(skin::LCD)
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x0E, 0x11, 0x14)))
-                .corner_radius(3.0)
-        } else {
-            skin::Key::new(RichText::new(text).strong().color(col))
-                .fill(col.gamma_multiply(0.16))
-                .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.8)))
-                .corner_radius(10.0)
-        };
+        // a little LCD window: the state colour lights the digits (green = sending)
+        let pill = skin::Key::new(RichText::new(text).monospace()).lcd(col);
         let r = ui.add(pill).on_hover_ui(|ui| {
             ui.label(RichText::new(t("Ausgänge", "Outputs")).strong());
             if lines.is_empty() {
@@ -1636,9 +1636,8 @@ fn midi_lamp(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         t("MIDI: leuchtet bei jeder Nachricht auf", "MIDI: lights up with every message")
     });
     ui.label(RichText::new("MIDI").small().strong());
-    if glow > 0.0 {
-        ui.ctx().request_repaint();
-    }
+    // (the frame clock above already repaints at 30 fps while the lamp fades)
+    let _ = glow;
 }
 
 fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String {
@@ -1889,15 +1888,10 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 ui.label(RichText::new("Fader").strong());
                 ui.add_space(8.0);
                 // how the values are shown
-                for (k, lbl) in [(0u8, "DEC"), (1, "%"), (2, "HEX")] {
-                    if ui
-                        .add(skin::Key::new(RichText::new(lbl).small()).selected(st.prefs.value_fmt == k).corner_radius(4.0))
-                        .on_hover_text(t("Fader-Werte als Zahl 0–255, in Prozent oder hexadezimal", "Fader values as 0–255, in percent or hexadecimal"))
-                        .clicked()
-                    {
-                        st.prefs.value_fmt = k;
-                        st.prefs_dirty = true;
-                    }
+                let mut fmt = st.prefs.value_fmt;
+                if skin::segmented(ui, &mut fmt, &[(0u8, "DEC"), (1, "%"), (2, "HEX")], true) {
+                    st.prefs.value_fmt = fmt;
+                    st.prefs_dirty = true;
                 }
                 ui.separator();
                 if ui
@@ -4272,9 +4266,6 @@ fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// A group heading above table rows. Rack '02: a warm band fading out to the right, amber
 /// capitals – like the section strip on a rack unit
 fn group_band<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    if !skin::rack() {
-        return ui.horizontal(add).inner;
-    }
     let behind = ui.painter().add(egui::Shape::Noop);
     let r = ui.horizontal(|ui| {
         ui.add_space(8.0);
@@ -4305,35 +4296,21 @@ fn group_frames(ui: &egui::Ui, spans: &[(f32, f32)], right: f32) {
 
 /// Name of a group in its heading
 fn group_text(name: &str, empty: bool) -> RichText {
-    if skin::rack() {
-        let r = RichText::new(name.to_uppercase()).strong().extra_letter_spacing(1.2);
-        if empty {
-            r.color(Color32::from_gray(150))
-        } else {
-            r.color(skin::AMBER)
-        }
-    } else if empty {
-        RichText::new(name).strong().italics().color(Color32::from_gray(150))
+    let r = RichText::new(name.to_uppercase()).strong().extra_letter_spacing(1.2);
+    if empty {
+        r.color(Color32::from_gray(150))
     } else {
-        RichText::new(name).strong().color(Color32::from_gray(190))
+        r.color(skin::AMBER)
     }
 }
 
 /// Text colour of table headings: cream like a printed legend in Rack '02
 fn head_text() -> Color32 {
-    if skin::rack() {
-        skin::CREAM
-    } else {
-        Color32::from_rgb(200, 212, 228)
-    }
+    skin::CREAM
 }
 /// Lines between table cells and rows: clearly visible, not grey mush
 fn table_line() -> Color32 {
-    if skin::rack() {
-        Color32::from_rgb(0x2C, 0x33, 0x3C)
-    } else {
-        Color32::from_gray(68)
-    }
+    Color32::from_rgb(0x2C, 0x33, 0x3C)
 }
 
 /// Background and frame of an opened table row (faders in Live, ▸ part in Patch):
@@ -4383,22 +4360,14 @@ fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 /// The header row of a table: a calm blue-grey strip with bold names and a clear line below
 fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    if skin::rack() {
-        // metal strip with a burnt-orange edge, like the heading of a rack unit
-        let behind = ui.painter().add(egui::Shape::Noop);
-        let r = ui.scope(|ui| table_row(ui, add));
-        let rect = r.response.rect;
-        let mut sh = skin::Shapes::new();
-        skin::rounded_gradient(&mut sh, rect, 0.0, skin::gloss(Color32::from_rgb(0x44, 0x4E, 0x5B)));
-        ui.painter().set(behind, egui::Shape::Vec(sh));
-        ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
-        return;
-    }
-    let r = egui::Frame::NONE.fill(Color32::from_rgb(40, 50, 64)).corner_radius(egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }).show(ui, |ui| {
-        table_row(ui, add);
-    });
+    // metal strip with a burnt-orange edge, like the heading of a rack unit
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let r = ui.scope(|ui| table_row(ui, add));
     let rect = r.response.rect;
-    ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, Color32::from_rgb(90, 112, 140)));
+    let mut sh = skin::Shapes::new();
+    skin::gradient(&mut sh, rect, Color32::from_rgb(0x55, 0x60, 0x6E), Color32::from_rgb(0x38, 0x40, 0x4B));
+    ui.painter().set(behind, egui::Shape::Vec(sh));
+    ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
 }
 
 /// The maker cell: a manufacturer in plain text; „Meine Fixtures“, „Vorlage“ … in italic blue,
@@ -6107,10 +6076,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     if g.is_empty() {
                         ui.label(group_text(t("Ohne Gruppe", "No group"), true));
-                    } else if skin::rack() {
-                        ui.label(group_text(&g, false));
                     } else {
-                        ui.label(RichText::new(g.as_str()).heading().strong());
+                        ui.label(group_text(&g, false));
                     }
                     ui.label(RichText::new(if count == 1 { t("1 Gerät", "1 device").to_string() } else { tf!("{count} Geräte", "{count} devices") }).weak());
                     let place = st.patch.iter().find(|e| e.group.trim() == g).map_or(0, |e| e.stage);

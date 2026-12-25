@@ -3,54 +3,20 @@
 //! (green = running, yellow = changed, red = error, blue = info stay the same everywhere).
 
 use nih_plug_egui::egui::{self, epaint, Color32, Pos2, Rect, Stroke};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+/// One look since 1.3.0: Rack '02. The old "skin" line in ui.txt is still read (and ignored).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skin {
-    /// 2000s rack plugin: brushed blue-grey faceplate, amber LCDs, 70s stripes
     Rack,
-    /// the plain dark look of 1.2
-    Classic,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 2] = [Skin::Rack, Skin::Classic];
-
     pub fn key(self) -> &'static str {
-        match self {
-            Skin::Rack => "rack",
-            Skin::Classic => "classic",
-        }
+        "rack"
     }
-
-    pub fn from_key(k: &str) -> Skin {
-        match k.trim() {
-            "classic" | "klassisch" => Skin::Classic,
-            _ => Skin::Rack,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Skin::Rack => "Rack '02",
-            Skin::Classic => "Classic",
-        }
-    }
-}
-
-static CURRENT: AtomicU8 = AtomicU8::new(0);
-
-pub fn current() -> Skin {
-    if CURRENT.load(Relaxed) == 1 {
-        Skin::Classic
-    } else {
+    pub fn from_key(_k: &str) -> Skin {
         Skin::Rack
     }
-}
-
-/// Faceplate, stripes and LCDs are drawn
-pub fn rack() -> bool {
-    current() == Skin::Rack
 }
 
 // ---- Rack '02 palette -------------------------------------------------------
@@ -68,17 +34,13 @@ const STEEL_HI: Color32 = Color32::from_rgb(0x3D, 0x46, 0x52);
 const STEEL_LO: Color32 = Color32::from_rgb(0x2A, 0x30, 0x39);
 
 /// Switch skins: sets the egui colours once (call when the skin changes and at start)
-pub fn apply(ctx: &egui::Context, skin: Skin) {
-    // one look for everybody since 1.3.0-rc.3 – the Classic skin is gone (the setting is ignored)
-    let _ = skin;
-    let skin = Skin::Rack;
-    CURRENT.store(if skin == Skin::Classic { 1 } else { 0 }, Relaxed);
+pub fn apply(ctx: &egui::Context) {
     ctx.style_mut(|style| {
         let mut v = egui::Visuals::dark();
         // readable on a dark stage: brighter normal text
         v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(185);
         v.widgets.inactive.fg_stroke.color = Color32::from_gray(200);
-        if skin == Skin::Rack {
+        {
             let r = egui::CornerRadius::same(3);
             v.panel_fill = PANEL;
             v.window_fill = Color32::from_rgb(0x23, 0x29, 0x31);
@@ -156,30 +118,12 @@ fn hline(sh: &mut Shapes, x: (f32, f32), y: f32, w: f32, c: Color32) {
     sh.push(egui::Shape::line_segment([Pos2::new(x.0, y), Pos2::new(x.1, y)], Stroke::new(w, c)));
 }
 
-/// Raised edge: light line on top, dark line at the bottom – makes a flat button a key
-pub fn bevel(painter: &egui::Painter, rect: Rect) {
-    let mut sh = Shapes::new();
-    hline(&mut sh, (rect.left() + 2.0, rect.right() - 2.0), rect.top() + 0.5, 1.0, Color32::from_white_alpha(38));
-    hline(&mut sh, (rect.left() + 2.0, rect.right() - 2.0), rect.bottom() - 0.5, 1.0, Color32::from_black_alpha(90));
-    painter.extend(sh);
-}
-
 /// Sunk edge: dark on top, light at the bottom – LCD windows and panels sit inside the plate
 pub fn inset(painter: &egui::Painter, rect: Rect) {
     let mut sh = Shapes::new();
     hline(&mut sh, (rect.left(), rect.right()), rect.top() + 0.5, 1.0, Color32::from_black_alpha(160));
     hline(&mut sh, (rect.left(), rect.right()), rect.bottom() - 0.5, 1.0, Color32::from_white_alpha(18));
     painter.extend(sh);
-}
-
-/// One slotted screw, slot turned by `angle` (radians) – each one a little different
-pub fn screw(sh: &mut Shapes, c: Pos2, r: f32, angle: f32) {
-    sh.push(egui::Shape::circle_filled(c + egui::vec2(0.0, 1.0), r, Color32::from_black_alpha(120)));
-    sh.push(egui::Shape::circle_filled(c, r, Color32::from_rgb(0x6A, 0x73, 0x7E)));
-    sh.push(egui::Shape::circle_filled(c - egui::vec2(r * 0.25, r * 0.25), r * 0.62, Color32::from_rgb(0xA9, 0xB2, 0xBC)));
-    sh.push(egui::Shape::circle_filled(c - egui::vec2(r * 0.35, r * 0.35), r * 0.3, Color32::from_rgb(0xC9, 0xD0, 0xD8)));
-    let d = egui::vec2(angle.cos(), angle.sin()) * (r * 0.8);
-    sh.push(egui::Shape::line_segment([c - d, c + d], Stroke::new(r * 0.32, Color32::from_rgb(0x2B, 0x31, 0x38))));
 }
 
 /// The faceplate behind the header: brushed blue-grey steel with a light top edge,
@@ -211,61 +155,10 @@ pub fn stripes(sh: &mut Shapes, rect: Rect) {
 
 // ---- 2000s keys: every button gets its gloss ------------------------------------
 
-/// Points of a rounded rectangle, clockwise from the top left
-fn rounded_points(rect: Rect, r: f32) -> Vec<Pos2> {
-    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
-    let mut pts = Vec::with_capacity(24);
-    let corners = [
-        (Pos2::new(rect.right() - r, rect.top() + r), -90.0_f32),
-        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
-        (Pos2::new(rect.left() + r, rect.bottom() - r), 90.0),
-        (Pos2::new(rect.left() + r, rect.top() + r), 180.0),
-    ];
-    for (c, start) in corners {
-        for k in 0..=5 {
-            let a = (start + 90.0 * k as f32 / 5.0).to_radians();
-            pts.push(c + egui::vec2(a.cos(), a.sin()) * r);
-        }
-    }
-    pts
-}
-
-/// A rounded rectangle filled with a vertical colour run given by `col(t)`, t = 0 top … 1 bottom
-pub fn rounded_gradient(sh: &mut Shapes, rect: Rect, r: f32, col: impl Fn(f32) -> Color32) {
-    let pts = rounded_points(rect, r);
-    let mut m = epaint::Mesh::default();
-    let h = rect.height().max(1.0);
-    let c = rect.center();
-    m.colored_vertex(c, col(0.5));
-    for p in &pts {
-        m.colored_vertex(*p, col(((p.y - rect.top()) / h).clamp(0.0, 1.0)));
-    }
-    let n = pts.len() as u32;
-    for i in 0..n {
-        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    sh.push(egui::Shape::mesh(m));
-}
-
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgba_unmultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
-}
-
-/// The classic glossy key: light top half, a soft break in the middle, darker bottom
-pub fn gloss(base: Color32) -> impl Fn(f32) -> Color32 {
-    let hi = mix(base, Color32::WHITE, 0.28);
-    let mid_hi = mix(base, Color32::WHITE, 0.10);
-    let mid_lo = mix(base, Color32::BLACK, 0.08);
-    let lo = mix(base, Color32::BLACK, 0.30);
-    move |t: f32| {
-        if t < 0.5 {
-            mix(hi, mid_hi, t / 0.5)
-        } else {
-            mix(mid_lo, lo, (t - 0.5) / 0.5)
-        }
-    }
 }
 
 /// A bundled picture as a texture, made once and kept
@@ -337,11 +230,42 @@ pub struct Key {
     stroke: Option<Stroke>,
     radius: f32,
     chunky: bool,
+    lcd: Option<Color32>,
+}
+
+/// The font of the keys: Fira Sans SemiBold (SIL OFL 1.1) – thicker than the light body text,
+/// so the labels read at a glance
+pub const KEY_FONT: &str = "keys";
+
+/// Key labels: a dark halo all round and a black shadow down-right (the light comes from the
+/// top left), then the text – readable on every key colour
+pub fn key_text(p: &egui::Painter, galley: std::sync::Arc<egui::Galley>, pos: Pos2, col: Color32, shadow: Color32) {
+    if shadow.a() > 0 {
+        let halo = Color32::from_rgba_unmultiplied(shadow.r(), shadow.g(), shadow.b(), shadow.a() / 3);
+        for d in [egui::vec2(-1.0, 0.0), egui::vec2(0.0, -1.0), egui::vec2(1.0, 0.0), egui::vec2(0.0, 1.0)] {
+            p.galley_with_override_text_color(pos + d, galley.clone(), halo);
+        }
+        p.galley_with_override_text_color(pos + egui::vec2(1.0, 1.0), galley.clone(), shadow);
+    }
+    p.galley_with_override_text_color(pos, galley, col);
+}
+
+/// Lay out a key label in the key font (an explicit size on the RichText stays). No style copy:
+/// the key font is only the fallback, so this costs no more than a normal button.
+fn key_galley(ui: &egui::Ui, text: egui::WidgetText, size: f32, own_font: bool) -> std::sync::Arc<egui::Galley> {
+    let font = if own_font {
+        egui::FontSelection::Style(egui::TextStyle::Body)
+    } else {
+        egui::FontSelection::FontId(egui::FontId::new(size, egui::FontFamily::Name(KEY_FONT.into())))
+    };
+    let mut job = text.into_layout_job(ui.style(), font, egui::Align::Center);
+    job.wrap.max_width = f32::INFINITY;
+    ui.fonts(|f| f.layout_job(job))
 }
 
 impl Key {
     pub fn new(text: impl Into<egui::WidgetText>) -> Self {
-        Self { text: text.into(), fill: None, frame: true, selected: false, small: false, min_size: egui::Vec2::ZERO, stroke: None, radius: 4.0, chunky: false }
+        Self { text: text.into(), fill: None, frame: true, selected: false, small: false, min_size: egui::Vec2::ZERO, stroke: None, radius: 4.0, chunky: false, lcd: None }
     }
     pub fn fill(mut self, c: impl Into<Color32>) -> Self {
         self.fill = Some(c.into());
@@ -359,6 +283,11 @@ impl Key {
     pub fn chunky(mut self) -> Self {
         self.chunky = true;
         self.radius = 5.0;
+        self
+    }
+    /// a little LCD window instead of a key (status displays): the digits light in `col`
+    pub fn lcd(mut self, col: Color32) -> Self {
+        self.lcd = Some(col);
         self
     }
     pub fn small(mut self) -> Self {
@@ -382,27 +311,43 @@ impl Key {
 impl egui::Widget for Key {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let pad = if self.small {
-            egui::vec2(9.0, 3.0)
+            egui::vec2(9.0, 4.0)
         } else if self.chunky {
             egui::vec2(14.0, 4.0)
         } else {
             ui.spacing().button_padding + egui::vec2(3.0, 1.0)
         };
-        let wrap_w = ui.available_width() - 2.0 * pad.x;
-        let style = if self.small { egui::TextStyle::Body } else { egui::TextStyle::Button };
-        let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), wrap_w, style);
+        let body = ui.style().text_styles.get(&egui::TextStyle::Body).map(|f| f.size).unwrap_or(14.0);
+        let size_pt = if self.small { body - 1.5 } else { body - 0.5 };
+        let galley = key_galley(ui, self.text, size_pt, self.lcd.is_some());
         let mut size = galley.size() + 2.0 * pad;
         // small keys too stay big enough to read and hit
-        size.y = size.y.max(if self.small { 22.0 } else { ui.spacing().interact_size.y });
+        size.y = size.y.max(if self.small { 24.0 } else { ui.spacing().interact_size.y });
+        // a given height is exact (the drawer handle is slimmer than a key)
+        if self.min_size.y > 0.0 {
+            size.y = self.min_size.y.max(galley.size().y);
+        }
         size.x = size.x.max(size.y * 1.4);
         let size = size.max(self.min_size);
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let enabled = ui.is_enabled();
+            let p = ui.painter();
+            let pos = rect.center() - galley.size() / 2.0;
+            if let Some(col) = self.lcd {
+                // a status window: sunk in, dark glass, lit digits
+                p.rect_filled(rect, 3.0, LCD);
+                inset(p, rect);
+                if resp.hovered() {
+                    p.rect_stroke(rect, 3.0, Stroke::new(1.0, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                }
+                p.galley_with_override_text_color(pos, galley, col);
+                return resp;
+            }
             let pressed = resp.is_pointer_button_down_on() || self.selected;
-            // bright, bold-looking text with a 1 px drop shadow – readable at a glance and from the side
+            // bright text with a dark halo and a shadow – readable at a glance and from the side
             let mut text_col = Color32::from_rgb(0xF6, 0xF7, 0xF9);
-            let mut shadow = Color32::from_black_alpha(200);
+            let mut shadow = Color32::from_black_alpha(255);
             if self.frame {
                 let mut base = match (self.selected, self.fill) {
                     (true, Some(f)) => mix(f, Color32::WHITE, 0.12),
@@ -413,16 +358,18 @@ impl egui::Widget for Key {
                     base = mix(base, Color32::WHITE, 0.10);
                 }
                 if !enabled {
-                    // switched off: the same glossy key, only darker – the label still clearly legible
+                    // switched off: the same key, only darker – the label still clearly legible
                     base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.45);
                     text_col = Color32::from_gray(165);
+                    shadow = Color32::from_black_alpha(200);
                 }
                 let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
-                key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected && enabled, outline);
+                key_face(p, rect, self.radius, base, pressed && !self.selected && enabled, outline);
                 if self.selected && self.fill.is_none() {
                     // lit amber key: dark text, engraved (light line under it)
                     text_col = Color32::from_rgb(0x24, 0x12, 0x04);
-                    shadow = Color32::from_white_alpha(90);
+                    shadow = Color32::TRANSPARENT;
+                    p.galley_with_override_text_color(pos + egui::vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(80));
                 }
             } else {
                 // a key without a frame (▸, ×): only the sign lights up on hover
@@ -432,35 +379,61 @@ impl egui::Widget for Key {
             if !enabled && !self.frame {
                 text_col = Color32::from_gray(120);
             }
-            let pos = rect.center() - galley.size() / 2.0 + if pressed && self.frame && !self.selected { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
-            if shadow.a() > 0 {
-                ui.painter().galley_with_override_text_color(pos + egui::vec2(0.0, 1.0), galley.clone(), shadow);
-            }
-            ui.painter().galley_with_override_text_color(pos, galley, text_col);
+            let pos = pos + if pressed && self.frame && !self.selected { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
+            key_text(p, galley, pos, text_col, shadow);
         }
         resp
     }
 }
 
-/// Two or more keys in one frame, exactly one lit – an either/or switch
+/// An either/or switch: one key cut into segments – round at the outer ends, a shared bar
+/// between them, exactly one segment lit. Mirror-symmetric for two options.
 pub fn switch<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    segmented(ui, value, options, false)
+}
+
+pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)], small: bool) -> bool {
+    let body = ui.style().text_styles.get(&egui::TextStyle::Body).map(|f| f.size).unwrap_or(14.0);
+    let size_pt = if small { body - 1.5 } else { body - 0.5 };
+    let galleys: Vec<_> = options.iter().map(|(_, l)| key_galley(ui, (*l).into(), size_pt, false)).collect();
+    let h = if small { 24.0 } else { ui.spacing().interact_size.y.max(26.0) };
+    let pad = if small { 10.0 } else { 14.0 };
+    // all segments as wide as the widest: symmetric
+    let seg_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 2.0 * pad;
+    let seg_w = seg_w.max(h * 1.3);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(seg_w * options.len() as f32, h), egui::Sense::hover());
     let mut changed = false;
-    egui::Frame::NONE
-        .fill(Color32::from_rgb(0x10, 0x14, 0x18))
-        .stroke(Stroke::new(1.0, KEY_EDGE))
-        .corner_radius(5.0)
-        .inner_margin(egui::Margin::same(2))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
-                for (v, label) in options {
-                    let on = *value == *v;
-                    if ui.add(Key::new(*label).selected(on)).clicked() && !on {
-                        *value = *v;
-                        changed = true;
-                    }
-                }
-            });
-        });
+    // the whole key once, unlit – the light falls across all segments alike
+    key_face(ui.painter(), rect, 5.0, KEY, false, KEY_EDGE);
+    for (i, ((v, _), galley)) in options.iter().zip(galleys).enumerate() {
+        let seg = Rect::from_min_size(rect.min + egui::vec2(seg_w * i as f32, 0.0), egui::vec2(seg_w, h));
+        let resp = ui.interact(seg, ui.id().with(("seg", i, rect.min.x as i32, rect.min.y as i32)), egui::Sense::click());
+        let on = *value == *v;
+        let clip = ui.painter().with_clip_rect(seg.intersect(ui.clip_rect()));
+        if on {
+            // the lit segment: the same key in amber, cut out of the whole shape
+            key_face(&clip, rect, 5.0, KEY_LIT, true, KEY_EDGE);
+        } else if resp.hovered() {
+            clip.rect_filled(rect.shrink(1.5), 5.0, Color32::from_white_alpha(16));
+        }
+        if i > 0 {
+            // the shared bar: a dark groove with a light edge
+            let x = seg.left();
+            let y = rect.y_range().shrink(2.0);
+            ui.painter().vline(x - 0.5, y, Stroke::new(1.5, KEY_EDGE));
+            ui.painter().vline(x + 1.0, y, Stroke::new(1.0, Color32::from_white_alpha(28)));
+        }
+        let pos = seg.center() - galley.size() / 2.0;
+        if on {
+            ui.painter().galley_with_override_text_color(pos + egui::vec2(0.0, 1.0), galley.clone(), Color32::from_white_alpha(80));
+            ui.painter().galley_with_override_text_color(pos, galley, Color32::from_rgb(0x24, 0x12, 0x04));
+        } else {
+            key_text(ui.painter(), galley, pos, Color32::from_rgb(0xF6, 0xF7, 0xF9), Color32::from_black_alpha(255));
+        }
+        if resp.clicked() && !on {
+            *value = *v;
+            changed = true;
+        }
+    }
     changed
 }

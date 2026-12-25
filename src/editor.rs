@@ -1025,16 +1025,21 @@ fn header_rows(
     show: Option<&Show>,
     st: &mut UiState,
 ) {
+    // size and language like in Waves plugins: top right. The block's width is measured (last
+    // frame), the master row gets exactly the rest and wraps inside it – nothing overlaps and
+    // nothing runs past the window edge
+    let edge = ui.clip_rect().right().min(ui.ctx().screen_rect().right()) - 6.0;
+    let ctrl_id = egui::Id::new("top_ctrl_w");
+    let ctrl_w = ui.ctx().data(|d| d.get_temp::<f32>(ctrl_id)).unwrap_or(300.0);
+    let avail = (edge - ui.cursor().left()).max(240.0);
     ui.horizontal(|ui| {
-        // size and language like in Waves plugins: top right. Laid out first so
-        // that the controls on the left wrap into a second row instead of
-        // overlapping them when the window is narrow.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            top_right_controls(ui, params, shared, st);
-            ui.add_space(12.0);
-            ui.with_layout(
+        {
+            let left_w = (avail - ctrl_w - 16.0).max(220.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_w, 0.0),
                 egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                 |ui| {
+                    ui.set_max_width(left_w);
                     // the switches act at once (shared); the host parameter follows for saving/automation
                     let mut m = shared.master();
                     // not at 100 %: yellow, at 0 %: red – a dimmed show must stand out
@@ -1074,7 +1079,8 @@ fn header_rows(
                     }
                 },
             );
-        });
+        }
+        right_block(ui, edge, ctrl_id, |ui| top_right_controls(ui, params, shared, st));
     });
 
     let target = show
@@ -1154,21 +1160,31 @@ fn header_background(shared: &Shared, show: Option<&Show>, st: &mut UiState) {
 /// Size, language, donate, help mode and header toggle – top right, in both header styles.
 /// Call inside a right-to-left layout.
 fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, st: &mut UiState) {
-    let mut scale = st.prefs.scale;
-    egui::ComboBox::from_id_salt("scale")
-        .selected_text(format!("{:.0} %", scale * 100.0))
-        .width(70.0)
-        .show_ui(ui, |ui| {
-            for s in UI_SCALES {
-                ui.selectable_value(&mut scale, s, format!("{:.0} %", s * 100.0));
-            }
-        });
-    ui.label(t("Größe", "Size"));
-    if scale != st.prefs.scale {
-        st.prefs.scale = scale;
+    // left to right: help, support, language, then "Size 125 %" (label before its value)
+    // help mode: while on, hovering things explains them
+    let help_btn = skin::Key::new(RichText::new(" ? ").strong())
+        .selected(st.prefs.help)
+        .corner_radius(ui.visuals().widgets.inactive.corner_radius);
+    if ui
+        .add(help_btn)
+        .on_hover_text(if st.prefs.help {
+            t("Hilfe an: Maus über etwas halten erklärt es. Klick schaltet aus.", "Help on: hover over anything to have it explained. Click to switch off.")
+        } else {
+            t("Hilfe einschalten: dann erklärt sich alles, worüber die Maus fährt.", "Switch help on: then everything explains itself when you hover over it.")
+        })
+        .clicked()
+    {
+        st.prefs.help = !st.prefs.help;
+        HELP.store(st.prefs.help, Relaxed);
         save_prefs(params, st);
-        request_window(params, &st.prefs);
     }
+
+    ui.add_space(8.0);
+    ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
+        donate_buttons(ui);
+    })
+    .response
+    .on_hover_text(t("Projekt unterstützen", "Support the project"));
 
     ui.add_space(8.0);
     let mut english = st.prefs.english;
@@ -1188,31 +1204,36 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     }
 
     ui.add_space(8.0);
-    ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
-        donate_buttons(ui);
-    })
-    .response
-    .on_hover_text(t("Projekt unterstützen", "Support the project"));
-
-    // help mode: while on, hovering things explains them
-    ui.add_space(8.0);
-    let help_btn = skin::Key::new(RichText::new(" ? ").strong())
-        .selected(st.prefs.help)
-        .corner_radius(ui.visuals().widgets.inactive.corner_radius);
-    if ui
-        .add(help_btn)
-        .on_hover_text(if st.prefs.help {
-            t("Hilfe an: Maus über etwas halten erklärt es. Klick schaltet aus.", "Help on: hover over anything to have it explained. Click to switch off.")
-        } else {
-            t("Hilfe einschalten: dann erklärt sich alles, worüber die Maus fährt.", "Switch help on: then everything explains itself when you hover over it.")
-        })
-        .clicked()
-    {
-        st.prefs.help = !st.prefs.help;
-        HELP.store(st.prefs.help, Relaxed);
+    ui.label(t("Größe", "Size"));
+    let mut scale = st.prefs.scale;
+    egui::ComboBox::from_id_salt("scale")
+        .selected_text(format!("{:.0} %", scale * 100.0))
+        .width(70.0)
+        .show_ui(ui, |ui| {
+            for s in UI_SCALES {
+                ui.selectable_value(&mut scale, s, format!("{:.0} %", s * 100.0));
+            }
+        });
+    if scale != st.prefs.scale {
+        st.prefs.scale = scale;
         save_prefs(params, st);
+        request_window(params, &st.prefs);
     }
+}
 
+/// Put a block flush against the right edge: its width is remembered from the last frame, the
+/// gap before it fills the rest of the line
+fn right_block(ui: &mut egui::Ui, edge: f32, id: egui::Id, add: impl FnOnce(&mut egui::Ui)) {
+    let w = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(300.0);
+    let gap = edge - ui.cursor().left() - w;
+    if gap > 0.0 {
+        ui.add_space(gap);
+    }
+    let r = ui.horizontal(|ui| add(ui)).response.rect;
+    if (r.width() - w).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, r.width()));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The master fader: a groove with a glowing orange run (yellow/red when dimmed, like before)
@@ -1220,7 +1241,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
 fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(180.0, 24.0), egui::Sense::click_and_drag());
     let old = *m;
-    let cap_w = 14.0;
+    let cap_w = 18.0;
     let x0 = rect.left() + cap_w / 2.0;
     let x1 = rect.right() - cap_w / 2.0;
     if let Some(p) = resp.interact_pointer_pos() {
@@ -1250,7 +1271,11 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
     }
     let cap = egui::Rect::from_center_size(egui::pos2(xm, rect.center().y), egui::vec2(cap_w, rect.height()));
     skin::key_face(p, cap, 3.0, Color32::from_rgb(0xC4, 0xCB, 0xD3), false, Color32::from_rgb(0x2B, 0x31, 0x38));
-    p.hline(cap.x_range().shrink(2.0), cap.center().y, egui::Stroke::new(2.0, skin::ORANGE));
+    // a horizontal fader: the grip ridges and the orange mark run across the travel (vertical)
+    for dx in [-4.0f32, 4.0] {
+        p.vline(cap.center().x + dx, cap.y_range().shrink(5.0), egui::Stroke::new(1.0, Color32::from_black_alpha(90)));
+    }
+    p.vline(cap.center().x, cap.y_range().shrink(3.0), egui::Stroke::new(2.0, skin::ORANGE));
     // value in a small display
     let txt = format!("{:>3.0} %", *m * 100.0);
     let col = tint.unwrap_or(skin::AMBER);
@@ -1443,8 +1468,9 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             }
         }
         midi_lamp(ui, shared, st);
-        // the usual controls as one block on the right (built right to left, like in the full header)
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| top_right_controls(ui, params, shared, st));
+        // the usual controls as one block on the right edge (wraps to the next line if no room)
+        let edge = ui.clip_rect().right().min(ui.ctx().screen_rect().right()) - 6.0;
+        right_block(ui, edge, egui::Id::new("top_ctrl_w_compact"), |ui| top_right_controls(ui, params, shared, st));
     });
 }
 

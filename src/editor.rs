@@ -285,6 +285,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 st.rate_pkts = shared.packets_sent.load(Relaxed);
                 st.lib_count = 1;
                 st.initialized = true;
+                // the scope starts at 4 channels per division: you see at once what the trace does
+                st.mon_zoom = 4;
             }
             // colours and edges of the chosen skin (readable on a dark stage in every skin)
             if st.skin_applied != Some(st.prefs.skin) {
@@ -334,9 +336,9 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         let stripe = egui::Rect::from_min_size(plate.left_bottom(), egui::vec2(plate.width(), 10.0));
                         skin::stripes(&mut sh, stripe);
                         ui.painter().set(behind, egui::Shape::Vec(sh));
-                        ui.add_space(10.0);
-                        fold_handle(ui, &params, st);
-                        ui.add_space(4.0);
+                        // the fold handle sits right on the stripes – no extra line for it
+                        fold_handle(ui, &params, st, stripe.center());
+                        ui.add_space(14.0);
                     } else {
                         header(ui, &params, &shared, setter, show.as_deref(), st);
                         ui.add_space(4.0);
@@ -344,8 +346,16 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     tab_bar(ui, &shared, st);
                 } else {
                     compact_bar(ui, &params, &shared, show.as_deref(), st);
-                    ui.add_space(4.0);
-                    fold_handle(ui, &params, st);
+                    // folded: a thin run of the stripes with the handle on it
+                    ui.add_space(6.0);
+                    let y = ui.cursor().top() + 5.0;
+                    let full = ui.max_rect();
+                    let stripe = egui::Rect::from_min_max(egui::pos2(full.left() - 8.0, y - 4.0), egui::pos2(full.right() + 8.0, y + 4.0));
+                    let mut sh = skin::Shapes::new();
+                    skin::stripes(&mut sh, stripe);
+                    ui.painter().extend(sh);
+                    fold_handle(ui, &params, st, stripe.center());
+                    ui.add_space(14.0);
                 }
                 header_background(&shared, show.as_deref(), st);
                 ui.separator();
@@ -490,6 +500,26 @@ fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) ->
             add(ui)
         });
     r.inner
+}
+
+/// A framed block that folds: click its heading (▾ / ▸) to hide the content and win room
+fn fold_section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let id = egui::Id::new(("fold-section", title.to_string()));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let open = state.is_open();
+    egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let head = ui
+            .add(egui::Label::new(section_title(&format!("{} {title}", if open { "▾" } else { "▸" }))).sense(egui::Sense::click()))
+            .on_hover_text(if open { t("Einklappen", "Fold") } else { t("Ausklappen", "Unfold") });
+        if head.clicked() {
+            state.toggle(ui);
+        }
+        state.show_body_unindented(ui, |ui| {
+            ui.separator();
+            add(ui);
+        });
+    });
 }
 
 /// New configuration loaded → refresh working copies without unsaved changes.
@@ -922,6 +952,8 @@ fn header(
     st: &mut UiState,
 ) {
     let glow = midi_glow(ui, shared, st);
+    // a narrow window moves whole controls to the next line; words never break letter by letter
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
     ui.horizontal_top(|ui| {
         brand(ui, glow);
         ui.add_space(12.0);
@@ -934,7 +966,7 @@ const SCOPE_FONT: &str = "scope";
 const BRAND_TEXT: Color32 = Color32::from_rgb(0xF1, 0xF4, 0xF7);
 
 /// Height of the logo in the header, in points
-const LOGO_H: f32 = 54.0;
+const LOGO_H: f32 = 46.0;
 
 /// The logo (assets/midi2dmx.png: MIDI socket, „Tino“, „MIDI₂DMX“), with what it speaks and
 /// the version below. The socket's five contacts glow up with incoming MIDI.
@@ -1233,7 +1265,7 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
 
 /// Fold the header away (more room, e.g. for the monitor) or bring it back: a drawer handle
 /// in the middle under the header, with words on it, so it is clear what it does
-fn fold_handle(ui: &mut egui::Ui, params: &BridgeParams, st: &mut UiState) {
+fn fold_handle(ui: &mut egui::Ui, params: &BridgeParams, st: &mut UiState, at: egui::Pos2) {
     let (label, tip) = if st.prefs.header_full {
         (
             t("▲  Kopf einklappen", "▲  Fold header"),
@@ -1245,9 +1277,11 @@ fn fold_handle(ui: &mut egui::Ui, params: &BridgeParams, st: &mut UiState) {
             t("Kopfbereich zeigen: Master, Blackout, Ausgabe, Ausgänge, MIDI", "Show the header: master, blackout, output, outputs, MIDI"),
         )
     };
+    let rect = egui::Rect::from_center_size(egui::pos2(ui.max_rect().center().x, at.y), egui::vec2(170.0, 20.0));
     let clicked = ui
-        .vertical_centered(|ui| ui.add(skin::Key::new(RichText::new(label).size(12.0)).small().min_size(egui::vec2(170.0, 20.0))).on_hover_text(tip).clicked())
-        .inner;
+        .put(rect, skin::Key::new(RichText::new(label).size(12.0)).small().min_size(egui::vec2(170.0, 20.0)))
+        .on_hover_text(tip)
+        .clicked();
     if clicked {
         st.prefs.header_full = !st.prefs.header_full;
         save_prefs(params, st);
@@ -1370,47 +1404,47 @@ fn live_alerts(ui: &mut egui::Ui, shared: &Shared) {
 /// Folded header: the tabs, and on the right what must always be visible – is anything going
 /// out (packets/s), blackout / output off – plus the usual controls
 fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: Option<&Show>, st: &mut UiState) {
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            top_right_controls(ui, params, shared, st);
-            ui.add_space(12.0);
-            // what goes out
-            let out_on = shared.out_on.load(Relaxed);
-            let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
-            let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
-            midi_lamp(ui, shared, st);
-            if shared.bypassed.load(Relaxed) {
-                ui.colored_label(RED, "✖ BYPASS");
-            } else if !out_on {
-                ui.colored_label(YELLOW, t("⚠ Ausgabe aus", "⚠ Output off"));
-            } else {
-                if shared.blackout_on.load(Relaxed) {
-                    ui.colored_label(RED, "✖ BLACKOUT");
-                }
-                if usb_ok {
-                    ui.colored_label(GREEN, "USB ✔");
-                }
-                let col = if st.rate > 0.5 { GREEN } else { YELLOW };
-                ui.colored_label(col, tf!("● {:.0} Pakete/s", "● {:.0} packets/s", st.rate)).on_hover_text(t(
-                    "Art-Net-Pakete, die diese Bridge gerade sendet",
-                    "Art-Net packets this bridge is sending right now",
-                ));
+    // one flowing row: when the window is narrow the rest moves to the next line – nothing
+    // lies on top of anything
+    ui.horizontal_wrapped(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        tab_buttons(ui, shared, st);
+        ui.add_space(12.0);
+        if let Some(s) = show {
+            ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
+        }
+        live_alerts(ui, shared);
+        if show.is_some_and(|s| s.error_count() > 0) {
+            ui.colored_label(RED, "⚠");
+        }
+        let m = shared.master();
+        if m < 0.999 {
+            ui.colored_label(if m <= 0.001 { RED } else { YELLOW }, format!("Master {:.0} %", m * 100.0));
+        }
+        // what goes out
+        let out_on = shared.out_on.load(Relaxed);
+        let usb = shared.usb_status.lock().map(|g| g.clone()).unwrap_or_default();
+        let usb_ok = usb.iter().any(|x| x.level == crate::usb::UsbLevel::Ok);
+        if shared.bypassed.load(Relaxed) {
+            ui.colored_label(RED, "✖ BYPASS");
+        } else if !out_on {
+            ui.colored_label(YELLOW, t("⚠ Ausgabe aus", "⚠ Output off"));
+        } else {
+            let col = if st.rate > 0.5 { GREEN } else { YELLOW };
+            ui.colored_label(col, tf!("● {:.0} Pakete/s", "● {:.0} packets/s", st.rate)).on_hover_text(t(
+                "Art-Net-Pakete, die diese Bridge gerade sendet",
+                "Art-Net packets this bridge is sending right now",
+            ));
+            if usb_ok {
+                ui.colored_label(GREEN, "USB ✔");
             }
-            let m = shared.master();
-            if m < 0.999 {
-                ui.colored_label(if m <= 0.001 { RED } else { YELLOW }, format!("Master {:.0} %", m * 100.0));
+            if shared.blackout_on.load(Relaxed) {
+                ui.colored_label(RED, "✖ BLACKOUT");
             }
-            if show.is_some_and(|s| s.error_count() > 0) {
-                ui.colored_label(RED, "⚠");
-            }
-            live_alerts(ui, shared);
-            if let Some(s) = show {
-                ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                tab_buttons(ui, shared, st);
-            });
-        });
+        }
+        midi_lamp(ui, shared, st);
+        ui.add_space(12.0);
+        top_right_controls(ui, params, shared, st);
     });
 }
 
@@ -1728,7 +1762,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     // ---- stage ----
     let mut tile = st.prefs.tile;
     let mut stage_view = st.prefs.stage_view;
-    section(ui, t("Bühne", "Stage"), |ui| {
+    fold_section(ui, t("Bühne", "Stage"), |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(t("Ansicht:", "View:")).small());
             // either/or: two keys in one frame, one lit
@@ -1970,6 +2004,20 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
         save_test_sel(&show.dir, &st.test_sel);
     }
     run_test(show, shared, st, held);
+}
+
+/// Who sends: IP and port, and whether it is this plugin or another program on this PC
+fn source_name(m: &crate::monitor::Monitor, s: &crate::monitor::Source) -> String {
+    let base = if s.port > 0 { format!("{}:{}", s.ip, s.port) } else { s.ip.to_string() };
+    if crate::monitor::is_own(m, s.ip) {
+        if crate::monitor::is_own_port(s.port) {
+            format!("{base}  {}", t("(dieses Plugin)", "(this plugin)"))
+        } else {
+            format!("{base}  {}", t("(anderes Programm auf diesem PC)", "(other program on this PC)"))
+        }
+    } else {
+        base
+    }
 }
 
 /// Test button: momentary (on while held), or latching in "Test hold" mode
@@ -2406,7 +2454,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             let who: Vec<String> = sources
                 .iter()
                 .filter(|s| s.active() && s.universe == u)
-                .map(|s| s.ip.to_string())
+                .map(|s| source_name(&m, s))
                 .collect();
             if who.len() > 1 {
                 ui.colored_label(
@@ -2457,16 +2505,13 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                             {
                                 st.mon_sel = Some((s.ip, s.universe));
                             }
-                            let mut who = s.ip.to_string();
-                            if crate::monitor::is_own(&m, s.ip) {
-                                who.push_str(t("  (dieser PC)", "  (this PC)"));
-                            }
-                            ui.colored_label(col, who);
+                            ui.colored_label(col, source_name(&m, s));
                             ui.colored_label(col, format!("{:.0}", s.rate));
                             let ago = s.last.elapsed().as_secs_f32();
                             ui.colored_label(col, if ago < 1.0 { t("jetzt", "now").to_string() } else { format!("{ago:.0} s") });
                             ui.colored_label(col, s.data[..s.len].iter().filter(|v| **v > 0).count().to_string());
-                            if mine.contains(&s.universe) && !crate::monitor::is_own(&m, s.ip) && s.active() {
+                            let ours = crate::monitor::is_own(&m, s.ip) && crate::monitor::is_own_port(s.port);
+                            if mine.contains(&s.universe) && !ours && s.active() {
                                 ui.colored_label(YELLOW, t("nutzt auch diese Bridge", "also used by this bridge"));
                             } else {
                                 ui.label("");
@@ -2948,7 +2993,7 @@ fn png_texture(ctx: &egui::Context, name: &'static str, bytes: &'static [u8], he
 }
 
 /// Any PNG (palette, grey, 16 bit, with or without alpha) as an egui image.
-fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
+pub(crate) fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
     let mut dec = png::Decoder::new(bytes);
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = dec.read_info().ok()?;
@@ -4311,7 +4356,7 @@ fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         let r = ui.scope(|ui| table_row(ui, add));
         let rect = r.response.rect;
         let mut sh = skin::Shapes::new();
-        skin::rounded_gradient(&mut sh, rect, 3.0, skin::gloss(Color32::from_rgb(0x44, 0x4E, 0x5B)));
+        skin::rounded_gradient(&mut sh, rect, 0.0, skin::gloss(Color32::from_rgb(0x44, 0x4E, 0x5B)));
         ui.painter().set(behind, egui::Shape::Vec(sh));
         ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
         return;

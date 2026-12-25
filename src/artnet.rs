@@ -86,6 +86,10 @@ fn make_socket() -> std::io::Result<UdpSocket> {
     let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     s.set_broadcast(true)?;
     s.set_nonblocking(true)?;
+    // the monitor tells our own packets from other programs on this PC by this port
+    if let Ok(a) = s.local_addr() {
+        crate::monitor::add_own_port(a.port());
+    }
     Ok(s)
 }
 

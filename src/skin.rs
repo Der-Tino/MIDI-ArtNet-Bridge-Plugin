@@ -188,12 +188,6 @@ pub fn faceplate(sh: &mut Shapes, rect: Rect) {
     gradient(sh, rect, STEEL_HI, STEEL_LO);
     hline(sh, (rect.left(), rect.right()), rect.top() + 0.5, 1.0, Color32::from_rgb(0x6B, 0x76, 0x86));
     hline(sh, (rect.left(), rect.right()), rect.bottom() - 0.5, 1.0, Color32::from_rgb(0x1A, 0x1F, 0x25));
-    let m = 11.0;
-    let r = 3.6;
-    screw(sh, Pos2::new(rect.left() + m, rect.top() + m), r, 0.6);
-    screw(sh, Pos2::new(rect.right() - m, rect.top() + m), r, -0.3);
-    screw(sh, Pos2::new(rect.left() + m, rect.bottom() - m), r, 1.2);
-    screw(sh, Pos2::new(rect.right() - m, rect.bottom() - m), r, 0.15);
 }
 
 /// The 70s stripes under the faceplate: cream, mustard, orange, rust, brown
@@ -274,28 +268,57 @@ pub fn gloss(base: Color32) -> impl Fn(f32) -> Color32 {
     }
 }
 
-/// Draw a key face (used by [`Key`], the tabs and the switches)
-pub fn key_face(painter: &egui::Painter, rect: Rect, r: f32, base: Color32, pressed: bool, outline: Color32) {
-    let mut sh = Shapes::new();
-    // a soft shadow under the key
+/// A bundled picture as a texture, made once and kept
+fn sprite(ctx: &egui::Context, name: &'static str, bytes: &'static [u8]) -> egui::TextureHandle {
+    let id = egui::Id::new(("sprite", name));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let img = crate::editor::decode_png(bytes).unwrap_or_else(|| egui::ColorImage::new([1, 1], Color32::TRANSPARENT));
+    let t = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+/// Draw a picture stretched like a 9-slice: the corners keep their size, edges and middle stretch.
+/// The key pictures are 48 × 32 px with 12 px corners, made for twice the point size.
+fn nine(p: &egui::Painter, tex: egui::TextureId, rect: Rect, tint: Color32, flip: bool) {
+    let (tw, th, tm) = (48.0_f32, 32.0_f32, 12.0_f32);
+    let m = (tm / 2.0).min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let xs = [rect.left(), rect.left() + m, rect.right() - m, rect.right()];
+    let ys = [rect.top(), rect.top() + m, rect.bottom() - m, rect.bottom()];
+    let us = [0.0, tm / tw, 1.0 - tm / tw, 1.0];
+    let vs = [0.0, tm / th, 1.0 - tm / th, 1.0];
+    for j in 0..3 {
+        for i in 0..3 {
+            let r = Rect::from_min_max(Pos2::new(xs[i], ys[j]), Pos2::new(xs[i + 1], ys[j + 1]));
+            if r.width() <= 0.0 || r.height() <= 0.0 {
+                continue;
+            }
+            let (v0, v1) = if flip { (1.0 - vs[j], 1.0 - vs[j + 1]) } else { (vs[j], vs[j + 1]) };
+            let uv = Rect { min: Pos2::new(us[i], v0), max: Pos2::new(us[i + 1], v1) };
+            p.image(tex, r, uv, tint);
+        }
+    }
+}
+
+/// Draw a key face from the key pictures (used by [`Key`], the tabs, the switches, the faders)
+pub fn key_face(painter: &egui::Painter, rect: Rect, _r: f32, base: Color32, pressed: bool, _outline: Color32) {
+    let ctx = painter.ctx();
+    let body = sprite(ctx, "key_body", include_bytes!("../assets/key_body.png"));
+    let gloss = sprite(ctx, "key_gloss", include_bytes!("../assets/key_gloss.png"));
+    let edge = sprite(ctx, "key_edge", include_bytes!("../assets/key_edge.png"));
     if !pressed {
-        sh.push(egui::Shape::rect_filled(rect.translate(egui::vec2(0.0, 1.0)), r, Color32::from_black_alpha(70)));
+        painter.rect_filled(rect.translate(egui::vec2(0.0, 1.5)), 5.0, Color32::from_black_alpha(60));
     }
-    let g = gloss(base);
-    if pressed {
-        rounded_gradient(&mut sh, rect, r, move |t| g(1.0 - t));
-    } else {
-        rounded_gradient(&mut sh, rect, r, g);
-    }
-    sh.push(egui::Shape::rect_stroke(rect, r, Stroke::new(1.0, outline), egui::StrokeKind::Inside));
-    // light edge on top
+    // the body picture is grey shading: tinted a bit brighter than the key colour, its middle
+    // lands on that colour
+    let tint = mix(base, Color32::WHITE, 0.18);
+    nine(painter, body.id(), rect, tint, pressed);
     if !pressed {
-        sh.push(egui::Shape::line_segment(
-            [Pos2::new(rect.left() + r, rect.top() + 1.5), Pos2::new(rect.right() - r, rect.top() + 1.5)],
-            Stroke::new(1.0, Color32::from_white_alpha(55)),
-        ));
+        nine(painter, gloss.id(), rect, Color32::WHITE, false);
     }
-    painter.extend(sh);
+    nine(painter, edge.id(), rect, Color32::WHITE, false);
 }
 
 /// Base colour of a normal key and of a lit (selected) key

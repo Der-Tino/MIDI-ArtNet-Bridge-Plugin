@@ -19,6 +19,8 @@ use crate::tf;
 #[derive(Clone)]
 pub struct Source {
     pub ip: Ipv4Addr,
+    /// UDP port it sends from: two programs on one PC share the IP, not the port
+    pub port: u16,
     /// 15-bit Art-Net port address (net · subnet · universe)
     pub universe: u16,
     pub data: [u8; DMX_SIZE],
@@ -64,6 +66,7 @@ pub fn internal_source(universe: u16, data: [u8; DMX_SIZE]) -> Source {
     }
     Source {
         ip: INTERNAL_IP,
+        port: 0,
         universe,
         data,
         len: DMX_SIZE,
@@ -217,7 +220,7 @@ fn listen(m: Arc<Monitor>) {
         m.rx_packets.fetch_add(1, Relaxed);
         if let Some((universe, data)) = parse_dmx(&buf[..n]) {
             m.rx_dmx.fetch_add(1, Relaxed);
-            record(&m, *from.ip(), universe, data);
+            record(&m, *from.ip(), from.port(), universe, data);
         }
         tick_rates(&m);
     }
@@ -235,14 +238,15 @@ fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
     Some((universe, &p[18..end]))
 }
 
-fn record(m: &Monitor, ip: Ipv4Addr, universe: u16, data: &[u8]) {
+fn record(m: &Monitor, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8]) {
     let Ok(mut v) = m.sources.lock() else { return };
     let now = Instant::now();
-    let s = match v.iter_mut().position(|s| s.ip == ip && s.universe == universe) {
+    let s = match v.iter_mut().position(|s| s.ip == ip && s.port == port && s.universe == universe) {
         Some(i) => &mut v[i],
         None => {
             v.push(Source {
                 ip,
+                port,
                 universe,
                 data: [0; DMX_SIZE],
                 len: 0,
@@ -253,8 +257,8 @@ fn record(m: &Monitor, ip: Ipv4Addr, universe: u16, data: &[u8]) {
                 win_start: now,
                 win_count: 0,
             });
-            v.sort_by_key(|s| (s.universe, s.ip));
-            let i = v.iter().position(|s| s.ip == ip && s.universe == universe).unwrap_or(0);
+            v.sort_by_key(|s| (s.universe, s.ip, s.port));
+            let i = v.iter().position(|s| s.ip == ip && s.port == port && s.universe == universe).unwrap_or(0);
             &mut v[i]
         }
     };
@@ -286,6 +290,25 @@ fn tick_rates(m: &Monitor) {
     if !background() {
         v.retain(|s| s.last.elapsed() < Duration::from_secs(60));
     }
+}
+
+fn own_ports() -> &'static Mutex<Vec<u16>> {
+    static P: OnceLock<Mutex<Vec<u16>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// A send socket of this plugin (any instance in this host)
+pub fn add_own_port(port: u16) {
+    if let Ok(mut v) = own_ports().lock() {
+        if !v.contains(&port) {
+            v.push(port);
+        }
+    }
+}
+
+/// Sent by this plugin (not by another program on the same PC)
+pub fn is_own_port(port: u16) -> bool {
+    own_ports().lock().map(|v| v.contains(&port)).unwrap_or(false)
 }
 
 /// "dieser PC" marker

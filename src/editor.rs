@@ -2239,12 +2239,27 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
                         }
                     }
                     let head = if names.is_empty() { config::stage_label(place as u8 + 1).to_string() } else { names.join(" · ") };
-                    ui.label(if idx.is_empty() { RichText::new(head).small().color(Color32::from_gray(90)) } else { group_text(&head, false) });
-                    ui.horizontal_wrapped(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(if idx.is_empty() { RichText::new(head).small().color(Color32::from_gray(90)) } else { group_text(&head, false) });
+                    });
+                    // the tiles centred in their place (width of the tile row from the last frame)
+                    let wid = egui::Id::new(("stage_row_w", place));
+                    let row_w = ui.ctx().data(|d| d.get_temp::<f32>(wid)).unwrap_or(0.0);
+                    let avail = ui.available_width();
+                    let r = ui.horizontal_wrapped(|ui| {
+                        if row_w > 0.0 && row_w < avail {
+                            ui.add_space((avail - row_w) / 2.0);
+                        }
+                        let x0 = ui.cursor().left();
                         for &i in idx {
                             stage_tile(ui, show, &show.fixtures[i], &all_vals[i], time, bpm, fmt, tile);
                         }
+                        ui.min_rect().right() - x0
                     });
+                    if (r.inner - row_w).abs() > 0.5 {
+                        ui.ctx().data_mut(|d| d.insert_temp(wid, r.inner));
+                        ui.ctx().request_repaint();
+                    }
                 })
                 .response;
             row_h = row_h.max(resp.rect.height());
@@ -4589,6 +4604,16 @@ fn fader_block(
                                         vis.widgets.active.bg_fill = col.gamma_multiply(0.75);
                                         vis.widgets.inactive.fg_stroke.color = Color32::WHITE;
                                     }
+                                    // every value box as wide as the widest value ("100 %", "255", "FF")
+                                    let widest = match vfmt {
+                                        1 => "100 %",
+                                        2 => "FF",
+                                        _ => "255",
+                                    };
+                                    let tw = ui.fonts(|f| {
+                                        f.layout_no_wrap(widest.into(), egui::TextStyle::Body.resolve(ui.style()), Color32::WHITE).size().x
+                                    });
+                                    ui.spacing_mut().interact_size.x = tw + 2.0 * ui.spacing().button_padding.x + 4.0;
                                     let slider = egui::Slider::new(&mut v, 0..=255u8)
                                         .trailing_fill(true)
                                         .custom_formatter(move |x, _| value_text(x as u8, vfmt))

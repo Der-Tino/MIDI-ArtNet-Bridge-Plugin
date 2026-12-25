@@ -384,7 +384,7 @@ impl egui::Widget for Key {
         let pad = if self.small {
             egui::vec2(5.0, 1.0)
         } else if self.chunky {
-            egui::vec2(16.0, 7.0)
+            egui::vec2(14.0, 4.0)
         } else {
             ui.spacing().button_padding + egui::vec2(3.0, 1.0)
         };

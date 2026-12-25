@@ -1443,8 +1443,8 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             }
         }
         midi_lamp(ui, shared, st);
-        ui.add_space(12.0);
-        top_right_controls(ui, params, shared, st);
+        // the usual controls as one block on the right (built right to left, like in the full header)
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| top_right_controls(ui, params, shared, st));
     });
 }
 
@@ -1690,7 +1690,12 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
             // real buttons: the inactive ones keep their grey frame; selected ones keep the
             // rounded corners (egui would square them)
             // big glossy keys, easy to hit; the open tab is lit amber
-            let mut b = skin::Key::new(RichText::new(text).strong().size(15.0)).selected(st.tab == tab).chunky();
+            // big keys under the full header; folded, the bar stays one slim line
+            let mut b = if st.prefs.header_full {
+                skin::Key::new(RichText::new(text).strong().size(14.0)).selected(st.tab == tab).chunky()
+            } else {
+                skin::Key::new(RichText::new(text).strong()).selected(st.tab == tab)
+            };
             // Live shows the state of the fader area: red = test, yellow = fader overrides
             if tab == Tab::Live {
                 if st.test_armed {
@@ -1802,14 +1807,15 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 }
                 ui.horizontal_wrapped(|ui| {
                     for (g, idx) in &runs {
+                        // the same look as the groups in the tables: orange frame, amber capitals
                         egui::Frame::NONE
-                            .stroke(egui::Stroke::new(1.0, Color32::from_gray(60)))
-                            .corner_radius(6.0)
+                            .stroke(egui::Stroke::new(1.0, skin::ORANGE.gamma_multiply(0.45)))
+                            .corner_radius(4.0)
                             .inner_margin(6.0)
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     let label = if g.is_empty() { t("Ohne Gruppe", "No group").to_string() } else { g.clone() };
-                                    ui.label(RichText::new(label).small().strong().color(Color32::from_gray(170)));
+                                    ui.label(group_text(&label, g.is_empty()));
                                     ui.horizontal(|ui| {
                                         for &i in idx {
                                             stage_tile(ui, show, &show.fixtures[i], &all_vals[i], time, bpm, fmt, tile);
@@ -1951,7 +1957,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 let grouped = show.fixtures.iter().any(|f| !f.group.trim().is_empty());
                 table_head(ui, |ui| {
                     if grouped {
-                        fixed_cell(ui, GUTTER, |_| {});
+                        ui.add_space(GUTTER);
                     }
                     fixed_cell(ui, ARROW_W, |_| {});
                     for (h, w) in [
@@ -2209,7 +2215,7 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
                         }
                     }
                     let head = if names.is_empty() { config::stage_label(place as u8 + 1).to_string() } else { names.join(" · ") };
-                    ui.label(RichText::new(head).small().strong().color(if idx.is_empty() { Color32::from_gray(90) } else { Color32::from_gray(175) }));
+                    ui.label(if idx.is_empty() { RichText::new(head).small().color(Color32::from_gray(90)) } else { group_text(&head, false) });
                     ui.horizontal_wrapped(|ui| {
                         for &i in idx {
                             stage_tile(ui, show, &show.fixtures[i], &all_vals[i], time, bpm, fmt, tile);
@@ -4467,7 +4473,7 @@ fn fader_block(
         table_row(ui, |ui| {
             let dev_test = st.test_armed && st.test_set.keys().any(|(fi, _)| *fi == i);
             if show.fixtures.iter().any(|f| !f.group.trim().is_empty()) {
-                fixed_cell(ui, GUTTER, |_| {});
+                ui.add_space(GUTTER);
             }
             fixed_cell(ui, ARROW_W, |ui| {
                 if ui
@@ -4496,7 +4502,7 @@ fn fader_block(
                 fixed_cell(ui, w, |ui| {
                     // universe and DMX address in amber digits – read-only, so no box around them
                     let lcd = (k == 3 || k == 4) && !dev_test && !dev_ovr;
-                    let lbl = if lcd { RichText::new(txt.as_str()).monospace().color(skin::AMBER) } else { rt };
+                    let lbl = if lcd { RichText::new(txt.as_str()).strong().color(skin::AMBER) } else { rt };
                     let resp = ui.add(egui::Label::new(lbl).sense(egui::Sense::click()));
                     if resp.on_hover_text(txt.as_str()).clicked() {
                         toggle = true;
@@ -6043,7 +6049,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 "MIDI",
             ];
             if st.patch.iter().any(|e| !e.group.trim().is_empty()) {
-                cell(ui, GUTTER, &mut |_| {});
+                ui.add_space(GUTTER);
             }
             for (w, hd) in W.iter().zip(heads) {
                 cell(ui, *w, &mut |ui| {
@@ -6100,7 +6106,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 table_row(ui, |ui| {
                     let e = &mut st.patch[i];
                     if any_group {
-                        cell(ui, GUTTER, &mut |_| {});
+                        ui.add_space(GUTTER);
                     }
                     cell(ui, W[0], &mut |ui| {
                         if ui

@@ -144,6 +144,10 @@ struct UiState {
     mon_trace_key: (u32, u16),
     /// Patch tab windows: add a custom device, add from the library, address plan
     add_win: bool,
+    /// the add window picks a fixture for this patch line instead of adding a device
+    replace_fx: Option<usize>,
+    /// the library is drawn inside the add window right now
+    lib_in_win: bool,
     add_query: String,
     plan_open: bool,
     /// search in the Custom Fixtures picker
@@ -6094,6 +6098,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             let down_ok = i + 1 < n && st.patch[i + 1].group.trim() == g;
             let open = st.patch_open.contains(&st.patch[i].name);
             let mut toggle = false;
+            let mut pick = false;
             let frame_fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
             egui::Frame::NONE.fill(frame_fill).show(ui, |ui| {
                 table_row(ui, |ui| {
@@ -6154,9 +6159,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 ))
                                 .clicked()
                             {
-                                if !open {
-                                    toggle = true;
-                                }
+                                pick = true;
                             }
                         }
                     });
@@ -6335,20 +6338,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         if show.type_info(&st.patch[i].fixture).is_none() {
                             ui.horizontal(|ui| {
                                 ui.colored_label(RED, tf!("⚠ Fixture „{}“ fehlt –", "⚠ Fixture “{}” is missing –", st.patch[i].fixture));
-                                let e = &mut st.patch[i];
-                                egui::ComboBox::from_id_salt(("fx", i))
-                                    .selected_text(t("andere wählen …", "choose another …"))
-                                    .width(280.0)
-                                    .height(400.0)
-                                    .show_ui(ui, |ui| {
-                                        // templates are starting points for own fixtures, not devices
-                                        for ti in show.types.iter().filter(|ti| !ti.template) {
-                                            if ui.selectable_label(false, format!("{}  ({})", ti.ft.name, type_src(ti))).clicked() {
-                                                e.fixture = ti.ft.id.clone();
-                                                e.mode = None;
-                                            }
-                                        }
-                                    });
+                                // the full picker, like "Add device": own fixtures and the whole library
+                                if ui.add(skin::Key::new(t("Fixture wählen …", "Choose fixture …"))).clicked() {
+                                    st.replace_fx = Some(i);
+                                    st.add_win = true;
+                                }
                             });
                             ui.add_space(4.0);
                         }
@@ -6368,6 +6362,10 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     ui.add_space(4.0);
                 }
             });
+            if pick {
+                st.replace_fx = Some(i);
+                st.add_win = true;
+            }
             if toggle {
                 let name = st.patch[i].name.clone();
                 if !st.patch_open.remove(&name) {
@@ -6497,7 +6495,13 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
     }
     let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut added: Option<String> = None;
-    egui::Window::new(t("Gerät hinzufügen", "Add device"))
+    // picking a fixture for an existing line (its fixture is missing) instead of adding one
+    let replace = st.replace_fx.filter(|&i| i < st.patch.len());
+    let title = match replace {
+        Some(i) => tf!("Fixture für „{}“ wählen", "Choose fixture for “{}”", st.patch[i].name),
+        None => t("Gerät hinzufügen", "Add device").to_string(),
+    };
+    egui::Window::new(title)
         .id(egui::Id::new("addwin"))
         .open(&mut open)
         .default_size([760.0, 560.0])
@@ -6518,7 +6522,9 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
             });
             ui.separator();
             if st.add_tab == 2 {
+                st.lib_in_win = true;
                 library_tab(ui, show, shared, st);
+                st.lib_in_win = false;
                 return;
             }
             ui.horizontal(|ui| {
@@ -6533,10 +6539,17 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                 }
             });
             ui.label(
-                RichText::new(t(
-                    "Klick fügt ein Gerät an der nächsten freien Adresse ein (Universum 0) – das Fenster bleibt offen für mehr.",
-                    "A click adds a device at the next free address (universe 0) – the window stays open for more.",
-                ))
+                RichText::new(if replace.is_some() {
+                    t(
+                        "Klick setzt diese Fixture für das Gerät ein – Adresse und Name bleiben.",
+                        "A click puts this fixture on the device – address and name stay.",
+                    )
+                } else {
+                    t(
+                        "Klick fügt ein Gerät an der nächsten freien Adresse ein (Universum 0) – das Fenster bleibt offen für mehr.",
+                        "A click adds a device at the next free address (universe 0) – the window stays open for more.",
+                    )
+                })
                 .weak()
                 .small(),
             );
@@ -6562,6 +6575,13 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                         .selectable_label(false, format!("{label}  ·  {}", tf!("{chans} Kanäle", "{chans} channels")))
                         .clicked()
                     {
+                        if let Some(i) = replace {
+                            st.patch[i].fixture = ti.ft.id.clone();
+                            st.patch[i].mode = None;
+                            added = Some(tf!("„{}“ eingesetzt – Speichern nicht vergessen", "“{}” set – don't forget to save", ti.ft.name));
+                            st.add_win = false;
+                            continue;
+                        }
                         let len = chans.max(1);
                         let address = show.next_free_address(&st.patch, 0, len).unwrap_or(1);
                         st.patch.push(PatchEntry {
@@ -6592,7 +6612,10 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                 }
             });
         });
-    st.add_win = open;
+    st.add_win &= open;
+    if !st.add_win {
+        st.replace_fx = None;
+    }
     if let Some(m) = added {
         st.info = Some((true, m));
     }
@@ -7529,6 +7552,21 @@ fn library_detail(
     };
 
     ui.add_space(4.0);
+    // opened from a line whose fixture is missing: put this one on that line
+    if let Some(i) = st.replace_fx.filter(|&i| st.lib_in_win && i < st.patch.len()) {
+        if ui
+            .add(skin::Key::new(tf!("Für „{}“ einsetzen", "Use for “{}”", st.patch[i].name)).fill(skin::KEY_LIT))
+            .on_hover_text(t("Adresse, Name und Gruppe des Geräts bleiben.", "The device keeps its address, name and group."))
+            .clicked()
+        {
+            st.patch[i].fixture = format!("{}{}", config::LIB_PREFIX, library::slug(&e.manufacturer, &e.model));
+            st.patch[i].mode = (ft.modes.len() > 1).then(|| mode.name.clone());
+            st.info = Some((true, tf!("„{}“ eingesetzt – Speichern nicht vergessen", "“{}” set – don't forget to save", e.model)));
+            st.add_win = false;
+            st.replace_fx = None;
+        }
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         if ui
             .add(skin::Key::new(t("Zum Patch hinzufügen", "Add to patch")))

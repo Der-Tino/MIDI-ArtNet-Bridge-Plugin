@@ -1280,9 +1280,9 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>) -> bool {
     skin::key_face(p, cap, 3.0, Color32::from_rgb(0xC4, 0xCB, 0xD3), false, Color32::from_rgb(0x2B, 0x31, 0x38));
     // a horizontal fader: the grip ridges and the orange mark run across the travel (vertical)
     for dx in [-4.0f32, 4.0] {
-        p.vline(cap.center().x + dx, cap.y_range().shrink(5.0), egui::Stroke::new(1.0, Color32::from_black_alpha(90)));
+        p.vline(cap.center().x + dx, cap.y_range().shrink(5.0), egui::Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
     }
-    p.vline(cap.center().x, cap.y_range().shrink(3.0), egui::Stroke::new(2.0, skin::ORANGE));
+    p.vline(cap.center().x, cap.y_range().shrink(3.0), egui::Stroke::new(2.0_f32, skin::ORANGE));
     // value in a small display
     let txt = format!("{:>3.0} %", *m * 100.0);
     // the value: white at 100 %, yellow as soon as it is moved, red at 0
@@ -1629,7 +1629,7 @@ fn midi_lamp(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     let off = Color32::from_gray(55);
     let c = if glow > 0.0 { off.lerp_to_gamma(GREEN, 0.35 + 0.65 * glow) } else if n > 0 { Color32::from_rgb(40, 80, 50) } else { off };
     ui.painter().circle_filled(r.center(), 5.0, c);
-    ui.painter().circle_stroke(r.center(), 5.0, egui::Stroke::new(1.0, Color32::from_gray(25)));
+    ui.painter().circle_stroke(r.center(), 5.0, egui::Stroke::new(1.0_f32, Color32::from_gray(25)));
     resp.on_hover_text(if n == 0 {
         t("MIDI: noch nichts empfangen. Läuft die Spur in Reaper, und geht ihr MIDI in dieses Plugin?", "MIDI: nothing received yet. Is the track playing in Reaper, and does its MIDI go into this plugin?")
     } else {
@@ -1834,7 +1834,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     for (g, idx) in &runs {
                         // the same look as the groups in the tables: orange frame, amber capitals
                         egui::Frame::NONE
-                            .stroke(egui::Stroke::new(1.0, skin::ORANGE.gamma_multiply(0.45)))
+                            .stroke(egui::Stroke::new(1.0_f32, skin::ORANGE.gamma_multiply(0.45)))
                             .corner_radius(4.0)
                             .inner_margin(6.0)
                             .show(ui, |ui| {
@@ -1881,7 +1881,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     // the stroke keeps its width in every state, so the content never shifts
     egui::Frame::group(ui.style())
         .fill(fill)
-        .stroke(egui::Stroke::new(2.0, stroke))
+        .stroke(egui::Stroke::new(2.0_f32, stroke))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -2220,7 +2220,7 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             let resp = egui::Frame::NONE
-                .stroke(egui::Stroke::new(1.0, if idx.is_empty() { Color32::from_gray(45) } else { line }))
+                .stroke(egui::Stroke::new(1.0_f32, if idx.is_empty() { Color32::from_gray(45) } else { line }))
                 .corner_radius(6.0)
                 .inner_margin(6.0)
                 .show(&mut child, |ui| {
@@ -2251,7 +2251,7 @@ fn stage_layout(ui: &mut egui::Ui, show: &Show, all_vals: &[Vec<u8>], time: f64,
     }
     // audience edge
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
-    ui.painter().hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(2.0, Color32::from_gray(90)));
+    ui.painter().hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(2.0_f32, Color32::from_gray(90)));
     ui.painter().text(
         r.center_bottom(),
         egui::Align2::CENTER_BOTTOM,
@@ -4288,7 +4288,7 @@ fn group_frames(ui: &egui::Ui, spans: &[(f32, f32)], right: f32) {
     let left = ui.max_rect().left();
     for &(top, bottom) in spans {
         let r = egui::Rect::from_min_max(egui::pos2(left, top - 3.0), egui::pos2(right, bottom + 2.0));
-        ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(1.0, skin::ORANGE.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(1.0_f32, skin::ORANGE.gamma_multiply(0.45)), egui::StrokeKind::Inside);
         let bar = egui::Rect::from_min_max(r.min, egui::pos2(r.left() + 3.0, r.bottom()));
         ui.painter().rect_filled(bar, egui::CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 }, skin::ORANGE);
     }
@@ -4318,7 +4318,7 @@ fn table_line() -> Color32 {
 fn expanded_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(Color32::from_rgb(30, 34, 40))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(62, 78, 100)))
+        .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(62, 78, 100)))
         .corner_radius(4.0)
         .inner_margin(egui::Margin { left: 10, right: 8, top: 8, bottom: 8 })
         .outer_margin(egui::Margin { left: ARROW_W as i8 - 6, right: 0, top: 4, bottom: 6 })
@@ -4345,7 +4345,7 @@ fn table_cell(ui: &mut egui::Ui, w: f32, add: &mut dyn FnMut(&mut egui::Ui)) {
     // a bit of room around, so a focused text field's highlight isn't cut off
     child.set_clip_rect(inner.expand2(egui::vec2(4.0, 2.0)).intersect(ui.clip_rect()));
     add(&mut child);
-    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, table_line()));
+    ui.painter().vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0_f32, table_line()));
 }
 
 /// A table row: cells side by side without gaps, a line underneath
@@ -4354,7 +4354,7 @@ fn table_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         ui.spacing_mut().item_spacing.x = 0.0;
         add(ui)
     });
-    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0, table_line()));
+    ui.painter().hline(r.response.rect.x_range(), r.response.rect.bottom() + 0.5, egui::Stroke::new(1.0_f32, table_line()));
     r.inner
 }
 
@@ -4367,7 +4367,7 @@ fn table_head(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let mut sh = skin::Shapes::new();
     skin::gradient(&mut sh, rect, Color32::from_rgb(0x55, 0x60, 0x6E), Color32::from_rgb(0x38, 0x40, 0x4B));
     ui.painter().set(behind, egui::Shape::Vec(sh));
-    ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0, skin::ORANGE));
+    ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, egui::Stroke::new(2.0_f32, skin::ORANGE));
 }
 
 /// The maker cell: a manufacturer in plain text; „Meine Fixtures“, „Vorlage“ … in italic blue,
@@ -5932,7 +5932,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 ui.add(
                     skin::Key::new(RichText::new(t("Gruppen …", "Groups …")).color(skin::AMBER).strong())
                         .fill(Color32::from_rgb(0x5A, 0x33, 0x18))
-                        .stroke(egui::Stroke::new(1.0, skin::ORANGE)),
+                        .stroke(egui::Stroke::new(1.0_f32, skin::ORANGE)),
                 ),
                 "Gruppen anlegen, umbenennen, sortieren, löschen und ihren Platz auf der Bühne wählen.",
                 "Create, rename, sort and delete groups, and choose their place on the stage.",
@@ -7875,7 +7875,7 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
         .show(ui, |ui| {
             egui::Frame::NONE
                 .fill(Color32::from_rgb(28, 36, 48))
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(62, 86, 120)))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(62, 86, 120)))
                 .corner_radius(6.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {

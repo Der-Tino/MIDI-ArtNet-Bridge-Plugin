@@ -311,14 +311,15 @@ impl Key {
 impl egui::Widget for Key {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let pad = if self.small {
-            egui::vec2(9.0, 4.0)
+            egui::vec2(10.0, 4.0)
         } else if self.chunky {
             egui::vec2(14.0, 4.0)
         } else {
-            ui.spacing().button_padding + egui::vec2(3.0, 1.0)
+            // room on both sides: the label never sits on the rounded edge
+            ui.spacing().button_padding + egui::vec2(7.0, 1.0)
         };
         let body = ui.style().text_styles.get(&egui::TextStyle::Body).map(|f| f.size).unwrap_or(14.0);
-        let size_pt = if self.small { body - 1.5 } else { body - 0.5 };
+        let size_pt = if self.small { body - 1.5 } else { body - 1.0 };
         let galley = key_galley(ui, self.text, size_pt, self.lcd.is_some());
         let mut size = galley.size() + 2.0 * pad;
         // small keys too stay big enough to read and hit

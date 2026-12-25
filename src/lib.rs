@@ -45,7 +45,7 @@ pub struct BridgeParams {
     #[persist = "editor-state"]
     pub editor_state: Arc<EguiState>,
 
-    /// leer = Standardordner (Dokumente/DMX-Bridge)
+    /// leer = Standardordner (Dokumente/Der-Tino/MIDI2DMX)
     #[persist = "config-dir"]
     pub config_dir: RwLock<String>,
 
@@ -111,8 +111,8 @@ impl Drop for DmxBridge {
 
 impl Plugin for DmxBridge {
     // shown in the host; CLAP_ID / VST3_CLASS_ID below stay the same so old projects keep loading
-    const NAME: &'static str = "Tino MIDI2DMX";
-    const VENDOR: &'static str = "DMX Node";
+    const NAME: &'static str = "MIDI2DMX";
+    const VENDOR: &'static str = "Der-Tino";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");

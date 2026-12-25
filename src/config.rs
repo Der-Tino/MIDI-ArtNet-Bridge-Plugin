@@ -1,6 +1,6 @@
 //! Textdatei-basiertes Fixture-Management.
 //!
-//! Ordnerstruktur (Standard: Dokumente/DMX-Bridge):
+//! Ordnerstruktur (Standard: Dokumente/Der-Tino/MIDI2DMX):
 //!   config.txt          Art-Net-Ziel, MIDI-Kanal → Universum/Block
 //!   patch.txt           Name | Fixture | Universum | Adresse | [Modus] [anzahl=n]
 //!                       (Standard-Patch; weitere benannte Patches in patches/*.txt,
@@ -1061,12 +1061,37 @@ pub fn note_name(n: u8) -> String {
     format!("{}{}", NAMES[n as usize % 12], n as i32 / 12 - 1)
 }
 
-pub fn default_config_dir() -> PathBuf {
+fn documents_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    home.join("Documents").join("DMX-Bridge")
+    home.join("Documents")
+}
+
+/// The folder before 1.3.0: Documents/DMX-Bridge
+pub fn legacy_config_dir() -> PathBuf {
+    documents_dir().join("DMX-Bridge")
+}
+
+/// Documents/Der-Tino/MIDI2DMX (one folder per Tino plugin). The old Documents/DMX-Bridge is
+/// moved there once, whole; if that fails (a file open elsewhere …) the old folder is used.
+pub fn default_config_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let new = documents_dir().join("Der-Tino").join("MIDI2DMX");
+        let old = legacy_config_dir();
+        if new.exists() || !old.is_dir() {
+            return new;
+        }
+        let moved = new.parent().is_some_and(|p| fs::create_dir_all(p).is_ok()) && fs::rename(&old, &new).is_ok();
+        if moved || new.exists() {
+            new
+        } else {
+            old
+        }
+    })
+    .clone()
 }
 
 // ---------------------------------------------------------------------------
@@ -2621,7 +2646,7 @@ pub fn effect_to_text(e: &Effect) -> String {
 
 pub fn fixture_to_text(name: &str, channels: &[FixtureChannel], source_note: Option<&str>) -> String {
     let mut out = String::new();
-    out.push_str(t("# Fixture – gespeichert vom DMX-Bridge-Editor\n", "# Fixture – saved by the Tino MIDI2DMX editor\n"));
+    out.push_str(t("# Fixture – gespeichert vom Tino-MIDI2DMX-Editor\n", "# Fixture – saved by the Tino MIDI2DMX editor\n"));
     if let Some(n) = source_note {
         out.push_str(&format!("# {}\n", cell(n)));
     }

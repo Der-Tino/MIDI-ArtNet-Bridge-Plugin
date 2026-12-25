@@ -81,12 +81,13 @@ jobs:
           cp library/QLCPLUS-LICENSE.txt target/bundled/
           cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
           cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
+          cp assets/fonts/FiraSans-OFL.txt target/bundled/
           printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
           # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
           PY=python3; command -v python3 >/dev/null || PY=python
           $PY tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt "$(rustc -vV | sed -n 's/host: //p')"
           cd target/bundled
-          ZIP="DMX-Bridge-${{ matrix.zip }}.zip"
+          ZIP="MIDI2DMX-${{ matrix.zip }}.zip"
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "../../$ZIP" ./*
           else
@@ -96,8 +97,8 @@ jobs:
       - name: Als Artifact hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: DMX-Bridge-${{ matrix.name }}
-          path: DMX-Bridge-${{ matrix.zip }}.zip
+          name: MIDI2DMX-${{ matrix.name }}
+          path: MIDI2DMX-${{ matrix.zip }}.zip
 
   # macOS in its own job, on both runner pools (Apple Silicon and Intel): GitHub's Mac
   # pools are sometimes out of capacity and give up after ~15 min. The release does not
@@ -143,17 +144,18 @@ jobs:
           cp library/QLCPLUS-LICENSE.txt target/bundled/
           cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
           cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
+          cp assets/fonts/FiraSans-OFL.txt target/bundled/
           printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
           # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
           python3 tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt x86_64-apple-darwin aarch64-apple-darwin
           cd target/bundled
-          zip -r -y ../../DMX-Bridge-macos-universal.zip ./*
+          zip -r -y ../../MIDI2DMX-macos-universal.zip ./*
 
       - name: Als Artifact hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: DMX-Bridge-${{ matrix.name }}
-          path: DMX-Bridge-macos-universal.zip
+          name: MIDI2DMX-${{ matrix.name }}
+          path: MIDI2DMX-macos-universal.zip
 
       - name: An das Release anhängen
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
@@ -162,7 +164,7 @@ jobs:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ contains(env.TAG, 'alpha') || contains(env.TAG, 'beta') || contains(env.TAG, 'rc') }}
-          files: DMX-Bridge-macos-universal.zip
+          files: MIDI2DMX-macos-universal.zip
 
   release:
     name: release
@@ -184,7 +186,7 @@ jobs:
         run: |
           ls -l dist
           for z in windows linux; do
-            test -f "dist/DMX-Bridge-$z.zip" || { echo "::error::DMX-Bridge-$z.zip fehlt"; exit 1; }
+            test -f "dist/MIDI2DMX-$z.zip" || { echo "::error::MIDI2DMX-$z.zip fehlt"; exit 1; }
           done
           # the Mac ZIP is added by the build-mac job when a Mac runner was available
 

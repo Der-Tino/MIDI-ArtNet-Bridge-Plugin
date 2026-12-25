@@ -4705,7 +4705,7 @@ fn fader_block(
                                 }
                                 if st.test_set.contains_key(&(i, c))
                                     && ui
-                                        .add(skin::Key::new("×").small())
+                                        .add(skin::Key::new(RichText::new("✕").size(16.0)).small())
                                         .on_hover_text(t("Testwert entfernen", "Remove the test value"))
                                         .clicked()
                                 {
@@ -5994,7 +5994,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             ui.horizontal(|ui| {
                 ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
                 undo |= ui.add(skin::Key::new(t("Rückgängig", "Undo"))).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
-                if ui.add(skin::Key::new("×").small()).clicked() {
+                if ui.add(skin::Key::new(RichText::new("✕").size(16.0)).small()).clicked() {
                     st.patch_removed = None;
                 }
             });
@@ -8128,7 +8128,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             });
                         ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
                     }
-                    if ui.add(skin::Key::new("×").small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
+                    if ui.add(skin::Key::new(RichText::new("✕").size(16.0)).small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
                         remove = Some(ch);
                     }
                     ui.end_row();

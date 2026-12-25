@@ -167,7 +167,7 @@ fn fetch() -> Result<Latest, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_millis(1500))
         .timeout(Duration::from_secs(3))
-        .user_agent(concat!("MIDI-ArtNet-Bridge/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Tino-MIDI2DMX/", env!("CARGO_PKG_VERSION")))
         .build();
     let body = agent
         .get(API_URL)

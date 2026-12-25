@@ -24,10 +24,10 @@ plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no 
 
 **1. Download** the ZIP for your system from the
 [**Releases page**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest)
-(under *Assets*: `DMX-Bridge-windows.zip`, `DMX-Bridge-macos-universal.zip` or
-`DMX-Bridge-linux.zip`). Don't use the green *Code* button – that's the source code.
+(under *Assets*: `MIDI2DMX-windows.zip`, `MIDI2DMX-macos-universal.zip` or
+`MIDI2DMX-linux.zip`). Don't use the green *Code* button – that's the source code.
 
-**2. Unzip** it. Inside are `DMX Bridge.clap` and `DMX Bridge.vst3`. You only need one
+**2. Unzip** it. Inside are `MIDI2DMX.clap` and `MIDI2DMX.vst3`. You only need one
 of them – **CLAP is recommended** for Reaper.
 
 **3. Copy** the plugin into the plugin folder. Paste the short path into the address bar
@@ -41,7 +41,7 @@ of Explorer / *Go to Folder* in Finder; create the folder if it doesn't exist.
 | VST3 | `%COMMONPROGRAMFILES%\VST3` | `C:\Program Files\Common Files\VST3` |
 | CLAP without admin rights | `%LOCALAPPDATA%\Programs\Common\CLAP` | `C:\Users\<you>\AppData\Local\Programs\Common\CLAP` |
 
-`DMX Bridge.vst3` is a folder on Windows – copy the whole folder.
+`MIDI2DMX.vst3` is a folder on Windows – copy the whole folder.
 
 **macOS** (Finder → *Go* → *Go to Folder…*, or ⇧⌘G)
 
@@ -53,7 +53,7 @@ of Explorer / *Go to Folder* in Finder; create the folder if it doesn't exist.
 The plugin is not signed, so remove the quarantine flag once in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"MIDI2DMX.clap"
 ```
 
 **Linux**
@@ -64,15 +64,15 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"
 | VST3 | `~/.vst3` | `/home/<you>/.vst3` |
 
 **4. In Reaper:** *Options → Preferences → Plug-ins → CLAP* (or *VST*) → **Re-scan**.
-Then add **DMX Bridge (DMX Node)** to your light MIDI track.
+Then add **MIDI2DMX (Der-Tino)** to your light MIDI track.
 
 **5. Your settings and fixtures** live in the configuration folder, created on first start:
 
 | System | Paste this | Full path |
 |---|---|---|
-| Windows | `%USERPROFILE%\Documents\DMX-Bridge` | `C:\Users\<you>\Documents\DMX-Bridge` |
-| macOS | `~/Documents/DMX-Bridge` | `/Users/<you>/Documents/DMX-Bridge` |
-| Linux | `~/Documents/DMX-Bridge` | `/home/<you>/Documents/DMX-Bridge` |
+| Windows | `%USERPROFILE%\Documents\Der-Tino\MIDI2DMX` | `C:\Users\<you>\Documents\Der-Tino\MIDI2DMX` |
+| macOS | `~/Documents/Der-Tino/MIDI2DMX` | `/Users/<you>/Documents/Der-Tino/MIDI2DMX` |
+| Linux | `~/Documents/Der-Tino/MIDI2DMX` | `/home/<you>/Documents/Der-Tino/MIDI2DMX` |
 
 On Windows it is always this folder in your user profile, even if your Documents
 folder is synced to OneDrive. You can pick another folder under *Settings*.
@@ -252,7 +252,7 @@ are picked up automatically** within about a second. Each save keeps the previou
 version as `.bak`. To move your setup to another computer, copy the whole folder.
 
 ```
-DMX-Bridge/
+Der-Tino/MIDI2DMX/
 ├── config.txt          Art-Net target IP, refresh rate, MIDI channel → universe/block, outputs
 ├── patch.dmxpatch      default patch: name | fixture | universe | start address
 ├── patches/            more named patches (Tour.dmxpatch, Club.dmxpatch, …)

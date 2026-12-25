@@ -66,7 +66,8 @@ pub fn effective_dir(params: &BridgeParams) -> PathBuf {
         .read()
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if s.is_empty() {
+    // empty, or the old default folder saved in a project: the (moved) default folder
+    if s.is_empty() || PathBuf::from(&s) == config::legacy_config_dir() {
         config::default_config_dir()
     } else {
         PathBuf::from(s)

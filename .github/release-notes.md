@@ -8,14 +8,14 @@ CHANGES_HERE
 ### Downloads
 | System | File |
 |---|---|
-| Windows | `DMX-Bridge-windows.zip` |
-| Linux | `DMX-Bridge-linux.zip` |
-| macOS (Intel + Apple Silicon) | `DMX-Bridge-macos-universal.zip` – full releases only |
+| Windows | `MIDI2DMX-windows.zip` |
+| Linux | `MIDI2DMX-linux.zip` |
+| macOS (Intel + Apple Silicon) | `MIDI2DMX-macos-universal.zip` – full releases only |
 
 ### Installation
-- **Windows:** `DMX Bridge.clap` → `%COMMONPROGRAMFILES%\CLAP\` (or `DMX Bridge.vst3` → `%COMMONPROGRAMFILES%\VST3\`)
+- **Windows:** `MIDI2DMX.clap` → `%COMMONPROGRAMFILES%\CLAP\` (or `MIDI2DMX.vst3` → `%COMMONPROGRAMFILES%\VST3\`)
 - **macOS:** `~/Library/Audio/Plug-Ins/CLAP/`, then once in Terminal:
-  `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"`
+  `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"MIDI2DMX.clap"`
 - **Linux:** `~/.clap/` or `~/.vst3/`
 - REAPER: the CLAP version sets “Prevent anticipative FX” for its track by itself; for VST3 switch
   it off by hand.

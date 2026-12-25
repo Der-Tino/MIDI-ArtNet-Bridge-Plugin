@@ -24,11 +24,11 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 
 **1. Herunterladen:** Auf der
 [**Releases-Seite**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest)
-unter *Assets* die ZIP für dein System laden: `DMX-Bridge-windows.zip`,
-`DMX-Bridge-macos-universal.zip` oder `DMX-Bridge-linux.zip`. Nicht den grünen
+unter *Assets* die ZIP für dein System laden: `MIDI2DMX-windows.zip`,
+`MIDI2DMX-macos-universal.zip` oder `MIDI2DMX-linux.zip`. Nicht den grünen
 *Code*-Knopf nehmen – das ist der Quellcode.
 
-**2. Entpacken.** Darin liegen `DMX Bridge.clap` und `DMX Bridge.vst3`. Du brauchst nur
+**2. Entpacken.** Darin liegen `MIDI2DMX.clap` und `MIDI2DMX.vst3`. Du brauchst nur
 eins davon – für Reaper **am besten CLAP**.
 
 **3. In den Plugin-Ordner kopieren.** Den kurzen Pfad in die Adresszeile des Explorers
@@ -42,7 +42,7 @@ bzw. in Finder → *Gehe zu Ordner* einfügen; gibt es den Ordner noch nicht, ei
 | VST3 | `%COMMONPROGRAMFILES%\VST3` | `C:\Program Files\Common Files\VST3` |
 | CLAP ohne Admin-Rechte | `%LOCALAPPDATA%\Programs\Common\CLAP` | `C:\Users\<du>\AppData\Local\Programs\Common\CLAP` |
 
-`DMX Bridge.vst3` ist unter Windows ein Ordner – den ganzen Ordner kopieren.
+`MIDI2DMX.vst3` ist unter Windows ein Ordner – den ganzen Ordner kopieren.
 
 **macOS** (Finder → *Gehe zu* → *Gehe zum Ordner …* oder ⇧⌘G)
 
@@ -54,7 +54,7 @@ bzw. in Finder → *Gehe zu Ordner* einfügen; gibt es den Ordner noch nicht, ei
 Das Plugin ist nicht signiert. Darum einmalig im Terminal die Quarantäne entfernen:
 
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"MIDI2DMX.clap"
 ```
 
 **Linux**
@@ -65,15 +65,15 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"DMX Bridge.clap"
 | VST3 | `~/.vst3` | `/home/<du>/.vst3` |
 
 **4. In Reaper:** *Options → Preferences → Plug-ins → CLAP* (bzw. *VST*) → **Re-scan**.
-Dann **DMX Bridge (DMX Node)** auf die Licht-MIDI-Spur legen.
+Dann **MIDI2DMX (Der-Tino)** auf die Licht-MIDI-Spur legen.
 
 **5. Deine Einstellungen und Fixtures** liegen im Konfig-Ordner, den das Plugin beim ersten Start anlegt:
 
 | System | Einfügen | Voller Pfad |
 |---|---|---|
-| Windows | `%USERPROFILE%\Documents\DMX-Bridge` | `C:\Users\<du>\Documents\DMX-Bridge` |
-| macOS | `~/Documents/DMX-Bridge` | `/Users/<du>/Documents/DMX-Bridge` |
-| Linux | `~/Documents/DMX-Bridge` | `/home/<du>/Documents/DMX-Bridge` |
+| Windows | `%USERPROFILE%\Documents\Der-Tino\MIDI2DMX` | `C:\Users\<du>\Documents\Der-Tino\MIDI2DMX` |
+| macOS | `~/Documents/Der-Tino/MIDI2DMX` | `/Users/<du>/Documents/Der-Tino/MIDI2DMX` |
+| Linux | `~/Documents/Der-Tino/MIDI2DMX` | `/home/<du>/Documents/Der-Tino/MIDI2DMX` |
 
 Unter Windows ist es immer dieser Ordner im Benutzerprofil, auch wenn deine Dokumente
 mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen anderen Ordner wählen.
@@ -251,7 +251,7 @@ Alles lässt sich im Plugin oder per Hand in einem Texteditor bearbeiten – **g
 vorherige Version als `.bak` liegen. Zum Umziehen auf ein anderes Gerät den ganzen Ordner kopieren.
 
 ```
-DMX-Bridge/
+Der-Tino/MIDI2DMX/
 ├── config.txt            Art-Net-IP, Rate, MIDI-Kanal → Universum/Block, Ausgänge
 ├── patch.dmxpatch        Standard-Patch: Name | Fixture | Universum | Startadresse
 ├── patches/              weitere benannte Patches (Tour.dmxpatch, Club.dmxpatch, …)

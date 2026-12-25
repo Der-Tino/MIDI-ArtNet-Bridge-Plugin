@@ -382,7 +382,7 @@ impl Key {
 impl egui::Widget for Key {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let pad = if self.small {
-            egui::vec2(5.0, 1.0)
+            egui::vec2(9.0, 3.0)
         } else if self.chunky {
             egui::vec2(14.0, 4.0)
         } else {
@@ -392,7 +392,9 @@ impl egui::Widget for Key {
         let style = if self.small { egui::TextStyle::Body } else { egui::TextStyle::Button };
         let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), wrap_w, style);
         let mut size = galley.size() + 2.0 * pad;
-        size.y = size.y.max(if self.small { 0.0 } else { ui.spacing().interact_size.y });
+        // small keys too stay big enough to read and hit
+        size.y = size.y.max(if self.small { 22.0 } else { ui.spacing().interact_size.y });
+        size.x = size.x.max(size.y * 1.4);
         let size = size.max(self.min_size);
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
@@ -411,17 +413,12 @@ impl egui::Widget for Key {
                     base = mix(base, Color32::WHITE, 0.10);
                 }
                 if !enabled {
-                    // switched off: flat and dark, the label still clearly legible
-                    base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.6);
-                    text_col = Color32::from_gray(150);
+                    // switched off: the same glossy key, only darker – the label still clearly legible
+                    base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.45);
+                    text_col = Color32::from_gray(165);
                 }
                 let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
-                if enabled {
-                    key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected, outline);
-                } else {
-                    ui.painter().rect_filled(rect, 4.0, base);
-                    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside);
-                }
+                key_face(ui.painter(), rect, self.radius, base, pressed && !self.selected && enabled, outline);
                 if self.selected && self.fill.is_none() {
                     // lit amber key: dark text, engraved (light line under it)
                     text_col = Color32::from_rgb(0x24, 0x12, 0x04);

@@ -1,4 +1,4 @@
-<img width="1200" alt="Tino MIDI2DMX" src="docs/banner.svg" />
+<img width="1200" alt="Tino MIDI2DMX" src="docs/banner.png" />
 
 > **Tino MIDI₂DMX** ist der neue Name von *MIDI ArtNet Bridge* (ab 1.3). Alte REAPER-Projekte laden das Plugin weiter, dein Konfig-Ordner bleibt, wo er ist.
 

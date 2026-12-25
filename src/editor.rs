@@ -2779,63 +2779,58 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
     );
 }
 
-/// Tiny deterministic random numbers for dirt and scratches (same every frame)
-struct Grain(u32);
-impl Grain {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 % 10_000) as f32 / 10_000.0
+/// A picture that repeats (lacquer grain, brushed metal, wear): decoded once, kept, drawn tiled.
+/// Baked pictures instead of hundreds of little strokes every frame – looks used, costs nothing.
+fn tile_texture(ctx: &egui::Context, name: &'static str, bytes: &'static [u8]) -> egui::TextureHandle {
+    let id = egui::Id::new(name);
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return tex;
     }
+    let img = decode_png(bytes).unwrap_or_else(|| egui::ColorImage::new([1, 1], Color32::TRANSPARENT));
+    let opts = egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR };
+    let tex = ctx.load_texture(name, img, opts);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
 }
 
-/// Wear on a surface: fine scratches and specks of dirt, denser towards the bottom
-fn weathering(p: &egui::Painter, r: egui::Rect, seed: u32, scratches: usize, specks: usize, light: bool, strength: f32) {
-    // splitmix-style scramble: nearby seeds must not give similar (copied-looking) patterns
-    let mut h = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-    h ^= h >> 15;
-    h = h.wrapping_mul(0xC2B2_AE35);
-    h ^= h >> 13;
-    let mut g = Grain(h | 1);
-    for _ in 0..4 {
-        g.next();
-    }
-    for _ in 0..scratches {
-        let a = egui::pos2(r.left() + g.next() * r.width(), r.top() + g.next() * r.height());
-        let ang = (g.next() * 50.0 - 25.0 + if g.next() > 0.7 { 90.0 } else { 0.0 }).to_radians();
-        let len = 4.0 + g.next() * g.next() * 46.0;
-        let dir = egui::vec2(ang.cos(), ang.sin());
-        let peak = strength * if light { 5.0 + g.next() * 11.0 } else { 4.0 + g.next() * 9.0 };
-        let w = 0.4 + g.next() * 0.4;
-        // tapered: strongest in the middle, fading out at both ends; soft halo + thin core
-        let segs = 8;
-        for k in 0..segs {
-            let t0 = k as f32 / segs as f32;
-            let t1 = (k + 1) as f32 / segs as f32;
-            let fade = (std::f32::consts::PI * (t0 + t1) / 2.0).sin();
-            let al = peak * fade;
-            let (rgb, halo) = if light { ([255u8, 255, 255], 0.35) } else { ([0u8, 0, 0], 0.3) };
-            let p0 = a + dir * (len * t0);
-            let p1 = a + dir * (len * t1);
-            p.line_segment([p0, p1], egui::Stroke::new(w + 1.6, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * halo) as u8)));
-            p.line_segment([p0, p1], egui::Stroke::new(w, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.7) as u8)));
-        }
-    }
-    for _ in 0..specks {
-        let y = g.next().sqrt(); // more towards the bottom
-        let c = egui::pos2(r.left() + g.next() * r.width(), r.top() + y * r.height());
-        let rr = 0.4 + g.next() * g.next() * 1.4;
-        let (rgb, al) = if light {
-            ([200u8, 200, 190], strength * (8.0 + g.next() * 18.0))
-        } else {
-            ([40u8, 32, 20], strength * (10.0 + g.next() * 24.0))
-        };
-        // feathered speck: soft halo around a small core
-        p.circle_filled(c, rr * 2.0, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.3) as u8));
-        p.circle_filled(c, rr, Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (al * 0.7) as u8));
-    }
+/// Surface pictures of the Tinotronix
+#[derive(Clone, Copy)]
+enum Surface {
+    /// fine grain of stove-enamelled lacquer
+    Grain,
+    /// brushed aluminium, streaks running sideways
+    Brushed,
+    /// scratches and specks of years on the road
+    Wear,
 }
+
+/// Lay a surface picture over a rounded rectangle (one texel per screen pixel, tiled).
+/// `seed` shifts the pattern so two buttons never look copied; `strength` 0..1 fades it.
+fn surface(p: &egui::Painter, r: egui::Rect, rad: f32, kind: Surface, seed: u32, strength: f32) {
+    let ctx = p.ctx();
+    let tex = match kind {
+        Surface::Grain => tile_texture(ctx, "tx_grain", include_bytes!("../assets/tx_grain.png")),
+        Surface::Brushed => tile_texture(ctx, "tx_brushed", include_bytes!("../assets/tx_brushed.png")),
+        Surface::Wear => tile_texture(ctx, "tx_wear", include_bytes!("../assets/tx_wear.png")),
+    };
+    let tile = tex.size_vec2() / ctx.pixels_per_point();
+    let off = egui::vec2((seed % 997) as f32 / 997.0, (seed / 997 % 991) as f32 / 991.0);
+    let uv = |q: egui::Pos2| egui::pos2((q.x - r.left()) / tile.x + off.x, (q.y - r.top()) / tile.y + off.y);
+    let tint = Color32::from_white_alpha((strength.clamp(0.0, 1.0) * 255.0) as u8);
+    let mut m = egui::Mesh::with_texture(tex.id());
+    let c = r.center();
+    m.vertices.push(egui::epaint::Vertex { pos: c, uv: uv(c), color: tint });
+    let pts = rounded_poly(r, rad);
+    for q in &pts {
+        m.vertices.push(egui::epaint::Vertex { pos: *q, uv: uv(*q), color: tint });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
 
 /// Black knurled knob as on the scope, white index line; `cap` = red centre cap (big knobs)
 /// Knurled ring between two radii, ribs lit from the top left; turns with `angle`
@@ -2990,6 +2985,7 @@ fn pistachio_plate(p: &egui::Painter, r: egui::Rect) {
         p.rect_filled(r.translate(egui::vec2(0.0, 1.2)).expand(g), 3.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
     }
     grad_rounded(p, r, 3.0, Color32::from_rgb(196, 214, 176), Color32::from_rgb(140, 162, 124));
+    surface(p, r, 3.0, Surface::Brushed, 0x7F4A_7C15, 0.7);
     // anodised sheen: a soft lighter band over the upper half, a hint of metal
     let band = egui::Rect::from_min_max(r.min + egui::vec2(2.0, 2.0), egui::pos2(r.right() - 2.0, r.center().y));
     grad_rounded(p, band, 2.0, Color32::from_rgba_premultiplied(34, 36, 30, 34), Color32::TRANSPARENT);
@@ -3015,7 +3011,8 @@ fn bakelite_button(p: &egui::Painter, r: egui::Rect, label: &str, down: bool, se
             egui::Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 240, 110)),
         );
     }
-    weathering(p, r, seed, 0, 4, false, 1.0);
+    surface(p, r, 2.5, Surface::Grain, seed, 1.0);
+    surface(p, r, 2.5, Surface::Wear, seed ^ 0x5555, 0.8);
     p.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(8.5), Color32::from_rgb(52, 46, 34));
 }
 
@@ -3509,6 +3506,7 @@ fn monitor_scope(
     // sturdy aluminium frame: lit from above, dark at the bottom, bevelled inner edge
     let frame = outer.shrink(0.5);
     grad_rounded(&p, frame, 8.0, Color32::from_rgb(222, 222, 218), Color32::from_rgb(132, 132, 128));
+    surface(&p, frame, 8.0, Surface::Brushed, 0x2545_F491, 1.0);
     p.rect_stroke(frame, 8.0, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 110)), egui::StrokeKind::Inside);
     let panel = outer.shrink(alu);
     p.rect_filled(panel.expand(1.5), 4.5, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
@@ -3517,8 +3515,8 @@ fn monitor_scope(
         [panel.left_bottom() + egui::vec2(3.0, 0.5), panel.right_bottom() + egui::vec2(-3.0, 0.5)],
         egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
     );
-    weathering(&p, panel.shrink(4.0), 0x1D2F_A531, 60, 140, false, 1.0);
-    weathering(&p, panel.shrink(4.0), 0x9E37_79B9, 20, 0, true, 1.0);
+    surface(&p, panel, 3.0, Surface::Grain, 0x1D2F_A531, 1.0);
+    surface(&p, panel, 3.0, Surface::Wear, 0x9E37_79B9, 1.0);
     // nameplate + incandescent pilot lamp, top right
     let plate_y = panel.top() + (bezel.top() - panel.top()) / 2.0;
     // maker's emblem, top left: a picture file, see assets/tinotronix.png. Any size and shape works, it is fitted into the plate.
@@ -3546,7 +3544,8 @@ fn monitor_scope(
         p.rect_filled(bezel.translate(egui::vec2(0.0, 1.5)).expand(g), 5.0 + g, Color32::from_rgba_unmultiplied(0, 0, 0, a));
     }
     grad_rounded(&p, bezel, 5.0, Color32::from_rgb(230, 227, 217), Color32::from_rgb(198, 194, 182));
-    weathering(&p, bezel, 0x6A09_E667, 18, 60, false, 1.0);
+    surface(&p, bezel, 5.0, Surface::Grain, 0x6A09_E667, 0.9);
+    surface(&p, bezel, 5.0, Surface::Wear, 0x3C6E_F372, 0.7);
     grad_rounded(&p, screen.expand(7.0), 6.0, Color32::from_rgb(112, 108, 98), Color32::from_rgb(184, 180, 168));
     grad_rounded(&p, screen.expand(3.0), 7.0, Color32::from_rgb(8, 8, 8), Color32::from_rgb(32, 31, 28));
     radial_rounded(&p, screen, 7.0, screen.center(), Color32::from_rgb(12, 42, 50), Color32::from_rgb(3, 12, 15));
@@ -3893,7 +3892,7 @@ fn monitor_scope(
     }
 
     // ---- glass: dust and fine scratches (no scanlines – a scope draws vectors) ----
-    weathering(&sp, screen, 0xBB67_AE85, 14, 70, true, 0.5);
+    surface(&sp, screen, 7.0, Surface::Wear, 0xBB67_AE85, 0.35);
 
     // screws
     for c in [bezel.left_top(), bezel.right_top(), bezel.left_bottom(), bezel.right_bottom()] {

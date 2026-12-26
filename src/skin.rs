@@ -198,8 +198,9 @@ fn nine(p: &egui::Painter, tex: egui::TextureId, rect: Rect, tint: Color32, flip
     }
 }
 
-/// Draw a key face from the key pictures (used by [`Key`], the tabs, the switches, the faders)
-pub fn key_face(painter: &egui::Painter, rect: Rect, _r: f32, base: Color32, pressed: bool, _outline: Color32) {
+/// A key drawn from the three key pictures (body tinted in `base`, sheen, edge) – the shape,
+/// corners and outline all come from the pictures, nothing is stroked on top
+pub fn key_face(painter: &egui::Painter, rect: Rect, base: Color32, pressed: bool) {
     let ctx = painter.ctx();
     let body = sprite(ctx, "key_body", include_bytes!("../assets/key_body.png"));
     let gloss = sprite(ctx, "key_gloss", include_bytes!("../assets/key_gloss.png"));
@@ -230,8 +231,6 @@ pub struct Key {
     selected: bool,
     small: bool,
     min_size: egui::Vec2,
-    stroke: Option<Stroke>,
-    radius: f32,
     chunky: bool,
     lcd: Option<Color32>,
 }
@@ -268,7 +267,7 @@ fn key_galley(ui: &egui::Ui, text: egui::WidgetText, size: f32, own_font: bool) 
 
 impl Key {
     pub fn new(text: impl Into<egui::WidgetText>) -> Self {
-        Self { text: text.into(), fill: None, frame: true, selected: false, small: false, min_size: egui::Vec2::ZERO, stroke: None, radius: 4.0, chunky: false, lcd: None }
+        Self { text: text.into(), fill: None, frame: true, selected: false, small: false, min_size: egui::Vec2::ZERO, chunky: false, lcd: None }
     }
     pub fn fill(mut self, c: impl Into<Color32>) -> Self {
         self.fill = Some(c.into());
@@ -285,7 +284,6 @@ impl Key {
     /// a big key, easy to hit (the tabs)
     pub fn chunky(mut self) -> Self {
         self.chunky = true;
-        self.radius = 5.0;
         self
     }
     /// a little LCD window instead of a key (status displays): the digits light in `col`
@@ -299,14 +297,6 @@ impl Key {
     }
     pub fn min_size(mut self, s: egui::Vec2) -> Self {
         self.min_size = s;
-        self
-    }
-    pub fn stroke(mut self, s: impl Into<Stroke>) -> Self {
-        self.stroke = Some(s.into());
-        self
-    }
-    pub fn corner_radius(mut self, r: impl Into<egui::CornerRadius>) -> Self {
-        self.radius = r.into().nw as f32;
         self
     }
 }
@@ -371,8 +361,7 @@ impl egui::Widget for Key {
                     text_col = Color32::from_gray(150);
                     shadow = Color32::from_black_alpha(150);
                 }
-                let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
-                key_face(p, rect, self.radius, base, pressed && !self.selected && enabled, outline);
+                key_face(p, rect, base, pressed && !self.selected && enabled);
                 if self.selected && self.fill.is_none() {
                     // lit amber key: dark text, engraved (light line under it)
                     text_col = Color32::from_rgb(0x24, 0x12, 0x04);
@@ -412,7 +401,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
     let (rect, _) = ui.allocate_exact_size(egui::vec2(seg_w * options.len() as f32, h), egui::Sense::hover());
     let mut changed = false;
     // the whole key once, unlit – the light falls across all segments alike
-    key_face(ui.painter(), rect, 5.0, KEY, false, KEY_EDGE);
+    key_face(ui.painter(), rect, KEY, false);
     for (i, ((v, _), galley)) in options.iter().zip(galleys).enumerate() {
         let seg = Rect::from_min_size(rect.min + egui::vec2(seg_w * i as f32, 0.0), egui::vec2(seg_w, h));
         let resp = ui.interact(seg, ui.id().with(("seg", i, rect.min.x as i32, rect.min.y as i32)), egui::Sense::click());
@@ -420,7 +409,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
         let clip = ui.painter().with_clip_rect(seg.intersect(ui.clip_rect()));
         if on {
             // the lit segment: the same key in amber, cut out of the whole shape
-            key_face(&clip, rect, 5.0, KEY_LIT, true, KEY_EDGE);
+            key_face(&clip, rect, KEY_LIT, true);
         } else if resp.hovered() {
             clip.rect_filled(rect.shrink(1.5), 5.0, Color32::from_white_alpha(16));
         }

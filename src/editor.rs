@@ -1185,8 +1185,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     // left to right: help, support, language, then "Size 125 %" (label before its value)
     // help mode: while on, hovering things explains them
     let help_btn = skin::Key::new(RichText::new(" ? ").strong())
-        .selected(st.prefs.help)
-        .corner_radius(ui.visuals().widgets.inactive.corner_radius);
+        .selected(st.prefs.help);
     if ui
         .add(help_btn)
         .on_hover_text(if st.prefs.help {
@@ -1292,7 +1291,7 @@ fn master_fader(ui: &mut egui::Ui, m: &mut f32, tint: Option<Color32>, width: f3
         p.rect_filled(egui::Rect::from_min_max(run.min, egui::pos2(run.max.x, run.center().y)), 0.0, Color32::from_white_alpha(40));
     }
     let cap = egui::Rect::from_center_size(egui::pos2(xm, rect.center().y), egui::vec2(cap_w, rect.height()));
-    skin::key_face(p, cap, 3.0, Color32::from_rgb(0xC4, 0xCB, 0xD3), false, Color32::from_rgb(0x2B, 0x31, 0x38));
+    skin::key_face(p, cap, Color32::from_rgb(0xC4, 0xCB, 0xD3), false);
     // a horizontal fader: the grip ridges and the orange mark run across the travel (vertical)
     for dx in [-4.0f32, 4.0] {
         p.vline(cap.center().x + dx, cap.y_range().shrink(5.0), egui::Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
@@ -1933,8 +1932,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 if ui
                     .add(
                         skin::Key::new(RichText::new(txt).strong().color(Color32::WHITE))
-                            .fill(col)
-                            .corner_radius(4.0),
+                            .fill(col),
                     )
                     .on_hover_text(t(
                         "Testmodus an/aus. Im Testmodus schicken die Test-Taster Licht, ohne die Show zu stören.",
@@ -1951,7 +1949,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     test_button(ui, st, &mut held, TestTarget::All, t("Alle testen", "Test all"));
                     let hold_txt = RichText::new(t("Test halten", "Test hold")).strong();
                     if ui
-                        .add(skin::Key::new(hold_txt).selected(st.test_hold).corner_radius(4.0))
+                        .add(skin::Key::new(hold_txt).selected(st.test_hold))
                         .on_hover_text(t(
                             "An: Test-Taster rasten ein (Klick an, Klick aus) – zum Hinlaufen und Prüfen.\nAus: an nur solange gedrückt.",
                             "On: test buttons latch (click on, click off) – to walk over and check.\nOff: on only while held.",
@@ -2064,8 +2062,7 @@ fn test_button(ui: &mut egui::Ui, st: &mut UiState, held: &mut Option<TestTarget
     let latched = st.test_latched.contains(&target);
     let r = ui.add(
         skin::Key::new(RichText::new(label).strong())
-            .fill(if latched { YELLOW.gamma_multiply(0.75) } else { RED.gamma_multiply(0.45) })
-            .corner_radius(4.0),
+            .fill(if latched { YELLOW.gamma_multiply(0.75) } else { RED.gamma_multiply(0.45) }),
     );
     if st.test_hold {
         if r.clicked() {
@@ -4675,8 +4672,7 @@ fn fader_block(
                             for (lbl, val) in [("0", 0u8), ("Max", 255u8)] {
                                 let on = st.test_set.get(&(i, c)) == Some(&val);
                                 let b = skin::Key::new(RichText::new(lbl).strong())
-                                    .selected(on)
-                                    .corner_radius(4.0);
+                                    .selected(on);
                                 if ui
                                     .add(b)
                                     .on_hover_text(t(
@@ -5986,8 +5982,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             if helped(
                 ui.add(
                     skin::Key::new(RichText::new(t("Gruppen …", "Groups …")).color(skin::AMBER).strong())
-                        .fill(Color32::from_rgb(0x5A, 0x33, 0x18))
-                        .stroke(egui::Stroke::new(1.0_f32, skin::ORANGE)),
+                        .fill(Color32::from_rgb(0x5A, 0x33, 0x18)),
                 ),
                 "Gruppen anlegen, umbenennen, sortieren, löschen und ihren Platz auf der Bühne wählen.",
                 "Create, rename, sort and delete groups, and choose their place on the stage.",
@@ -6565,7 +6560,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                     st.add_tab = 0;
                 }
                 for (k, lbl) in [(0u8, t("Meine Fixtures", "My Fixtures")), (2, t("Fixture-Bibliothek", "Fixture Library"))] {
-                    let b = skin::Key::new(lbl).selected(st.add_tab == k).corner_radius(4.0);
+                    let b = skin::Key::new(lbl).selected(st.add_tab == k);
                     if ui.add(b).clicked() {
                         st.add_tab = k;
                     }

@@ -198,13 +198,12 @@ fn nine(p: &egui::Painter, tex: egui::TextureId, rect: Rect, tint: Color32, flip
     }
 }
 
-/// A key drawn from the three key pictures (body tinted in `base`, sheen, edge) – the shape,
-/// corners and outline all come from the pictures, nothing is stroked on top
+/// A key: body and sheen from pictures (soft gradients scale cleanly), the rim drawn as crisp
+/// vector lines on top – a picture of a 1-pixel edge blurs and steps when it is stretched
 pub fn key_face(painter: &egui::Painter, rect: Rect, base: Color32, pressed: bool) {
     let ctx = painter.ctx();
     let body = sprite(ctx, "key_body", include_bytes!("../assets/key_body.png"));
     let gloss = sprite(ctx, "key_gloss", include_bytes!("../assets/key_gloss.png"));
-    let edge = sprite(ctx, "key_edge", include_bytes!("../assets/key_edge.png"));
     if !pressed {
         painter.rect_filled(rect.translate(egui::vec2(0.0, 1.5)), 5.0, Color32::from_black_alpha(60));
     }
@@ -215,7 +214,17 @@ pub fn key_face(painter: &egui::Painter, rect: Rect, base: Color32, pressed: boo
     if !pressed {
         nine(painter, gloss.id(), rect, Color32::WHITE, false);
     }
-    nine(painter, edge.id(), rect, Color32::WHITE, false);
+    // rim: dark outline, light bevel along the top and left, shade along the bottom and right
+    // (light from the top left) – radius matches the corner of the body picture
+    let r = 5.0_f32.min(rect.height() / 2.0);
+    let clip = painter.clip_rect();
+    let top = Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y));
+    let bottom = Rect::from_min_max(egui::pos2(rect.min.x, rect.center().y), rect.max);
+    let inner = rect.shrink(1.0);
+    let (hi, lo) = if pressed { (Color32::from_black_alpha(45), Color32::from_white_alpha(14)) } else { (Color32::from_white_alpha(42), Color32::from_black_alpha(55)) };
+    painter.with_clip_rect(clip.intersect(top)).rect_stroke(inner, r - 1.0, Stroke::new(1.0, hi), egui::StrokeKind::Inside);
+    painter.with_clip_rect(clip.intersect(bottom)).rect_stroke(inner, r - 1.0, Stroke::new(1.0, lo), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, r, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside);
 }
 
 /// Base colour of a normal key and of a lit (selected) key

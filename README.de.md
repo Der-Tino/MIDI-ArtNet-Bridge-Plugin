@@ -405,7 +405,7 @@ Eingebundene Fremdkomponenten behalten ihre eigenen, GPL-kompatiblen Lizenzen:
 QLC+-Fixtures (Apache 2.0), NIH-plug (ISC, `vendor/nih_plug` ist eine angepasste Kopie), vst3-sys (GPLv3),
 `vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schriften Space Grotesk Bold, Share Tech Mono und Fira Sans SemiBold (alle SIL OFL 1.1) in `assets/fonts/`, serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Art-Net-Monitor.
 
-Jeder Download enthält `THIRD-PARTY-LICENSES.txt` mit der Lizenz jeder Rust-Bibliothek im Build
+Jeder Download hat einen Ordner `licenses/` mit `THIRD-PARTY-LICENSES.txt`: der Lizenz jeder Rust-Bibliothek im Build
 (erzeugt von `tools/third_party_licenses.py`, das den Build auch stoppt, wenn eine Lizenz nicht zur
 GPL passt), dazu die Lizenztexte von QLC+ und den Schriften. Die QLC+-Fixture-Dateien sind
 unverändert, nur in eine Datei gepackt. Hersteller- und Produktnamen in der Fixture-Bibliothek

@@ -70,29 +70,16 @@ jobs:
         if: matrix.name == 'linux' || matrix.name == 'windows'
         run: cargo test --release --lib
 
+      - name: Alte Bundles weg
+        shell: bash
+        run: rm -rf target/bundled
+
       - name: Bauen
         run: ${{ matrix.cmd }}
 
       - name: ZIP packen
         shell: bash
-        run: |
-          # Lizenzhinweise für die eingebettete QLC+-Fixture-Bibliothek mitliefern
-          cp LICENSE target/bundled/LICENSE.txt
-          cp library/QLCPLUS-LICENSE.txt target/bundled/
-          cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
-          cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
-          cp assets/fonts/FiraSans-OFL.txt target/bundled/
-          printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
-          # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
-          PY=python3; command -v python3 >/dev/null || PY=python
-          $PY tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt "$(rustc -vV | sed -n 's/host: //p')"
-          cd target/bundled
-          ZIP="MIDI2DMX-${{ matrix.zip }}.zip"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a -tzip "../../$ZIP" ./*
-          else
-            zip -r -y "../../$ZIP" ./*
-          fi
+        run: bash tools/package.sh "MIDI2DMX-${{ matrix.zip }}.zip" "$(rustc -vV | sed -n 's/host: //p')"
 
       - name: Als Artifact hochladen
         uses: actions/upload-artifact@v4
@@ -135,21 +122,15 @@ jobs:
         with:
           key: ${{ matrix.name }}
 
+      - name: Alte Bundles weg
+        shell: bash
+        run: rm -rf target/bundled
+
       - name: Bauen
         run: cargo xtask bundle-universal dmx_bridge --release
 
       - name: ZIP packen
-        run: |
-          cp LICENSE target/bundled/LICENSE.txt
-          cp library/QLCPLUS-LICENSE.txt target/bundled/
-          cp assets/fonts/SpaceGrotesk-OFL.txt target/bundled/
-          cp assets/fonts/ShareTechMono-OFL.txt target/bundled/
-          cp assets/fonts/FiraSans-OFL.txt target/bundled/
-          printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, Massimo Callegari and contributors),\nlicence: Apache License 2.0 (see QLCPLUS-LICENSE.txt). The fixture files are unchanged, only packed into one file.\n\nDie eingebettete Fixture-Bibliothek stammt aus QLC+ (https://www.qlcplus.org, Massimo Callegari und Mitwirkende),\nLizenz: Apache License 2.0 (siehe QLCPLUS-LICENSE.txt). Die Fixture-Dateien sind unverändert, nur in eine Datei gepackt.\n' > target/bundled/NOTICE-QLCPLUS.txt
-          # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
-          python3 tools/third_party_licenses.py target/bundled/THIRD-PARTY-LICENSES.txt x86_64-apple-darwin aarch64-apple-darwin
-          cd target/bundled
-          zip -r -y ../../MIDI2DMX-macos-universal.zip ./*
+        run: bash tools/package.sh MIDI2DMX-macos-universal.zip x86_64-apple-darwin aarch64-apple-darwin
 
       - name: Als Artifact hochladen
         uses: actions/upload-artifact@v4

@@ -79,7 +79,8 @@ jobs:
 
       - name: ZIP packen
         shell: bash
-        run: bash tools/package.sh "MIDI2DMX-${{ matrix.zip }}.zip" "$(rustc -vV | sed -n 's/host: //p')"
+        run: |
+          bash tools/package.sh "MIDI2DMX-${{ matrix.zip }}.zip" "$(rustc -vV | sed -n 's/host: //p')"
 
       - name: Als Artifact hochladen
         uses: actions/upload-artifact@v4

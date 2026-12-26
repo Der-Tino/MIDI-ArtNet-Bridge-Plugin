@@ -1116,7 +1116,7 @@ fn header_rows(
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
         if let Some(s) = show {
-            ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
+            patch_label(ui, &s.patch_name);
             ui.label("·");
         }
         ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
@@ -1460,9 +1460,7 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         tab_buttons(ui, shared, st);
         ui.add_space(12.0);
-        if let Some(s) = show {
-            ui.label(RichText::new(tf!("Aktiver Patch: {}", "Active patch: {}", patch_display_name(&s.patch_name))).strong());
-        }
+        // the patch name only in the full header: folded, the bar stays short
         live_alerts(ui, shared);
         if show.is_some_and(|s| s.error_count() > 0) {
             ui.colored_label(RED, "⚠");
@@ -4715,7 +4713,7 @@ fn fader_block(
                                 }
                                 if st.test_set.contains_key(&(i, c))
                                     && ui
-                                        .add(skin::Key::new(RichText::new("✕").size(16.0)).small())
+                                        .add(skin::Key::new(RichText::new("×").size(19.0)).small())
                                         .on_hover_text(t("Testwert entfernen", "Remove the test value"))
                                         .clicked()
                                 {
@@ -5039,9 +5037,27 @@ fn type_src(ti: &TypeInfo) -> &'static str {
 
 fn patch_display_name(name: &str) -> String {
     if name.is_empty() {
-        tf!("Standard (patch.{})", "Default (patch.{})", config::PATCH_EXT)
+        t("Standard", "Default").to_string()
     } else {
         name.to_string()
+    }
+}
+
+/// "Patch: name" for the header – just the name, no file ending. A name that carries another
+/// ending (an old .txt …) shows in yellow with a hint: it is not a .dmxpatch yet.
+fn patch_label(ui: &mut egui::Ui, name: &str) {
+    let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    // only real file endings count – a name like "Tour.v2" is just a name
+    let odd = ext.as_deref().is_some_and(|e| ["txt", "patch", "qxw", "csv", "json", "xml", "ini", "cfg"].contains(&e));
+    let shown = if odd { std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name).to_string() } else { patch_display_name(name) };
+    let r = ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", shown)).strong().color(if odd { YELLOW } else { ui.visuals().strong_text_color() }));
+    if odd {
+        r.on_hover_text(tf!(
+            "Achtung: „{}“ ist noch kein .{} – im Patch-Tab neu speichern, dann passt es.",
+            "Careful: “{}” is not a .{} yet – save it again in the Patch tab and it fits.",
+            name,
+            config::PATCH_EXT
+        ));
     }
 }
 
@@ -6004,7 +6020,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             ui.horizontal(|ui| {
                 ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
                 undo |= ui.add(skin::Key::new(t("Rückgängig", "Undo"))).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
-                if ui.add(skin::Key::new(RichText::new("✕").size(16.0)).small()).clicked() {
+                if ui.add(skin::Key::new(RichText::new("×").size(19.0)).small()).clicked() {
                     st.patch_removed = None;
                 }
             });
@@ -8138,7 +8154,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             });
                         ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
                     }
-                    if ui.add(skin::Key::new(RichText::new("✕").size(16.0)).small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
+                    if ui.add(skin::Key::new(RichText::new("×").size(19.0)).small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
                         remove = Some(ch);
                     }
                     ui.end_row();

@@ -319,7 +319,7 @@ impl egui::Widget for Key {
             egui::vec2(14.0, 4.0)
         } else {
             // room on both sides: the label never sits on the rounded edge
-            ui.spacing().button_padding + egui::vec2(7.0, 1.0)
+            ui.spacing().button_padding + egui::vec2(7.0, 3.0)
         };
         let body = ui.style().text_styles.get(&egui::TextStyle::Body).map(|f| f.size).unwrap_or(14.0);
         let size_pt = if self.small { body - 1.5 } else { body - 1.0 };
@@ -336,7 +336,11 @@ impl egui::Widget for Key {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let enabled = ui.is_enabled();
-            let p = ui.painter();
+            // egui fades everything in a switched-off area to mush; the key draws its own
+            // switched-off look instead, so the label stays crisp and readable
+            let mut painter = ui.painter().clone();
+            painter.set_opacity(1.0);
+            let p = &painter;
             let pos = rect.center() - galley.size() / 2.0;
             if let Some(col) = self.lcd {
                 // a status window: sunk in, dark glass, lit digits
@@ -364,8 +368,8 @@ impl egui::Widget for Key {
                 if !enabled {
                     // switched off: the same key, only darker – the label still clearly legible
                     base = mix(base, Color32::from_rgb(0x1D, 0x22, 0x28), 0.45);
-                    text_col = Color32::from_gray(165);
-                    shadow = Color32::from_black_alpha(200);
+                    text_col = Color32::from_gray(150);
+                    shadow = Color32::from_black_alpha(150);
                 }
                 let outline = self.stroke.map(|s| s.color).unwrap_or(KEY_EDGE);
                 key_face(p, rect, self.radius, base, pressed && !self.selected && enabled, outline);

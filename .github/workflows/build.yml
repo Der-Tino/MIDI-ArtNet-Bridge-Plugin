@@ -33,11 +33,11 @@ jobs:
           - name: windows
             zip: windows
             os: windows-latest
-            cmd: cargo xtask bundle dmx_bridge --release
+            cmd: cargo xtask bundle midi2dmx --release
           - name: linux
             zip: linux
             os: ubuntu-22.04
-            cmd: cargo xtask bundle dmx_bridge --release
+            cmd: cargo xtask bundle midi2dmx --release
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -128,7 +128,7 @@ jobs:
         run: rm -rf target/bundled
 
       - name: Bauen
-        run: cargo xtask bundle-universal dmx_bridge --release
+        run: cargo xtask bundle-universal midi2dmx --release
 
       - name: ZIP packen
         run: bash tools/package.sh MIDI2DMX-macos-universal.zip x86_64-apple-darwin aarch64-apple-darwin

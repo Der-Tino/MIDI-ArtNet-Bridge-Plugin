@@ -68,7 +68,7 @@ def main():
         meta = json.loads(subprocess.check_output(cmd[:4]))
     pkgs = {p["id"]: p for p in meta["packages"]}
     # only what the plugin itself links (not build tools like xtask)
-    root = next(n for n in meta["resolve"]["nodes"] if pkgs[n["id"]]["name"] == "dmx_bridge")
+    root = next(n for n in meta["resolve"]["nodes"] if pkgs[n["id"]]["name"] == "midi2dmx")
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     seen, todo = set(), [root["id"]]
     while todo:
@@ -80,7 +80,7 @@ def main():
             # skip pure build/dev dependencies
             if any(k.get("kind") in (None, "normal") for k in d["dep_kinds"]):
                 todo.append(d["pkg"])
-    used = sorted((pkgs[i] for i in seen if pkgs[i]["name"] != "dmx_bridge"), key=lambda p: (p["name"], p["version"]))
+    used = sorted((pkgs[i] for i in seen if pkgs[i]["name"] != "midi2dmx"), key=lambda p: (p["name"], p["version"]))
 
     bad, text = [], []
     text.append("Third-party components built into MIDI ArtNet Bridge\n")

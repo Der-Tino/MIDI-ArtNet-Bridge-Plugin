@@ -1,8 +1,8 @@
 [package]
-name = "dmx_bridge"
+name = "midi2dmx"
 version = "1.3.0-rc.8"
 edition = "2021"
-description = "MIDI notes → DMX over Art-Net, as a CLAP/VST3 plugin"
+description = "MIDI notes → DMX (Art-Net, sACN, OSC, OLA, USB-DMX) as a CLAP/VST3 plugin"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/Der-Tino/MIDI_2_DMX"
 

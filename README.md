@@ -1,6 +1,6 @@
 <img width="1200" alt="Tino MIDI2DMX" src="docs/banner.png" />
 
-> **Tino MIDI₂DMX** is the new name of *MIDI ArtNet Bridge* (since 1.3). Old REAPER projects keep loading the plugin, your config folder stays where it is.
+> **MIDI₂DMX by Der-Tino** is the new name of *MIDI ArtNet Bridge / DMX Bridge* (since 1.3). Old REAPER projects keep loading it; delete the old `DMX Bridge.clap/.vst3` once. Your config folder moves by itself to `Documents/Der-Tino/MIDI2DMX`.
 
 
 # Tino MIDI₂DMX – MIDI → DMX as a CLAP/VST3 plugin
@@ -370,9 +370,9 @@ yellow/red in the plugin; the rest of the configuration keeps running.
 
 ```bash
 # Rust: https://rustup.rs
-cargo xtask bundle dmx_bridge --release
+cargo xtask bundle midi2dmx --release
 # macOS universal binary (Intel + Apple Silicon):
-cargo xtask bundle-universal dmx_bridge --release
+cargo xtask bundle-universal midi2dmx --release
 ```
 
 Output: `target/bundled/`. GitHub Actions builds Windows, macOS and Linux on every push;
